@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 
 import { useAppContext } from '../context'
 import { useScene } from '../hooks'
-import { bindTouch, SceneApi } from '../textureUtils'
+import { SceneApi } from '../textureUtils'
 import { range } from 'd3-array'
 import { clearDataEvent, emitDataEvent, onDataEvent } from '../connection/dataConn'
 import styled from 'styled-components'
@@ -181,6 +181,111 @@ export default function Maze(): JSX.Element {
     </div>
 }
 
+interface MazeDragPoint {
+    x: number
+    y: number
+}
+
+function bindMazeInput(el: HTMLCanvasElement, handlers: {
+    touchCallback: (touches: MazeDragPoint[]) => void
+    dragCallback: (touches: MazeDragPoint[]) => void
+    touchEndCallback: () => void
+}): void {
+    let activePointer: number | null = null
+
+    function point(clientX: number, clientY: number): MazeDragPoint {
+        const rect = el.getBoundingClientRect()
+        const width = rect.right - rect.left || 1
+        const height = rect.bottom - rect.top || 1
+        return {
+            x: (clientX - rect.left) / width * el.width,
+            y: (clientY - rect.top) / height * el.height,
+        }
+    }
+
+    function pointsOf(event: { clientX?: number, clientY?: number, touches?: ArrayLike<{ clientX: number, clientY: number }> }): MazeDragPoint[] {
+        if (event.touches != null) {
+            const touches = []
+            for (let i = 0; i < event.touches.length; i++) {
+                const touch = event.touches[i]
+                touches.push(point(touch.clientX, touch.clientY))
+            }
+            if (touches.length === 0) touches.push({ x: -1, y: -1 })
+            return touches
+        }
+        return [point(event.clientX || 0, event.clientY || 0)]
+    }
+
+    function begin(event: Parameters<typeof pointsOf>[0]): void {
+        handlers.touchCallback(pointsOf(event))
+    }
+    function move(event: Parameters<typeof pointsOf>[0]): void {
+        handlers.dragCallback(pointsOf(event))
+    }
+    function end(): void {
+        handlers.touchEndCallback()
+    }
+
+    function onPointerDown(event: PointerEvent): void {
+        if (event.button !== 0) return
+        activePointer = event.pointerId
+        if (event.cancelable) event.preventDefault()
+        try { el.setPointerCapture(event.pointerId) } catch (err) { void err }
+        begin(event)
+    }
+    function onPointerMove(event: PointerEvent): void {
+        if (activePointer == null || event.pointerId !== activePointer) return
+        move(event)
+    }
+    function onPointerUp(event: PointerEvent): void {
+        if (activePointer == null || event.pointerId !== activePointer) return
+        try {
+            if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId)
+        } catch (err) { void err }
+        activePointer = null
+        end()
+    }
+
+    // Mouse and touch cover browsers and tests that do not synthesize pointer events.
+    // A real pointerdown already started the gesture, so these must not run again.
+    function onMouseDown(event: MouseEvent): void {
+        if (activePointer != null || event.button !== 0) return
+        begin(event)
+    }
+    function onMouseMove(event: MouseEvent): void {
+        if (activePointer != null) return
+        move(event)
+    }
+    function onMouseUp(): void {
+        if (activePointer != null) return
+        end()
+    }
+    function onTouchStart(event: TouchEvent): void {
+        if (activePointer != null) return
+        begin(event)
+    }
+    function onTouchMove(event: TouchEvent): void {
+        if (activePointer != null) return
+        move(event)
+    }
+    function onTouchEnd(): void {
+        if (activePointer != null) return
+        end()
+    }
+
+    el.addEventListener('pointerdown', onPointerDown)
+    el.addEventListener('pointermove', onPointerMove)
+    el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('pointercancel', onPointerUp)
+    el.addEventListener('mousedown', onMouseDown)
+    el.addEventListener('mousemove', onMouseMove)
+    el.addEventListener('mouseup', onMouseUp)
+    el.addEventListener('touchstart', onTouchStart)
+    el.addEventListener('touchmove', onTouchMove)
+    el.addEventListener('touchend', onTouchEnd)
+    el.addEventListener('touchcancel', onTouchEnd)
+}
+
 function createScene(wrapEl, screenInfo): MazeSceneApi {
 
     const WIDTH = 1200
@@ -212,9 +317,13 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
     let otherCoords
 
     const touchCanvas: HTMLCanvasElement = wrapEl.children[0]
+    // Same bitmap and CSS size as the maze. A screen-shaped input canvas is
+    // shorter than the square maze on a landscape desktop, so the player
+    // (bottom corner) sits outside the hit target and a mouse drag never starts.
     touchCanvas.width = WIDTH
+    touchCanvas.height = HEIGHT
     touchCanvas.style.width = Math.min(screenInfo.width, screenInfo.height) + 'px'
-    touchCanvas.height = WIDTH / screenInfo.width * screenInfo.height
+    touchCanvas.style.touchAction = 'none'
 
     const mazeCanvas: HTMLCanvasElement = wrapEl.children[1]
     mazeCanvas.width = WIDTH
@@ -385,9 +494,7 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
         let avatarOffset = null
         const DRAG_UNIT = CELL_SPACING - 2
 
-        bindTouch({
-            el: touchCanvas,
-            ignoreMouseOut: true,
+        bindMazeInput(touchCanvas, {
             touchCallback(touches) {
                 onPath = true
                 drawZoomArea()
