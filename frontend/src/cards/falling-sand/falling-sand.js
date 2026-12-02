@@ -164,8 +164,9 @@ function everything(refs, screenInfo) {
    * along with this program.  If not, see <https://www.gnu.org/licenses/>.
    */
 
-  const MENU_HEIGHT = 205 //refs["menuWrapper"].clientHeight
-  const height = HEIGHT - MENU_HEIGHT
+  const layout = refs.layout || { top: 0, bottom: 0, menu: 205, play: HEIGHT - 205 }
+  const MENU_HEIGHT = layout.menu
+  const height = layout.play
 
   // const __max_width = 400
   // const __max_height = 844 - MENU_HEIGHT
@@ -3331,8 +3332,9 @@ function everything(refs, screenInfo) {
 
     /* Set up the wrapper div that holds the element selectors */
     const elementMenu = refs["elementTable"]
-    elementMenu.style.width =
-      "50%" /* force browser to scrunch the element menu */
+    elementMenu.style.width = width <= 600 ? "100%" : "58%"
+    elementMenu.style.maxWidth = "100%"
+    elementMenu.style.tableLayout = "fixed"
     const numRows = Math.ceil(
       elementMenuItems.length / ELEMENT_MENU_ELEMENTS_PER_ROW
     )

@@ -13,18 +13,30 @@ import HandsGreen1Svg from 'assets/icons/hands green 1.svg'
 import Hand2Svg from 'assets/icons/hand 2.svg'
 import XCircleSvg from 'assets/icons/x-circle.svg'
 
-const ConnectButton = styled.a<{ isCallConnected: boolean, small?: boolean, onClick: (_) => void }>`
+const ConnectButton = styled.button<{ isCallConnected: boolean, small?: boolean }>`
   ${noSelect}
   pointer-events: initial;
-  padding: 10px;
-  border-radius: 0 20px 0 20px;
-  border: ${p => (p.small || p.isCallConnected) ? 'none' : '1px solid gray'};
-  background: ${p => (p.small || p.isCallConnected) ? 'none' : 'rgba(255,255,255,.8)'};
-  display: inline-block;
-  cursor: ${p => p.isCallConnected ? 'inherit' : 'pointer'};
-  & > * {
-    width: ${p => p.small ? '35px' : '40px'};
-    ${p => p.isCallConnected ? 'width: 80px;' : ''};
+  font: inherit;
+  cursor: pointer;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: ${p => p.small ? '6px' : '8px 16px 8px 10px'};
+  border-radius: ${p => (p.small || p.isCallConnected) ? '0 20px 0 20px' : '999px'};
+  border: ${p => (p.small || p.isCallConnected) ? 'none' : '1px solid #e0b45a'};
+  background: ${p => (p.small || p.isCallConnected) ? 'none' : '#FFCD70'};
+  color: #3d2a12;
+  font-weight: 700;
+  font-size: 16px;
+  font-family: ui-rounded, "Trebuchet MS", "Segoe UI", sans-serif;
+  & > img {
+    width: ${p => p.small ? '32px' : p.isCallConnected ? '72px' : '28px'};
+    height: auto;
+    pointer-events: none;
   }
 `
 const OtherName = styled.div`
@@ -65,39 +77,52 @@ export default function ConnectMenuManager(props: { otherName: string, setOtherN
     }, [myName, props.otherName])
 
     useEffect(() => {
+        if (isConnectMenuOpen) window.dispatchEvent(new Event('splashcall-dismiss-intro'))
+    }, [isConnectMenuOpen])
+
+    useEffect(() => {
         if (props.callerType != null) setIsConnectMenuOpen(false)
     }, [props.callerType])
 
-    return <div ref={rootRef}>
+    return <div ref={rootRef} style={{ width: isConnectMenuOpen ? '100%' : 'auto', marginLeft: 'auto', pointerEvents: 'none' }}>
         {!isConnectMenuOpen ?
             <div style={{ paddingBottom: '12px' }}>
                 {props.otherName != '' && !isCallConnected && <div style={{ display: 'inline-block', marginRight: '16px', marginBottom: '4px' }}>
                     <RemoveButton
                         id="RemoveButton"
                         src={XCircleSvg}
+                        alt="Clear their name"
+                        aria-label="Clear their name"
                         onClick={() => { props.setOtherName('') }} />
                     <OtherName>{props.otherName}</OtherName>
                 </div>}
                 <ConnectButton
                     id="ConnectOpenButton"
+                    type="button"
+                    aria-label={isCallConnected ? 'Call options' : 'Start a call'}
+                    title={isCallConnected ? 'Call options' : 'Start a call'}
                     onClick={e => {
                         e.stopPropagation()
                         setIsConnectMenuOpen(true)
                     }}
                     {...{ isCallConnected }}
                 >
-                    <img src={connectButtonIcon} />
+                    <img src={connectButtonIcon} alt="" />
+                    {!isCallConnected && <span>Start a call</span>}
                 </ConnectButton>
             </div>
             :
             <ConnectMenu otherName={props.otherName} setOtherName={props.setOtherName}>
                 <ConnectButton
                     id="ConnectCloseButton"
+                    type="button"
+                    aria-label="Close"
+                    title="Close"
                     {...{ isCallConnected }}
                     small
                     onClick={() => setIsConnectMenuOpen(false)}
                     style={{ float: 'right' }}>
-                    <img src={connectButtonIcon} />
+                    <img src={connectButtonIcon} alt="" />
                 </ConnectButton>
             </ConnectMenu>
         }

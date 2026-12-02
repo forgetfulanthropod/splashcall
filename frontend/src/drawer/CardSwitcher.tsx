@@ -70,12 +70,40 @@ const CardPreviewsContainer = styled.div`
     background-attachment: local, local, scroll, scroll;
 `
 
-const CardPreview = styled.img<{ isSelected: boolean }>`
-    margin: 8px;
-    border-radius: 3px;
-    box-shadow: 0.3rem 0.3rem 0.5rem rgb(195 193 198 / 90%), -0.2rem -0.2rem 0.4rem #fff;
-    padding: 8px;
-    ${p => p.isSelected && 'box-shadow: inset 0.2rem 0.2rem 0.5rem rgb(195 193 198 / 90%), inset -0.2rem -0.2rem 0.5rem #fff;'}
+const CardTile = styled.button<{ isSelected: boolean }>`
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 76px;
+    margin: 8px 4px 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #445;
+    font: inherit;
+    cursor: pointer;
+    img {
+        width: 60px;
+        height: 120px;
+        box-sizing: content-box;
+        border-radius: 3px;
+        box-shadow: 0.3rem 0.3rem 0.5rem rgb(195 193 198 / 90%), -0.2rem -0.2rem 0.4rem #fff;
+        padding: 8px;
+        background: #e7eef3;
+        ${p => p.isSelected && 'box-shadow: inset 0.2rem 0.2rem 0.5rem rgb(195 193 198 / 90%), inset -0.2rem -0.2rem 0.5rem #fff;'}
+    }
+`
+
+const CardTitle = styled.span`
+    display: block;
+    margin-top: 4px;
+    max-width: 72px;
+    min-height: 2.3em;
+    font-size: 10px;
+    line-height: 1.15;
+    text-align: center;
+    color: #445;
 `
 
 
@@ -124,7 +152,31 @@ export default function TextureSwitcher(): JSX.Element {
         VoiceLooper: voiceLooperPreviewSrc,
     }
 
+    const cardTitles: Record<CardId, string> = {
+        Tentacles: 'Jellyfish',
+        FallingSand: 'Falling Sand',
+        Doodle: 'Doodle',
+        FluidSimulation: 'Fluid',
+        Snowflake: 'Snowflake',
+        Maze: 'Maze',
+        PhotoStack: 'Photo Stack',
+        VoiceVisualizer: 'Voice',
+        FlatWaves: 'Waves',
+        Chess: 'Chess',
+        Checkers: 'Checkers',
+        BouncyBalls: 'Bouncy Balls',
+        OpenWorld: 'Open World',
+        CardCreator: 'Card Creator',
+        VoiceLooper: 'Voice Looper',
+    }
+
     type Category = 'texture' | 'creator' | 'game' | 'mine'
+    const categoryLabels: Record<Category, string> = {
+        texture: 'Backgrounds',
+        creator: 'Make',
+        game: 'Games',
+        mine: 'My cards',
+    }
     const TextureTags: Record<CardId, Category[]> = {
         Tentacles: ['game', 'texture'],
         FallingSand: ['game', 'texture'],
@@ -158,23 +210,26 @@ export default function TextureSwitcher(): JSX.Element {
                 .filter(([id]) => !hidden.includes(id as CardId))
                 .filter(([id]) => category == null || TextureTags[id].includes(category))
                 .map(([id, path]) =>
-                    <CardPreview
-                        width={60}
-                        height={120}
+                    <CardTile
+                        type="button"
                         id={id}
-                        src={path}
                         key={id}
+                        aria-label={cardTitles[id]}
+                        title={cardTitles[id]}
                         onClick={() => {
                             setActiveCreated(null)
                             const stored = allSettings[id]
                             setSettings(stored != null ? stored : allDefaultSettings[id])
                         }}
                         isSelected={created.activeId == null && id === cardId}
-                    />
+                    >
+                        <img width={60} height={120} src={path} alt="" />
+                        <CardTitle>{cardTitles[id]}</CardTitle>
+                    </CardTile>
                 )
             }
             {category === 'mine' && mineCards.length === 0 &&
-                <EmptyMine>Nothing in mine yet. Create a card, then tap the red × to throw a bad one away.</EmptyMine>
+                <EmptyMine>Nothing in My cards yet. Create a card, then tap the red × to throw a bad one away.</EmptyMine>
             }
             {mineCards.map((card, index) =>
                 <CreatedThumb
@@ -197,17 +252,21 @@ export default function TextureSwitcher(): JSX.Element {
         <div style={{ overflowX: 'auto', padding: '6px 0' }}>
             {categories.map(c =>
                 <Filter key={c}
+                    role="button"
+                    aria-pressed={category === c}
                     onClick={() => setCategory(prev => prev === c ? undefined : c)}
                     isSelected={category === c}>
-                    {c}s
+                    {categoryLabels[c]}
                 </Filter>)
             }
             <Filter
                 id="MineFilter"
+                role="button"
+                aria-pressed={category === 'mine'}
                 onClick={() => setCategory(prev => prev === 'mine' ? undefined : 'mine')}
                 isSelected={category === 'mine'}
             >
-                mine{created.cards.length > 0 ? ' ' + created.cards.length : ''}
+                {categoryLabels.mine}{created.cards.length > 0 ? ' ' + created.cards.length : ''}
             </Filter>
             {category === 'mine' && gameIds.length > 0 && <Filter
                 id="ClearGames"

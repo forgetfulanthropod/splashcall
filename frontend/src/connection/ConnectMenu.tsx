@@ -11,6 +11,7 @@ import SplashcallnameSvg from 'assets/icons/splashcall-name.svg'
 import CopySvg from 'assets/icons/copy.svg'
 import ShareSvg from 'assets/icons/share.svg'
 import PhonehangupSvg from 'assets/icons/phone-hang-up.svg'
+import toast from 'react-hot-toast'
 
 
 const Root = styled.div`
@@ -33,22 +34,42 @@ const CopyShareSection = styled.div`
   display: flex;
   padding: 0 10px 0 10px;
 `
-const CopyShareButton = styled.a`
+const CopyShareButton = styled.button`
   ${noSelect}
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
   flex-grow: 1;
   width: 50%;
+  min-height: 44px;
   text-align: center;
-  padding: 10px 15px 20px 15px;
+  padding: 10px 12px;
   cursor: pointer;
-  vertical-align: center;
+  font-weight: 700;
   &:last-child:not(:first-child) {
     border-left: 1px solid gray;
   }
   & > img {
-    width: 25px;
+    width: 22px;
+    height: 22px;
     position: relative;
-    top: 8px;
+    top: 6px;
+    margin-right: 6px;
   }
+`
+const ShareNote = styled.div`
+  padding: 0 12px 8px;
+  text-align: center;
+  color: #444;
+  font-size: 14px;
+  line-height: 1.35;
+`
+const RoomUrl = styled.div`
+  margin-top: 4px;
+  font-size: 12px;
+  color: #666;
+  word-break: break-all;
 `
 const Or = styled.div`
   pointer-events: none;
@@ -115,22 +136,27 @@ export default function ConnectMenu(props: { children: Children, otherName, setO
         <ShareCallMenu>
           <NameEditor
             label="YOUR NAME"
+            placeholder="Your name (2+ letters)"
             value={myName}
             onUpdate={v => setMyName(v)}
           >
             {!attemptingFirstConnection && hand}
           </NameEditor>
           {myName != '' &&
-            <CopyShareSection>
-
-              <CopyShareButton onClick={copy}>
-                <img src={CopySvg}></img> copy
-              </CopyShareButton>
-              {navigator.share != null && <CopyShareButton onClick={share}>
-                <img src={ShareSvg}></img> share
-              </CopyShareButton>}
-
-            </CopyShareSection>
+            <>
+              <ShareNote>
+                <div>Share this link with a friend</div>
+                <RoomUrl>{roomUrl(myName)}</RoomUrl>
+              </ShareNote>
+              <CopyShareSection>
+                <CopyShareButton type="button" onClick={() => copy(roomUrl(myName))}>
+                  <img src={CopySvg} alt="" /> Copy link
+                </CopyShareButton>
+                {navigator.share != null && <CopyShareButton type="button" onClick={() => share(roomUrl(myName))}>
+                  <img src={ShareSvg} alt="" /> Share
+                </CopyShareButton>}
+              </CopyShareSection>
+            </>
           }
         </ShareCallMenu>
 
@@ -154,8 +180,9 @@ export default function ConnectMenu(props: { children: Children, otherName, setO
         <CopyShareSection>
 
           <CopyShareButton
+            type="button"
             onClick={() => hangup(true, true)}>
-            <img src={PhonehangupSvg}></img> hang up
+            <img src={PhonehangupSvg} alt="" /> hang up
           </CopyShareButton>
 
         </CopyShareSection>
@@ -164,12 +191,16 @@ export default function ConnectMenu(props: { children: Children, otherName, setO
   </Root >
 }
 
-function copy() {
-  navigator.clipboard
-    .writeText(location.href)
-    .then(() => console.log('copied'), () => console.log('hmm that didn\'t work'))
+function roomUrl(name: string): string {
+  return `${location.origin}/${name}`
 }
 
-async function share() {
-  await navigator.share({ title: 'this is my Splashcall link', url: location.href })
+function copy(url: string) {
+  navigator.clipboard
+    .writeText(url)
+    .then(() => toast('Link copied'), () => toast('Could not copy the link'))
+}
+
+async function share(url: string) {
+  await navigator.share({ title: 'this is my Splashcall link', url })
 }

@@ -1,7 +1,23 @@
+.falling-sand-wrapper {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #141414;
+}
+
 .falling-sand-wrapper canvas {
   padding-left: 0;
   padding-right: 0;
-  border: 1px solid grey;
+  border: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  box-shadow: inset 0 0 0 1px #666;
 }
 
 .falling-sand-wrapper body {
@@ -65,34 +81,95 @@
   border-left: 1px solid grey;
   border-right: 1px solid grey;
   border-bottom: 1px solid grey;
-  padding-bottom: 67px;
-  margin-bottom: 15px;
+  padding-bottom: 8px;
+  margin-bottom: 0;
   background-color: #3c3c3c;
   overflow: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
   font-family: "Arial";
   font-size: 14px;
   user-select: none;
   position: relative;
   color: yellow;
-  width: inherit;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  flex: 0 0 auto;
 }
 
-.falling-sand-wrapper #menuWrapper>* {
-  min-width: 375px;
+.falling-sand-wrapper .sand-menu-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .falling-sand-wrapper #elementTable {
   border-collapse: collapse;
-  float: left;
+  float: none;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.falling-sand-wrapper #elementTable td {
+  width: 25%;
+  padding: 0;
 }
 
 .falling-sand-wrapper .elementMenuButton {
   background: none;
   border: none;
-  text-align: left;
+  text-align: center;
   user-select: none;
   width: 100%;
   height: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  line-height: 1.1;
+  padding: 4px 1px;
+}
+
+@media (max-width: 600px) {
+  .falling-sand-wrapper .elementMenuButton {
+    min-height: 44px;
+    font-size: 11px;
+  }
+
+  .falling-sand-wrapper .optionsCol select,
+  .falling-sand-wrapper #pensize {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .falling-sand-wrapper .optionsCol {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px 8px;
+  }
+
+  .falling-sand-wrapper #penSizeDiv,
+  .falling-sand-wrapper .spigotControls > div {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    max-width: 100%;
+  }
+
+  .falling-sand-wrapper .spigotType {
+    width: auto;
+    flex: 1 1 60%;
+    min-width: 0;
+  }
+
+  .falling-sand-wrapper .optionsCol select {
+    flex: 1 1 0;
+    min-width: 44px;
+    max-width: 100%;
+  }
 }
 
 .falling-sand-wrapper .elementMenuButton:hover {
@@ -110,7 +187,17 @@
 }
 
 .falling-sand-wrapper .optionsCol {
-  float: left;
+  float: none;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.falling-sand-wrapper #optionsCol2 {
+  position: static;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  padding: 0;
 }
 
 .falling-sand-wrapper .spigotType {
@@ -132,7 +219,13 @@
 }
 
 .falling-sand-wrapper #optionsCol2 {
-  padding-left: 4px;
+  padding: 0;
+}
+
+@media (max-width: 600px) {
+  .falling-sand-wrapper .spigotType {
+    width: auto;
+  }
 }
 
 .falling-sand-wrapper #fps-counter {

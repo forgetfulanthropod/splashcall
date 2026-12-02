@@ -12,6 +12,7 @@ const consistentStyles: CSSProperties = {
     left: 0,
     right: 0,
     background: '#BBB',
+    overflow: 'hidden',
 }
 
 const dynamicSize = (ratio): CSSProperties => ({

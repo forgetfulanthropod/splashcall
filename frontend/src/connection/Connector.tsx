@@ -18,10 +18,16 @@ const Root = styled.div`
   pointer-events: none;
   position: absolute;
   z-index: 100;
-  padding: 15px;
+  padding: 12px 14px;
   left: 0;
   right: 0;
   text-align: right;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  box-sizing: border-box;
 `
 
 

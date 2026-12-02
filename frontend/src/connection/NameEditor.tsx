@@ -37,12 +37,16 @@ const NameInput = styled.input`
   }
   outline: none;
   box-shadow: 0 0 0 2px rgb(158,231,255);
+  &::placeholder {
+    font-size: 15px;
+    color: #b0b0b0;
+  }
 `
 const IconButton = styled.img`
   padding-bottom: 6px;
 `
 
-export default function NameEditor(props: { children?: React.ReactNode, label: string, value: string, onUpdate: (v) => void, hasClearButton?: boolean }): JSX.Element {
+export default function NameEditor(props: { children?: React.ReactNode, label: string, value: string, onUpdate: (v) => void, hasClearButton?: boolean, placeholder?: string }): JSX.Element {
     const [isEditing, setIsEditing] = useState(props.value == '')
     const [nameStyles, setNameStyles] = useState({ fontSize: '32px', width: null, height: '37px', borderRadius: '12px 19px 19px 12px', paddingRight: '37px', marginRight: '-37px' })
 
@@ -87,12 +91,16 @@ export default function NameEditor(props: { children?: React.ReactNode, label: s
 
             {props.hasClearButton && props.value != '' &&
                 <img src={XCircleSvg}
+                    alt="Clear name"
+                    aria-label="Clear name"
                     style={{ width: '20px', float: 'left', marginRight: '6px', }}
                     onClick={() => clear()}
                 />
             }
             {!preventEditing && props.value != '' &&
                 <img src={EditSvg}
+                    alt="Edit name"
+                    aria-label="Edit name"
                     style={{ width: '20px', marginRight: '6px', }}
                     onClick={() => setIsEditing(is => !is)}
                 />
@@ -119,7 +127,8 @@ export default function NameEditor(props: { children?: React.ReactNode, label: s
                         id="NameInput"
                         ref={inputRef}
                         type="text"
-                        placeholder="--------"
+                        aria-label={props.label}
+                        placeholder={props.placeholder ?? '--------'}
                         onBlur={() => update()}
                         onChange={e => {
                             e.target.value = standardize(e.target.value)
@@ -134,6 +143,8 @@ export default function NameEditor(props: { children?: React.ReactNode, label: s
                     />
                     <IconButton
                         src={ArrowRightSvg}
+                        alt="Save name"
+                        aria-label="Save name"
                         onClick={() => update()}
                         style={{
                             height: `${Math.abs(parseInt(nameStyles.marginRight)) * .5}px`,
