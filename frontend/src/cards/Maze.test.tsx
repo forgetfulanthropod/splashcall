@@ -182,6 +182,19 @@ function distanceMoved(root: HTMLElement, start: { bitmapX: number, bitmapY: num
     return Math.hypot(now.x - start.bitmapX, now.y - start.bitmapY)
 }
 
+// The other avatar is the local start, drawn flipped. At 1280x800 that circle
+// sits near (270, 30), above the old 800x500 input band (screen y 150 to 650).
+function mirroredAvatarClient(root: HTMLElement, local: { bitmapX: number, bitmapY: number }): { x: number, y: number } {
+    const avatar = root.querySelectorAll('canvas')[3] as HTMLCanvasElement
+    const rect = avatar.getBoundingClientRect()
+    const x = avatar.width - local.bitmapX
+    const y = avatar.height - local.bitmapY
+    return {
+        x: rect.left + x / avatar.width * rect.width,
+        y: rect.top + y / avatar.height * rect.height,
+    }
+}
+
 async function finishMaze(): Promise<void> {
     // generate() awaits once before it starts the walk, and the avatar is
     // drawn in a promise callback after the last interval tick.
@@ -275,6 +288,41 @@ describe('Maze drag', () => {
         const hit = targetAt(root, from.x, from.y)
         drag(hit, from, to, 'mouse')
         expect(distanceMoved(root, start)).toBeGreaterThan(8)
+    })
+
+    it('moves the player when a pointer drag starts on the avatar outside the old desktop band', async () => {
+        mockState.screenInfo = { width: 1280, height: 800 }
+        const view = render(<Maze />)
+        await finishMaze()
+        const root = view.container
+        const local = playerClient(root)
+        const from = mirroredAvatarClient(root, local)
+        const input = root.querySelectorAll('canvas')[0] as HTMLCanvasElement
+        const maze = root.querySelectorAll('canvas')[1] as HTMLCanvasElement
+        const inputRect = input.getBoundingClientRect()
+        const mazeRect = maze.getBoundingClientRect()
+
+        // The old input canvas was about 800x500, from screen y 150 to 650.
+        expect(from.x).toBeCloseTo(270, 0)
+        expect(from.y).toBeCloseTo(30, 0)
+        expect(from.y).toBeLessThan(150)
+
+        // Hold the pointer through the drag steps. Releasing cancels the rest.
+        const dx = 40
+        const hit = targetAt(root, from.x, from.y)
+        dispatchPointer(hit, 'pointerdown', from.x, from.y, 'mouse')
+        dispatchPointer(hit, 'pointermove', from.x + dx, from.y, 'mouse')
+        act(() => { jest.advanceTimersByTime(1000) })
+        dispatchPointer(hit, 'pointerup', from.x + dx, from.y, 'mouse')
+        const moved = playerBitmap(root)
+        const scaleX = input.width / inputRect.width
+        expect(Math.abs((moved.x - local.bitmapX) - dx * scaleX)).toBeLessThan(2)
+        expect(Math.abs(moved.y - local.bitmapY)).toBeLessThan(2)
+
+        expect(inputRect.top).toBe(mazeRect.top)
+        expect(inputRect.left).toBe(mazeRect.left)
+        expect(inputRect.width).toBe(mazeRect.width)
+        expect(inputRect.height).toBe(mazeRect.height)
     })
 
     it('moves the player when a finger drags the piece', async () => {
