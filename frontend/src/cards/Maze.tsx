@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 
 import { useAppContext } from '../context'
 import { useScene } from '../hooks'
-import { bindTouch, SceneApi } from '../textureUtils'
+import { SceneApi } from '../textureUtils'
+import { bindMazePointer, dragStep } from './mazeInput'
 import { range } from 'd3-array'
 import { clearDataEvent, emitDataEvent, onDataEvent } from '../connection/dataConn'
 import styled from 'styled-components'
@@ -211,14 +212,18 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
     let lastCoords
     let otherCoords
 
+    const css = Math.min(screenInfo.width, screenInfo.height)
     const touchCanvas: HTMLCanvasElement = wrapEl.children[0]
     touchCanvas.width = WIDTH
-    touchCanvas.style.width = Math.min(screenInfo.width, screenInfo.height) + 'px'
-    touchCanvas.height = WIDTH / screenInfo.width * screenInfo.height
+    touchCanvas.height = HEIGHT
+    touchCanvas.style.width = css + 'px'
+    touchCanvas.style.height = css + 'px'
+    touchCanvas.style.touchAction = 'none'
 
     const mazeCanvas: HTMLCanvasElement = wrapEl.children[1]
     mazeCanvas.width = WIDTH
-    mazeCanvas.style.width = Math.min(screenInfo.width, screenInfo.height) + 'px'
+    mazeCanvas.style.width = css + 'px'
+    mazeCanvas.style.height = css + 'px'
     mazeCanvas.height = HEIGHT
     const mazeCtx = mazeCanvas.getContext('2d')
     mazeCanvas.style.pointerEvents = 'none'
@@ -383,12 +388,9 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
     function bindMove() {
         let onPath = false
         let avatarOffset = null
-        const DRAG_UNIT = CELL_SPACING - 2
 
-        bindTouch({
-            el: touchCanvas,
-            ignoreMouseOut: true,
-            touchCallback(touches) {
+        bindMazePointer(touchCanvas, {
+            down(touches) {
                 onPath = true
                 drawZoomArea()
                 avatarOffset = { x: touches[0].x - lastCoords.x, y: touches[0].y - lastCoords.y }
@@ -398,122 +400,34 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
                 pathCtx.lineWidth = CELL_SIZE / 2
                 pathCtx.arc(lastCoords.x, lastCoords.y, CELL_SIZE / 4, 0, Math.PI * 2)
             },
-            dragCallback(touches) {
+            move(touches) {
                 if (!onPath) return
 
-                const x = Math.floor(touches[0].x - avatarOffset.x)
-                const y = Math.floor(touches[0].y - avatarOffset.y)
-
-                mazeCtx.strokeStyle = '#FFF491'
-                mazeCtx.lineWidth = 1
-                const dx = x - lastCoords.x
-                const dy = y - lastCoords.y
-                const xDirection = dx < 0 ? -1 : (dx > 0 ? 1 : 0)
-                const yDirection = dy < 0 ? -1 : (dy > 0 ? 1 : 0)
+                const target = {
+                    x: Math.floor(touches[0].x - avatarOffset.x),
+                    y: Math.floor(touches[0].y - avatarOffset.y),
+                }
 
                 clearTimeout(dragTimeout)
-                yDrag()
-                xDrag()
-
-                // y drag
-                function yDrag() {
-                    let yWallLimited = lastCoords.y;
-                    (function maxYDrag() {
-
-                        if (yDirection === 0) return
-                        const xesToTest = [
-                            lastCoords.x - (xDirection || 1) * (CELL_SIZE / 4 - 1),
-                            lastCoords.x,
-                            lastCoords.x + (xDirection || 1) * (CELL_SIZE / 4 - 1)
-                        ]
-                        const yToTest = yWallLimited + CELL_SIZE / 4 * yDirection
-
-                        const yDiff = Math.abs(y - yWallLimited)
-                        const numPixelsInStep = yDiff > DRAG_UNIT ? DRAG_UNIT : (yDiff > 0 ? 1 : 0)
-
-                        range(numPixelsInStep, 0, -1).reduce<boolean>((onePassed: boolean, diff) => {
-                            if (onePassed) return true
-
-                            const thisPasses = xesToTest.reduce<boolean>(
-                                (allPassed: boolean, x) => allPassed && testCoords(x, yToTest + yDirection * diff),
-                                true
-                            )
-
-                            if (thisPasses) yWallLimited += diff * yDirection
-
-                            return thisPasses
-                        }, false)
-
-                        if (yWallLimited !== lastCoords.y) {
-                            pathCtx.beginPath()
-                            pathCtx.moveTo(lastCoords.x, lastCoords.y)
-                            lastCoords = { x: lastCoords.x, y: yWallLimited }
-                            pathCtx.lineTo(lastCoords.x, lastCoords.y)
-                            pathCtx.stroke()
-
-                            drawAvatar()
-                            drawZoomArea()
-
-                            clearTimeout(dragTimeout)
-                            dragTimeout = setTimeout(maxYDrag, 0)
-                        }
-
+                const step = () => {
+                    const next = dragStep(lastCoords, target, (px, py) => testCoords(px, py), CELL_SIZE)
+                    if (next.x === lastCoords.x && next.y === lastCoords.y) {
                         coordsCallback(lastCoords)
-                    })()
+                        return
+                    }
+                    pathCtx.beginPath()
+                    pathCtx.moveTo(lastCoords.x, lastCoords.y)
+                    lastCoords = next
+                    pathCtx.lineTo(lastCoords.x, lastCoords.y)
+                    pathCtx.stroke()
+                    drawAvatar()
+                    drawZoomArea()
+                    coordsCallback(lastCoords)
+                    dragTimeout = setTimeout(step, 0)
                 }
-
-                // x drag
-                function xDrag() {
-                    let xWallLimited = lastCoords.x;
-                    (function maxXDrag() {
-
-                        if (xDirection === 0) return
-
-                        const ysToTest = [
-                            lastCoords.y - (yDirection || 1) * (CELL_SIZE / 4 - 1),
-                            lastCoords.y,
-                            lastCoords.y + (yDirection || 1) * (CELL_SIZE / 4 - 1)
-                        ]
-                        const xToTest = xWallLimited + CELL_SIZE / 4 * xDirection
-
-                        const xDiff = Math.abs(x - xWallLimited)
-                        const numPixelsInStep = xDiff > DRAG_UNIT ? DRAG_UNIT : (xDiff > 0 ? 1 : 0)
-
-                        range(numPixelsInStep, 0, -1).reduce<boolean>((onePassed: boolean, diff) => {
-                            if (onePassed) return true
-
-                            const thisPasses = ysToTest.reduce<boolean>(
-                                (allPassed: boolean, y) => allPassed && testCoords(xToTest + xDirection * diff, y),
-                                true
-                            )
-
-                            if (thisPasses) xWallLimited += diff * xDirection
-
-                            return thisPasses
-                        }, false)
-
-                        if (xWallLimited !== lastCoords.x) {
-
-                            pathCtx.beginPath()
-                            pathCtx.moveTo(lastCoords.x, lastCoords.y)
-                            lastCoords = { x: xWallLimited, y: lastCoords.y }
-                            pathCtx.lineTo(lastCoords.x, lastCoords.y)
-                            pathCtx.stroke()
-
-                            drawAvatar()
-                            drawZoomArea()
-
-                            clearTimeout(dragTimeout)
-                            dragTimeout = setTimeout(maxXDrag, 0)
-
-                            return
-                        }
-
-                        coordsCallback(lastCoords)
-                    })()
-                }
+                step()
             },
-            touchEndCallback() {
+            up() {
                 // nothing
                 onPath = false
                 clearTimeout(dragTimeout)
