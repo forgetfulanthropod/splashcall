@@ -16,6 +16,9 @@ import toast from 'react-hot-toast'
 
 const Root = styled.div`
   pointer-events: none;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
 `
 const ShareCallMenu = styled.div`
   pointer-events: initial;
@@ -165,6 +168,7 @@ export default function ConnectMenu(props: { children: Children, otherName, setO
           <JoinCallMenu>
             <NameEditor
               label="ENTER THEIR NAME"
+              placeholder="Their name"
               value={props.otherName}
               onUpdate={v => { props.setOtherName(v); doCall(v) }}
               hasClearButton

@@ -32,24 +32,34 @@ const Root = styled.div`
     }
 `
 
+const FilterRow = styled.div`
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 6px 0 2px;
+    &::-webkit-scrollbar {
+        display: none;
+    }
+`
+
 const Filter = styled.span<{ isSelected: boolean }>`
-    background: #e0e5ec;
-    margin: 4px;
+    flex: 0 0 auto;
+    background: ${p => p.isSelected ? '#FFCD70' : '#e0e5ec'};
+    color: ${p => p.isSelected ? '#3a2712' : '#445'};
+    font-size: 13px;
+    font-weight: ${p => p.isSelected ? 700 : 600};
+    margin: 0;
     display: inline-block;
-    height: 26px;
-    line-height: 26px;
-    border-radius: 1.2rem;
-    // border-radius: 26px;
-    // border: 1px solid #999;
-    padding: 3px 12px;
-    box-shadow: 0.3rem 0.3rem 0.5rem rgb(195 193 198 / 90%), -0.2rem -0.2rem 0.4rem #fff;
-
-
-    ${p => p.isSelected && `
-        box-shadow: inset 0.2rem 0.2rem 0.5rem rgb(195 193 198 / 90%), inset -0.2rem -0.2rem 0.5rem #fff;
-        // background: rgba(255,255,255,.8);
-        // box-shadow: 0 0 0px 1px #999;
-    `}
+    height: 30px;
+    line-height: 30px;
+    border-radius: 999px;
+    padding: 0 9px;
+    white-space: nowrap;
+    box-shadow: ${p => p.isSelected
+        ? 'inset 0 0 0 2px #c4892a'
+        : '0.15rem 0.15rem 0.3rem rgb(195 193 198 / 90%), -0.1rem -0.1rem 0.25rem #fff'};
 `
 
 const CardPreviewsContainer = styled.div`
@@ -249,7 +259,7 @@ export default function TextureSwitcher(): JSX.Element {
                 />
             )}
         </CardPreviewsContainer>
-        <div style={{ overflowX: 'auto', padding: '6px 0' }}>
+        <FilterRow>
             {categories.map(c =>
                 <Filter key={c}
                     role="button"
@@ -290,6 +300,6 @@ export default function TextureSwitcher(): JSX.Element {
             >
                 undo
             </Filter>}
-        </div>
+        </FilterRow>
     </Root >
 }
