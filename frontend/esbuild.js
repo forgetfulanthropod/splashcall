@@ -5,6 +5,7 @@ const { exec } = require("child_process")
 const fs = require('fs')
 const path = require('path')
 const envFile = require("dotenv").config()
+const { cssModulesPlugin } = require('./css-modules-plugin')
 
 const buildDir = "build"
 const all_keys = [
@@ -54,19 +55,13 @@ if (require.main === module) {
     main()
 }
 
-module.exports = { all_keys, collectBuildEnv }
-
-async function main() {
-    fs.rmSync(buildDir, { "recursive": true, force: true })
-    fs.mkdirSync(buildDir)
-    copyFolderRecursiveSync('public', buildDir, makeSubdir = false)
-    fs.renameSync(buildDir + '/esbuild-index.html', buildDir + '/index.html')
-    esbuild.build({
+// Shared with the web bundle and the board CSS test. *.module.css goes through
+// the CSS-module plugin. Plain .css stays on the global css loader.
+function webBundleBuildOptions(extra) {
+    return Object.assign({
         minify: isProduction,
         sourcemap: !isProduction,
-        entryPoints: ['src/index.tsx'],
         bundle: true,
-        outfile: buildDir + '/out.js',
         target: 'es6',
         loader: {
             '.ts': 'ts',
@@ -77,6 +72,20 @@ async function main() {
             '.jpg': 'file',
         },
         define: envObj,
+        plugins: [cssModulesPlugin()],
+    }, extra || {})
+}
+
+module.exports = { all_keys, collectBuildEnv, webBundleBuildOptions }
+
+async function main() {
+    fs.rmSync(buildDir, { "recursive": true, force: true })
+    fs.mkdirSync(buildDir)
+    copyFolderRecursiveSync('public', buildDir, makeSubdir = false)
+    fs.renameSync(buildDir + '/esbuild-index.html', buildDir + '/index.html')
+    esbuild.build(webBundleBuildOptions({
+        entryPoints: ['src/index.tsx'],
+        outfile: buildDir + '/out.js',
         watch: !shouldWatch ? null : {
             onRebuild(error, result) {
                 if (error) { console.error(`watch at ${new Date()} failed:`, error) }
@@ -86,7 +95,7 @@ async function main() {
                 }
             }
         }
-    })
+    }))
         .then(() => {
             console.log("built at " + new Date())
             maybeDoIos()
