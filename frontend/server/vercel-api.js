@@ -5,6 +5,8 @@
  * on Content-Length and again on the bytes we can still see.
  */
 
+const { applyCors } = require('./cors')
+
 const MAX_BODY = 8 * 1024
 
 function clientIp(req) {
@@ -64,9 +66,7 @@ function createApiHandler(kind) {
     const model = card ? world.MODEL : imagine.MODEL
 
     return async function handler(req, res) {
-        res.setHeader('Access-Control-Allow-Origin', '*')
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+        applyCors(req, res)
         res.setHeader('Cache-Control', 'no-store')
         res.setHeader('X-Content-Type-Options', 'nosniff')
         const method = req.method || 'GET'

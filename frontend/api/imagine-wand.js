@@ -4,6 +4,7 @@
  * and XAI_API_KEY stays on the server.
  */
 
+const { applyCors } = require('../server/cors')
 const { createRateLimiter } = require('../server/imagine')
 const { createArrangement } = require('../server/wand')
 const { clientIp, readPayload } = require('../server/vercel-api')
@@ -11,9 +12,7 @@ const { clientIp, readPayload } = require('../server/vercel-api')
 const limiter = createRateLimiter()
 
 module.exports = async function handler(req, res) {
-    res.setHeader('Access-Control-Allow-Origin', '*')
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    applyCors(req, res)
     res.setHeader('Cache-Control', 'no-store')
     const method = req.method || 'GET'
     if (method === 'OPTIONS') {

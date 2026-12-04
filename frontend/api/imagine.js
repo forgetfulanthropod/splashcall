@@ -7,4 +7,6 @@
 
 const { createApiHandler } = require('../server/vercel-api')
 
-module.exports = createApiHandler('card')
+const handler = createApiHandler('card')
+handler.maxDuration = 60
+module.exports = handler
