@@ -576,8 +576,24 @@ function upstreamReason(text, apiKey) {
         reason = raw
     }
     reason = scrub(reason, apiKey)
-    if (reason.length > 120) reason = reason.slice(0, 117) + '...'
+    if (reason.length > 500) reason = reason.slice(0, 497) + '...'
     return reason
+}
+
+function fitPublic(prefix, reason) {
+    const head = String(prefix || '')
+    const tail = String(reason || '').replace(/\s+/g, ' ').trim()
+    const full = (head + tail).replace(/\s+/g, ' ').trim()
+    if (full.length < 180) return full
+    const stop = tail.indexOf('. ')
+    if (stop > 20) {
+        const sentence = (head + tail.slice(0, stop + 1)).replace(/\s+/g, ' ').trim()
+        if (sentence.length < 180) return sentence
+    }
+    let cut = full.slice(0, 176)
+    const space = cut.lastIndexOf(' ')
+    if (space > 40) cut = cut.slice(0, space)
+    return cut.replace(/[.,:;]+$/, '') + '...'
 }
 
 function failureFromUpstream(status, text, apiKey) {
@@ -586,20 +602,18 @@ function failureFromUpstream(status, text, apiKey) {
     const pass = code === 400 || code === 401 || code === 403 || code === 413 || code === 422 || code === 429
     let message
     if (code === 401) {
-        message = 'The creator was refused. The xAI credential was not accepted.'
-        if (reason.length > 0) message = message + ' ' + reason
+        message = fitPublic('The creator was refused. The xAI credential was not accepted. ', reason)
     } else if (code === 403 && /credit|quota|billing|payment|balance|spend/i.test(reason)) {
-        message = 'The creator needs xAI credits. ' + reason
+        message = fitPublic('The creator needs xAI credits. ', reason)
     } else if (code === 429) {
         message = reason.length > 0
-            ? 'The creator is busy. ' + reason
+            ? fitPublic('The creator is busy. ', reason)
             : 'The creator is busy. Wait a moment and try again.'
     } else if (reason.length > 0) {
-        message = 'The creator could not finish that. ' + reason
+        message = fitPublic('The creator could not finish that. ', reason)
     } else {
         message = 'The creator could not finish that. Try again.'
     }
-    if (message.length >= 180) message = message.slice(0, 176) + '...'
     return { status: pass ? code : 502, message: message, reason: reason }
 }
 

@@ -156,6 +156,19 @@ test('an xAI rejection is returned with its status and a scrubbed reason', async
     assert.equal(credits.status, 403)
     assert.equal(credits.body.error.includes('Your team has used all of its credits'), true)
     assert.equal(JSON.stringify(credits).includes(secret), false)
+
+    const longReason = 'Your team has either used all available credits or reached its monthly spending limit. To continue making API requests, please purchase more credits or raise your spending limit. Key ' + secret
+    const long = await createFromIdea('a red balloon', {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.2.0.11',
+        fetchImpl: rejected(403, { error: longReason }),
+    })
+    assert.equal(long.status, 403)
+    assert.equal(long.body.error.length < 180, true)
+    assert.equal(long.body.error.includes('monthly spending limit.'), true)
+    assert.equal(long.body.error.includes('purchase more credits'), false)
+    assert.equal(JSON.stringify(long).includes(secret), false)
 })
 
 test('a failed xAI call does not return the key', async function () {
