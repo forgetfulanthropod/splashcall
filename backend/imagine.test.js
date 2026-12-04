@@ -121,6 +121,43 @@ test('an oversized model reply is refused and the key is not echoed', async func
     assert.equal(JSON.stringify(result).includes(secret), false)
 })
 
+function rejected(status, body) {
+    return async function () {
+        return {
+            ok: false,
+            status: status,
+            text: async function () { return JSON.stringify(body) },
+        }
+    }
+}
+
+test('an xAI rejection is returned with its status and a scrubbed reason', async function () {
+    const secret = 'sk-test-secret-value'
+    const result = await createFromIdea('a red balloon', {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.2.0.9',
+        fetchImpl: rejected(400, {
+            code: 'invalid-argument',
+            error: 'Model grok-4.7 does not support parameter temperature. Key ' + secret,
+        }),
+    })
+    assert.equal(result.status, 400)
+    assert.equal(result.body.error.includes('temperature'), true)
+    assert.equal(JSON.stringify(result).includes(secret), false)
+    assert.equal(/api[_-]?key/i.test(result.body.error), false)
+
+    const credits = await createFromIdea('a red balloon', {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.2.0.10',
+        fetchImpl: rejected(403, { error: 'Your team has used all of its credits' }),
+    })
+    assert.equal(credits.status, 403)
+    assert.equal(credits.body.error.includes('credits'), true)
+    assert.equal(JSON.stringify(credits).includes(secret), false)
+})
+
 test('a failed xAI call does not return the key', async function () {
     const secret = 'sk-test-secret-value'
     const result = await createFromIdea('a cat', {
@@ -179,7 +216,14 @@ test('HTTP mock server creates a toy and hides the key', async function () {
     const server = createImagineServer({ getApiKey: function () { return '' } })
     const port = await listen(server)
     try {
-        const health = await fetch('http://127.0.0.1:' + port + '/api/imagine')
+        const health = await fetch('http://127.0.0.1:' + port + '/api/imagine', {
+            headers: { Origin: 'capacitor://localhost' },
+        })
+        assert.equal(health.headers.get('access-control-allow-origin'), 'capacitor://localhost')
+        const stranger = await fetch('http://127.0.0.1:' + port + '/api/imagine', {
+            headers: { Origin: 'https://evil.example' },
+        })
+        assert.equal(stranger.headers.get('access-control-allow-origin'), null)
         const healthBody = await health.json()
         assert.equal(health.status, 200)
         assert.equal(healthBody.mock, true)

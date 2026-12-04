@@ -105,6 +105,72 @@ test('the world chat request is structured JSON and carries no key', function ()
     assert.equal(encoded.includes('sk-'), false)
 })
 
+test('an xAI rejection on a world keeps the status and hides the key', async function () {
+    const secret = 'sk-world-secret-value'
+    const result = await createWorldFromIdea('a quiet meadow', {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.9.1.1',
+        fetchImpl: async function () {
+            return {
+                ok: false,
+                status: 403,
+                text: async function () {
+                    return JSON.stringify({ error: 'Your team has used all of its credits. ' + secret })
+                },
+            }
+        },
+    })
+    assert.equal(result.status, 403)
+    assert.equal(result.body.error.includes('credits'), true)
+    assert.equal(JSON.stringify(result).includes(secret), false)
+    assert.equal(/api[_-]?key/i.test(result.body.error), false)
+})
+
+test('imagine routes allow the site and the phone app, and refuse other origins', async function () {
+    const previous = process.env.XAI_API_KEY
+    process.env.XAI_API_KEY = ''
+    try {
+        const phone = mockRes()
+        await cardHandler({
+            method: 'OPTIONS',
+            headers: { origin: 'capacitor://localhost' },
+        }, phone)
+        assert.equal(phone.statusCode, 204)
+        assert.equal(phone.headers['access-control-allow-origin'], 'capacitor://localhost')
+
+        const site = mockRes()
+        await worldHandler({
+            method: 'GET',
+            headers: { origin: 'https://splashcall.vercel.app' },
+        }, site)
+        assert.equal(site.statusCode, 200)
+        assert.equal(site.headers['access-control-allow-origin'], 'https://splashcall.vercel.app')
+
+        const android = mockRes()
+        await cardHandler({
+            method: 'POST',
+            headers: { origin: 'https://localhost', 'x-forwarded-for': '10.9.1.8' },
+            body: { idea: 'a blue cup' },
+        }, android)
+        assert.equal(android.statusCode, 200)
+        assert.equal(android.headers['access-control-allow-origin'], 'https://localhost')
+
+        const stranger = mockRes()
+        await cardHandler({
+            method: 'POST',
+            headers: { origin: 'https://evil.example', 'x-forwarded-for': '10.9.1.9' },
+            body: { idea: 'a blue cup' },
+        }, stranger)
+        assert.equal(stranger.statusCode, 200)
+        assert.equal(stranger.headers['access-control-allow-origin'], undefined)
+        assert.notEqual(stranger.headers['access-control-allow-origin'], '*')
+    } finally {
+        if (previous == null) delete process.env.XAI_API_KEY
+        else process.env.XAI_API_KEY = previous
+    }
+})
+
 test('mock worlds do not call xAI and a noisy caller is limited', async function () {
     let called = false
     const result = await createWorldFromIdea('a red desert', {

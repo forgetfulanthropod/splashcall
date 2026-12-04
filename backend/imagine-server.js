@@ -17,6 +17,7 @@
  */
 
 const http = require('http')
+const { allowedOrigin } = require('../frontend/server/cors')
 const { MODEL, createFromIdea, createRateLimiter } = require('./imagine')
 const { MODEL: WORLD_MODEL, createWorldFromIdea } = require('../frontend/server/world')
 
@@ -52,15 +53,19 @@ function readBody(req) {
     })
 }
 
-function send(res, status, body, extra) {
+function send(req, res, status, body, extra) {
     const json = body == null ? '' : JSON.stringify(body)
     const headers = Object.assign({
-        'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
     }, extra || {})
+    const allowed = allowedOrigin(req.headers && req.headers.origin)
+    if (allowed) {
+        headers['Access-Control-Allow-Origin'] = allowed
+        headers.Vary = 'Origin'
+    }
     if (json.length > 0) {
         headers['Content-Type'] = 'application/json; charset=utf-8'
         headers['Content-Length'] = Buffer.byteLength(json)
@@ -83,20 +88,20 @@ function createImagineServer(options) {
         const worldRoute = url.pathname === '/api/imagine-world'
         const cardRoute = url.pathname === '/api/imagine'
         if (!worldRoute && !cardRoute) {
-            send(res, 404, { error: 'Not found.' })
+            send(req, res, 404, { error: 'Not found.' })
             return
         }
         if (req.method === 'OPTIONS') {
-            send(res, 204, null)
+            send(req, res, 204, null)
             return
         }
         if (req.method === 'GET') {
             const apiKey = getApiKey()
-            send(res, 200, { ok: true, mock: apiKey.length === 0, model: worldRoute ? WORLD_MODEL : MODEL })
+            send(req, res, 200, { ok: true, mock: apiKey.length === 0, model: worldRoute ? WORLD_MODEL : MODEL })
             return
         }
         if (req.method !== 'POST') {
-            send(res, 405, { error: 'Send the idea with POST.' })
+            send(req, res, 405, { error: 'Send the idea with POST.' })
             return
         }
         let raw = ''
@@ -104,17 +109,17 @@ function createImagineServer(options) {
             raw = await readBody(req)
         } catch (err) {
             if (err && err.code === 'TOO_BIG') {
-                send(res, 413, { error: 'That idea is too long. Keep it to a sentence or two.' })
+                send(req, res, 413, { error: 'That idea is too long. Keep it to a sentence or two.' })
                 return
             }
-            send(res, 400, { error: 'Send the idea as JSON.' })
+            send(req, res, 400, { error: 'Send the idea as JSON.' })
             return
         }
         let payload
         try {
             payload = JSON.parse(raw || '{}')
         } catch (err) {
-            send(res, 400, { error: 'Send the idea as JSON.' })
+            send(req, res, 400, { error: 'Send the idea as JSON.' })
             return
         }
         const idea = payload && typeof payload.idea === 'string' ? payload.idea : payload && payload.idea
@@ -126,7 +131,7 @@ function createImagineServer(options) {
             fetchImpl,
         })
         const extra = result.status === 429 ? { 'Retry-After': '30' } : null
-        send(res, result.status, result.body, extra)
+        send(req, res, result.status, result.body, extra)
     })
 }
 

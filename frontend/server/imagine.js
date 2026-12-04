@@ -511,9 +511,21 @@ async function completeStructured(requestBody, apiKey, fetchImpl) {
     } finally {
         clearTimeout(timer)
     }
-    const text = await readLimitedText(response)
+    let text = ''
+    try {
+        text = await readLimitedText(response)
+    } catch (err) {
+        if (!response.ok) {
+            const failure = failureFromUpstream(response.status, '', apiKey)
+            console.error('imagine upstream', response.status, scrub(failure.message, apiKey))
+            throw publicError(failure.status, failure.message)
+        }
+        throw err
+    }
     if (!response.ok) {
-        throw publicError(502, 'The creator could not finish that. Try again.')
+        const failure = failureFromUpstream(response.status, text, apiKey)
+        console.error('imagine upstream', response.status, scrub(failure.message, apiKey))
+        throw publicError(failure.status, failure.message)
     }
     let envelope
     try {
@@ -540,9 +552,52 @@ async function completeStructured(requestBody, apiKey, fetchImpl) {
 }
 
 function scrub(message, apiKey) {
-    const text = String(message || '')
-    if (!apiKey) return text
-    return text.split(apiKey).join('[redacted]')
+    let text = String(message || '')
+    if (apiKey) text = text.split(apiKey).join('[redacted]')
+    return text
+        .replace(/bearer\s+\S+/gi, '')
+        .replace(/\bsk-[A-Za-z0-9_-]{6,}\b/g, '')
+        .replace(/\bxai-[A-Za-z0-9_-]{6,}\b/g, '')
+        .replace(/api[_-]?key/gi, 'credential')
+        .replace(/\[redacted\]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+}
+
+function upstreamReason(text, apiKey) {
+    let reason = ''
+    const raw = String(text || '')
+    try {
+        const body = JSON.parse(raw)
+        const err = body && (body.error != null ? body.error : body.message)
+        if (typeof err === 'string') reason = err
+        else if (err && typeof err === 'object' && typeof err.message === 'string') reason = err.message
+    } catch (err) {
+        reason = raw
+    }
+    reason = scrub(reason, apiKey)
+    if (reason.length > 120) reason = reason.slice(0, 117) + '...'
+    return reason
+}
+
+function failureFromUpstream(status, text, apiKey) {
+    const code = Number(status) || 502
+    const reason = upstreamReason(text, apiKey)
+    const pass = code === 400 || code === 401 || code === 403 || code === 413 || code === 422 || code === 429
+    let message
+    if (code === 401) {
+        message = 'The creator was refused. The xAI credential was not accepted.'
+    } else if (code === 403 && /credit|quota|billing|payment|balance|spend/i.test(reason)) {
+        message = 'The creator needs xAI credits before it can finish that.'
+    } else if (code === 429) {
+        message = 'The creator is busy. Wait a moment and try again.'
+    } else if (reason.length > 0) {
+        message = 'The creator could not finish that. ' + reason
+    } else {
+        message = 'The creator could not finish that. Try again.'
+    }
+    if (message.length >= 180) message = message.slice(0, 176) + '...'
+    return { status: pass ? code : 502, message: message }
 }
 
 async function createFromIdea(idea, options) {
