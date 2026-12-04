@@ -1,23 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import styled from 'styled-components'
 
 import { emitDataEvent, onDataEvent } from '../connection/dataConn'
 import { useAppContext } from '../context'
-import { noSelect } from '../css-snippets.json'
-
 import ReloadSvg from "assets/icons/reload.svg"
-
-const Reload = styled.img`
-    ${noSelect}
-    margin-left: 18px;
-    width: 26px;
-    display: inline-block;
-    height: 20px;
-    transition: .5s;
-    &:hover {
-        transform: rotate(1turn);
-    }
-`
 
 export default function ReloadButton(): JSX.Element {
     const { reload$, resizer$ } = useAppContext()
@@ -51,12 +36,18 @@ export default function ReloadButton(): JSX.Element {
         emitDataEvent('reload', null)
     }
 
-    return <Reload
+    return <button
         id="Reload"
+        type="button"
+        className="chrome-btn reload"
+        aria-label="Reload. Hold to refresh the page"
+        title="Reload. Hold to refresh the page"
         onPointerDown={() => { hardReload() }}
         onPointerUp={() => softReload()}
         onPointerCancel={() => softReload()}
         onContextMenu={e => e.preventDefault()}
-        src={ReloadSvg}
-    />
+    >
+        <img src={ReloadSvg} alt="" />
+        Reload
+    </button>
 }

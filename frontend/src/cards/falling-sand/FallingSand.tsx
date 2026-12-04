@@ -1,9 +1,22 @@
-import React, { CSSProperties, useCallback, useEffect, useRef } from 'react'
+import React, { useCallback, useEffect, useRef } from 'react'
 import { useAppContext } from '../../context'
 import { useScene } from '../../hooks'
 import { SceneApi } from '../../textureUtils'
 import runSandGame from './falling-sand'
 import './styles.css'
+
+export function computeSandLayout(screenHeight: number): { top: number, bottom: number, menu: number, play: number } {
+    const short = screenHeight < 560
+    const top = short ? 64 : 76
+    const bottom = short ? 120 : 136
+    let menu = Math.min(205, Math.max(120, Math.floor(screenHeight * 0.34)))
+    let play = screenHeight - top - bottom - menu
+    if (play < 96) {
+        play = Math.max(64, screenHeight - top - bottom - 120)
+        menu = screenHeight - top - bottom - play
+    }
+    return { top, bottom, menu, play }
+}
 
 export default function FallingSand(): JSX.Element {
     const mainCanvas = useRef()
@@ -15,11 +28,13 @@ export default function FallingSand(): JSX.Element {
     const offscreenParticleCanvas = useRef()
     const spigotControls = useRef()
 
-    const { setSettings } = useAppContext()
+    const { setSettings, aspect: { screenInfo } } = useAppContext()
+    const layout = screenInfo == null ? null : computeSandLayout(screenInfo.height)
 
-    const createScene = useCallback((gameWrapper, screenInfo) => {
+    const createScene = useCallback((gameWrapper, info) => {
         const refsObj = { mainCanvas, menuWrapper, elementTable, pensize, gameCanvas, userstrokeCanvas, offscreenParticleCanvas, spigotControls }
-        return runSandGame({ ...getRefCurrents(refsObj), gameWrapper }, screenInfo) as SceneApi
+        const frame = computeSandLayout(info.height)
+        return runSandGame({ ...getRefCurrents(refsObj), gameWrapper, layout: frame }, info) as SceneApi
     }, [])
     const [gameWrapperRef, scene] = useScene(createScene)
 
@@ -30,13 +45,18 @@ export default function FallingSand(): JSX.Element {
 
     }, [scene, setSettings])
 
-    return <div ref={gameWrapperRef} className="wrapper falling-sand-wrapper fallingsand" id="gameWrapper">
+    return <div
+        ref={gameWrapperRef}
+        className="wrapper falling-sand-wrapper fallingsand"
+        id="gameWrapper"
+        style={layout == null ? undefined : { paddingTop: layout.top, paddingBottom: layout.bottom }}
+    >
         <canvas id="gameCanvas" ref={gameCanvas} style={{ display: 'none' }}>Your browser does not support HTML5 canvas.</canvas>
-        <canvas id="mainCanvas" ref={mainCanvas} style={{ width: '100%' }}></canvas>
+        <canvas id="mainCanvas" ref={mainCanvas} style={layout == null ? { width: '100%' } : { width: '100%', height: layout.play }}></canvas>
         <canvas id="userstrokeCanvas" ref={userstrokeCanvas} style={{ display: 'none', width: '100%' }}></canvas>
         <canvas id="offscreenParticleCanvas" ref={offscreenParticleCanvas} style={{ display: 'none' }}></canvas>
-        <div id="menuWrapper" ref={menuWrapper}>
-            <div style={{ display: 'flex' }}>
+        <div id="menuWrapper" ref={menuWrapper} style={layout == null ? undefined : { height: layout.menu, flex: `0 0 ${layout.menu}px` }}>
+            <div className="sand-menu-row">
                 <table id="elementTable" ref={elementTable}>
                 </table>
                 <div id="optionsCol1" className="optionsCol">
@@ -47,7 +67,7 @@ export default function FallingSand(): JSX.Element {
                     <SpigotControls divRef={spigotControls} />
                 </div>
             </div>
-            <div id="optionsCol2" className="optionsCol" style={style1}>
+            <div id="optionsCol2" className="optionsCol" style={{ display: 'none' }}>
             </div>
         </div>
     </div>
@@ -73,11 +93,6 @@ function SpigotControls(props: { divRef: React.MutableRefObject<HTMLDivElement> 
             </div>
         )
     }
-    return <div ref={props.divRef}>{spigots}</div>
+    return <div className="spigotControls" ref={props.divRef}>{spigots}</div>
 }
 
-const style1: CSSProperties = {
-    position: 'absolute',
-    left: 'calc(50% - 20px)',
-    bottom: '0'
-}

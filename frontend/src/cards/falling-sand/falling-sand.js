@@ -164,8 +164,9 @@ function everything(refs, screenInfo) {
    * along with this program.  If not, see <https://www.gnu.org/licenses/>.
    */
 
-  const MENU_HEIGHT = 205 //refs["menuWrapper"].clientHeight
-  const height = HEIGHT - MENU_HEIGHT
+  const layout = refs.layout || { top: 0, bottom: 0, menu: 205, play: HEIGHT - 205 }
+  const MENU_HEIGHT = layout.menu
+  const height = layout.play
 
   // const __max_width = 400
   // const __max_height = 844 - MENU_HEIGHT
@@ -3324,6 +3325,31 @@ function everything(refs, screenInfo) {
   menuAltColors[WELL] = "rgb(158, 13, 33)"
   menuAltColors[SOIL] = "rgb(171, 110, 53)"
 
+  /* Menu background is #3c3c3c. Dark element colors disappear on it. */
+  function readableMenuColor(rgbString) {
+    const match = /rgb\((\d+),\s*(\d+),\s*(\d+)\)/.exec(rgbString)
+    if (!match) return rgbString
+    const r = Number(match[1])
+    const g = Number(match[2])
+    const b = Number(match[3])
+    const channel = (c) => {
+      const s = c / 255
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+    }
+    const lum = (rr, gg, bb) => 0.2126 * channel(rr) + 0.7152 * channel(gg) + 0.0722 * channel(bb)
+    const bg = lum(60, 60, 60)
+    const ratio = (l) => (Math.max(l, bg) + 0.05) / (Math.min(l, bg) + 0.05)
+    if (ratio(lum(r, g, b)) >= 4.5) return rgbString
+    for (let step = 1; step <= 8; step++) {
+      const t = step / 8
+      const rr = Math.round(r + (255 - r) * t)
+      const gg = Math.round(g + (255 - g) * t)
+      const bb = Math.round(b + (255 - b) * t)
+      if (ratio(lum(rr, gg, bb)) >= 4.5) return "rgb(" + rr + ", " + gg + ", " + bb + ")"
+    }
+    return "rgb(245, 245, 245)"
+  }
+
   function initMenu() {
     // return
     /* The wrapper div that holds the entire menu */
@@ -3331,8 +3357,9 @@ function everything(refs, screenInfo) {
 
     /* Set up the wrapper div that holds the element selectors */
     const elementMenu = refs["elementTable"]
-    elementMenu.style.width =
-      "50%" /* force browser to scrunch the element menu */
+    elementMenu.style.width = width <= 600 ? "100%" : "58%"
+    elementMenu.style.maxWidth = "100%"
+    elementMenu.style.tableLayout = "fixed"
     const numRows = Math.ceil(
       elementMenuItems.length / ELEMENT_MENU_ELEMENTS_PER_ROW
     )
@@ -3369,7 +3396,7 @@ function everything(refs, screenInfo) {
             ", " +
             ((elemColorRGBA & 0xff0000) >>> 16) +
             ")"
-        elemButton.style.color = elemMenuColor
+        elemButton.style.color = readableMenuColor(elemMenuColor)
 
         elemButton.addEventListener("click", function () {
           document.getElementById(settings.LOCAL_SELECTED_ELEM.toString())

@@ -58,6 +58,17 @@ const DrawerButton = styled.a<{ isDrawerOpen: boolean, contentType: ContentType 
       width: 18px;
       margin: 5px;
     }
+    @media (max-width: 600px) {
+      width: 44px;
+      height: 44px;
+      right: 8px;
+      top: -52px;
+      transform: none;
+      img {
+        width: 22px;
+        margin: 11px;
+      }
+    }
     ${p => p.contentType === 'settings' && `
       width: 32px;
       height: 32px;
@@ -127,15 +138,37 @@ const DrawerButton = styled.a<{ isDrawerOpen: boolean, contentType: ContentType 
 const BottomLeftButtonWrap = styled.div<{ isDrawerOpen: boolean }>`
   ${noSelect}
   position: absolute;
-  left: ${p => p.isDrawerOpen ? '26px' : '15px'};
-  bottom: ${p => p.isDrawerOpen ? '20px' : '15px'};
+  left: ${p => p.isDrawerOpen ? '26px' : '12px'};
+  bottom: ${p => p.isDrawerOpen ? '16px' : '12px'};
   transition: .4s;
-  & > *:first-child {
-    margin-right: 12px;
-  }
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
   & > * {
     pointer-events: initial;
   }
+`
+
+const DrawerWrap = styled.div`
+  position: relative;
+  align-self: flex-end;
+  pointer-events: none;
+`
+
+const CardsLabel = styled.span`
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #444;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 8px;
+  padding: 3px 7px;
+  pointer-events: none;
+  white-space: nowrap;
 `
 
 type ContentType = 'cards' | 'settings'
@@ -175,16 +208,28 @@ export default function Controls(): JSX.Element {
   return <Root {...{ isDrawerOpen }} ref={rootRef}>
     <BottomLeftButtonWrap {...{ isDrawerOpen }}>
       {isMicMuted ?
-        <img
+        <button
           id="MuteButton"
+          type="button"
+          className="chrome-btn"
+          aria-label="Unmute microphone"
+          title="Unmute microphone"
           onClick={() => setIsMicMuted(false)}
-          src={MutedSvg}
-          style={{ width: '20px' }} /> :
-        <img
+        >
+          <img src={MutedSvg} alt="" />
+          Mic
+        </button> :
+        <button
           id="MuteButton"
+          type="button"
+          className="chrome-btn"
+          aria-label="Mute microphone"
+          title="Mute microphone"
           onClick={() => setIsMicMuted(true)}
-          src={UnmutedSvg}
-          style={{ width: '16px' }} />
+        >
+          <img src={UnmutedSvg} alt="" />
+          Mic
+        </button>
       }
       <VolumeControl />
       <ReloadButton />
@@ -192,8 +237,13 @@ export default function Controls(): JSX.Element {
 
     {/* maybe bind drag here to cover button and contents.. */}
     {/* TODO: fix: changing onClick to onPointerUp causes random texture switching */}
+    <DrawerWrap>
+    {!isDrawerOpen && <CardsLabel>Cards</CardsLabel>}
     <DrawerButton
       id="DrawerButton"
+      role="button"
+      aria-label="Cards"
+      title="Cards"
       onClick={() => {
         setIsDrawerOpen(isOpen => !isOpen || contentType !== 'cards')
         setContentType('cards')
@@ -207,6 +257,9 @@ export default function Controls(): JSX.Element {
         <div className="card"></div>
       </>}
       {hasSettings && <div className="settings"
+        role="button"
+        aria-label="Settings"
+        title="Settings"
         onClick={e => {
           e.stopPropagation()
 
@@ -219,9 +272,10 @@ export default function Controls(): JSX.Element {
 
         }}
       >
-        <img src={CogSvg} alt="settings" />
+        <img src={CogSvg} alt="" />
       </div>}
     </DrawerButton>
+    </DrawerWrap>
 
     <DrawerContents {...{ isDrawerOpen, type: contentType }} />
   </Root>

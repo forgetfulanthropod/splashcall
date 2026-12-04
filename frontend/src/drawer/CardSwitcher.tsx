@@ -32,24 +32,34 @@ const Root = styled.div`
     }
 `
 
+const FilterRow = styled.div`
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 6px 0 2px;
+    &::-webkit-scrollbar {
+        display: none;
+    }
+`
+
 const Filter = styled.span<{ isSelected: boolean }>`
-    background: #e0e5ec;
-    margin: 4px;
+    flex: 0 0 auto;
+    background: ${p => p.isSelected ? '#FFCD70' : '#e0e5ec'};
+    color: ${p => p.isSelected ? '#3a2712' : '#445'};
+    font-size: 13px;
+    font-weight: ${p => p.isSelected ? 700 : 600};
+    margin: 0;
     display: inline-block;
-    height: 26px;
-    line-height: 26px;
-    border-radius: 1.2rem;
-    // border-radius: 26px;
-    // border: 1px solid #999;
-    padding: 3px 12px;
-    box-shadow: 0.3rem 0.3rem 0.5rem rgb(195 193 198 / 90%), -0.2rem -0.2rem 0.4rem #fff;
-
-
-    ${p => p.isSelected && `
-        box-shadow: inset 0.2rem 0.2rem 0.5rem rgb(195 193 198 / 90%), inset -0.2rem -0.2rem 0.5rem #fff;
-        // background: rgba(255,255,255,.8);
-        // box-shadow: 0 0 0px 1px #999;
-    `}
+    height: 30px;
+    line-height: 30px;
+    border-radius: 999px;
+    padding: 0 9px;
+    white-space: nowrap;
+    box-shadow: ${p => p.isSelected
+        ? 'inset 0 0 0 2px #c4892a'
+        : '0.15rem 0.15rem 0.3rem rgb(195 193 198 / 90%), -0.1rem -0.1rem 0.25rem #fff'};
 `
 
 const CardPreviewsContainer = styled.div`
@@ -70,12 +80,40 @@ const CardPreviewsContainer = styled.div`
     background-attachment: local, local, scroll, scroll;
 `
 
-const CardPreview = styled.img<{ isSelected: boolean }>`
-    margin: 8px;
-    border-radius: 3px;
-    box-shadow: 0.3rem 0.3rem 0.5rem rgb(195 193 198 / 90%), -0.2rem -0.2rem 0.4rem #fff;
-    padding: 8px;
-    ${p => p.isSelected && 'box-shadow: inset 0.2rem 0.2rem 0.5rem rgb(195 193 198 / 90%), inset -0.2rem -0.2rem 0.5rem #fff;'}
+const CardTile = styled.button<{ isSelected: boolean }>`
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 76px;
+    margin: 8px 4px 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #445;
+    font: inherit;
+    cursor: pointer;
+    img {
+        width: 60px;
+        height: 120px;
+        box-sizing: content-box;
+        border-radius: 3px;
+        box-shadow: 0.3rem 0.3rem 0.5rem rgb(195 193 198 / 90%), -0.2rem -0.2rem 0.4rem #fff;
+        padding: 8px;
+        background: #e7eef3;
+        ${p => p.isSelected && 'box-shadow: inset 0.2rem 0.2rem 0.5rem rgb(195 193 198 / 90%), inset -0.2rem -0.2rem 0.5rem #fff;'}
+    }
+`
+
+const CardTitle = styled.span`
+    display: block;
+    margin-top: 4px;
+    max-width: 72px;
+    min-height: 2.3em;
+    font-size: 10px;
+    line-height: 1.15;
+    text-align: center;
+    color: #445;
 `
 
 
@@ -124,7 +162,31 @@ export default function TextureSwitcher(): JSX.Element {
         VoiceLooper: voiceLooperPreviewSrc,
     }
 
+    const cardTitles: Record<CardId, string> = {
+        Tentacles: 'Jellyfish',
+        FallingSand: 'Falling Sand',
+        Doodle: 'Doodle',
+        FluidSimulation: 'Fluid',
+        Snowflake: 'Snowflake',
+        Maze: 'Maze',
+        PhotoStack: 'Photo Stack',
+        VoiceVisualizer: 'Voice',
+        FlatWaves: 'Waves',
+        Chess: 'Chess',
+        Checkers: 'Checkers',
+        BouncyBalls: 'Bouncy Balls',
+        OpenWorld: 'Open World',
+        CardCreator: 'Card Creator',
+        VoiceLooper: 'Voice Looper',
+    }
+
     type Category = 'texture' | 'creator' | 'game' | 'mine'
+    const categoryLabels: Record<Category, string> = {
+        texture: 'Backgrounds',
+        creator: 'Make',
+        game: 'Games',
+        mine: 'My cards',
+    }
     const TextureTags: Record<CardId, Category[]> = {
         Tentacles: ['game', 'texture'],
         FallingSand: ['game', 'texture'],
@@ -158,23 +220,26 @@ export default function TextureSwitcher(): JSX.Element {
                 .filter(([id]) => !hidden.includes(id as CardId))
                 .filter(([id]) => category == null || TextureTags[id].includes(category))
                 .map(([id, path]) =>
-                    <CardPreview
-                        width={60}
-                        height={120}
+                    <CardTile
+                        type="button"
                         id={id}
-                        src={path}
                         key={id}
+                        aria-label={cardTitles[id]}
+                        title={cardTitles[id]}
                         onClick={() => {
                             setActiveCreated(null)
                             const stored = allSettings[id]
                             setSettings(stored != null ? stored : allDefaultSettings[id])
                         }}
                         isSelected={created.activeId == null && id === cardId}
-                    />
+                    >
+                        <img width={60} height={120} src={path} alt="" />
+                        <CardTitle>{cardTitles[id]}</CardTitle>
+                    </CardTile>
                 )
             }
             {category === 'mine' && mineCards.length === 0 &&
-                <EmptyMine>Nothing in mine yet. Create a card, then tap the red × to throw a bad one away.</EmptyMine>
+                <EmptyMine>Nothing in My cards yet. Create a card, then tap the red × to throw a bad one away.</EmptyMine>
             }
             {mineCards.map((card, index) =>
                 <CreatedThumb
@@ -194,20 +259,24 @@ export default function TextureSwitcher(): JSX.Element {
                 />
             )}
         </CardPreviewsContainer>
-        <div style={{ overflowX: 'auto', padding: '6px 0' }}>
+        <FilterRow>
             {categories.map(c =>
                 <Filter key={c}
+                    role="button"
+                    aria-pressed={category === c}
                     onClick={() => setCategory(prev => prev === c ? undefined : c)}
                     isSelected={category === c}>
-                    {c}s
+                    {categoryLabels[c]}
                 </Filter>)
             }
             <Filter
                 id="MineFilter"
+                role="button"
+                aria-pressed={category === 'mine'}
                 onClick={() => setCategory(prev => prev === 'mine' ? undefined : 'mine')}
                 isSelected={category === 'mine'}
             >
-                mine{created.cards.length > 0 ? ' ' + created.cards.length : ''}
+                {categoryLabels.mine}{created.cards.length > 0 ? ' ' + created.cards.length : ''}
             </Filter>
             {category === 'mine' && gameIds.length > 0 && <Filter
                 id="ClearGames"
@@ -231,6 +300,6 @@ export default function TextureSwitcher(): JSX.Element {
             >
                 undo
             </Filter>}
-        </div>
+        </FilterRow>
     </Root >
 }
