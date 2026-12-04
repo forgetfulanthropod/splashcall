@@ -154,7 +154,7 @@ test('an xAI rejection is returned with its status and a scrubbed reason', async
         fetchImpl: rejected(403, { error: 'Your team has used all of its credits' }),
     })
     assert.equal(credits.status, 403)
-    assert.equal(credits.body.error.includes('credits'), true)
+    assert.equal(credits.body.error.includes('Your team has used all of its credits'), true)
     assert.equal(JSON.stringify(credits).includes(secret), false)
 })
 

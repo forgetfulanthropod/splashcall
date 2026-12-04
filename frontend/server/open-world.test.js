@@ -122,7 +122,7 @@ test('an xAI rejection on a world keeps the status and hides the key', async fun
         },
     })
     assert.equal(result.status, 403)
-    assert.equal(result.body.error.includes('credits'), true)
+    assert.equal(result.body.error.includes('Your team has used all of its credits'), true)
     assert.equal(JSON.stringify(result).includes(secret), false)
     assert.equal(/api[_-]?key/i.test(result.body.error), false)
 })

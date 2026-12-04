@@ -517,14 +517,14 @@ async function completeStructured(requestBody, apiKey, fetchImpl) {
     } catch (err) {
         if (!response.ok) {
             const failure = failureFromUpstream(response.status, '', apiKey)
-            console.error('imagine upstream', response.status, scrub(failure.message, apiKey))
+            console.error('imagine upstream', response.status, failure.reason || failure.message)
             throw publicError(failure.status, failure.message)
         }
         throw err
     }
     if (!response.ok) {
         const failure = failureFromUpstream(response.status, text, apiKey)
-        console.error('imagine upstream', response.status, scrub(failure.message, apiKey))
+        console.error('imagine upstream', response.status, failure.reason || failure.message)
         throw publicError(failure.status, failure.message)
     }
     let envelope
@@ -587,17 +587,20 @@ function failureFromUpstream(status, text, apiKey) {
     let message
     if (code === 401) {
         message = 'The creator was refused. The xAI credential was not accepted.'
+        if (reason.length > 0) message = message + ' ' + reason
     } else if (code === 403 && /credit|quota|billing|payment|balance|spend/i.test(reason)) {
-        message = 'The creator needs xAI credits before it can finish that.'
+        message = 'The creator needs xAI credits. ' + reason
     } else if (code === 429) {
-        message = 'The creator is busy. Wait a moment and try again.'
+        message = reason.length > 0
+            ? 'The creator is busy. ' + reason
+            : 'The creator is busy. Wait a moment and try again.'
     } else if (reason.length > 0) {
         message = 'The creator could not finish that. ' + reason
     } else {
         message = 'The creator could not finish that. Try again.'
     }
     if (message.length >= 180) message = message.slice(0, 176) + '...'
-    return { status: pass ? code : 502, message: message }
+    return { status: pass ? code : 502, message: message, reason: reason }
 }
 
 async function createFromIdea(idea, options) {
