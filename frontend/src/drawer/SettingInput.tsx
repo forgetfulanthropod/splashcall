@@ -44,7 +44,7 @@ export default function SettingInput({ settingKey, setting, setSetting }: { sett
                 step={setting.step ?? 1}
                 value={setting.value}
                 onChange={value => setSetting(settingKey, value)}
-                style={{ display: 'inline-block', flexGrow: 1, alignSelf: 'center', margin: '0 12px' }}
+                style={{ display: 'inline-block', flexGrow: 1, minWidth: 160, alignSelf: 'center', margin: '0 12px' }}
             />
             <Rabbit src={RabbitSvg} />
         </div>}
@@ -57,7 +57,7 @@ export default function SettingInput({ settingKey, setting, setSetting }: { sett
                 step={setting.step ?? 1}
                 value={setting.value}
                 onChange={value => setSetting(settingKey, value)}
-                style={{ display: 'inline-block', flexGrow: 1, alignSelf: 'center', margin: '0 12px' }}
+                style={{ display: 'inline-block', flexGrow: 1, minWidth: 160, alignSelf: 'center', margin: '0 12px' }}
             />
             <SliderTextLabel>{setting.labels[1]}</SliderTextLabel>
         </div>}
