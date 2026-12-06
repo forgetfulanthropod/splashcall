@@ -9,7 +9,7 @@ import { chordAt, defaultSong, defaultTrack, freshLibrary, hashSamples, Library,
 import { centsBetween, estimatePitch, listenPlan, listenToVocal, localWand, renderPart } from './wand'
 import { drawWaveform, testVoice, waveformHasEnergy } from './waveform'
 import { keepAwake, readLibrary, recallAudio, rememberAudio, retainAudio, writeLibrary } from './store'
-import { barSeconds, keyLabel, NOTES, ScaleName } from './theory'
+import { barSeconds, keyLabel, NOTES, recordStatus, ScaleName } from './theory'
 import { clampVolume, meterScale, pieWedge, volumeFromGesture } from './pie'
 import { COLUMN_MAX, DOCK_LEFT, DOCK_MAX, DOCK_PAD, SWITCHER_INSET, TAP_MIN, TRACK_NAME_MAX, TUNE_PAD, tuneChipLabel, Z_PLAY, Z_SCRIM, Z_TUNE } from './layout'
 import { probeId, recordingsHeld } from './probe'
@@ -234,7 +234,7 @@ export default function VoiceLooper(): JSX.Element {
                 preGapMs: track.preGapMs,
                 postGapMs: track.postGapMs,
                 startBar: track.startBar,
-                endBar: Math.min(track.endBar, song.songBars),
+                endBar: track.endBar > 0 ? track.endBar : 0,
                 distortMix: track.distort.mix,
                 distortPoints: track.distort.points,
                 sections: track.distort.sections,
@@ -345,7 +345,6 @@ export default function VoiceLooper(): JSX.Element {
         setTracks((current) => current.concat([defaultTrack({
             id,
             name: 'Track ' + (current.length + 1),
-            endBar: song.songBars,
         })]))
     }
 
@@ -603,8 +602,10 @@ export default function VoiceLooper(): JSX.Element {
                 {error != null
                     ? error
                     : clock.phase === 'count-in'
-                        ? 'Count-in…'
-                        : clock.phase === 'recording'
+                        ? recordStatus(true)
+                        : clock.phase === 'waiting'
+                            ? recordStatus(false)
+                            : clock.phase === 'recording'
                             ? (tracks.find((item) => item.id === clock.recordId)?.bars === 'free' ? 'Recording… tap Rec again to loop it.' : 'Recording…')
                             : takeLine}
             </ErrorText>}
@@ -673,7 +674,7 @@ export default function VoiceLooper(): JSX.Element {
                         $hot={recording && !clock.overdub}
                         aria-label={'Record ' + track.name}
                         onClick={() => onRecord(track, false)}
-                    >{recording && clock.phase === 'count-in' ? 'Count' : recording && track.bars === 'free' && !clock.overdub ? 'Stop' : 'Rec'}</Tiny>
+                    >{recording && clock.phase === 'count-in' ? 'Count' : recording && clock.phase === 'waiting' ? 'Wait' : recording && track.bars === 'free' && !clock.overdub ? 'Stop' : 'Rec'}</Tiny>
                         <Tiny
                             type="button"
                             $hot={recording && clock.overdub}

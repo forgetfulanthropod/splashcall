@@ -1,7 +1,8 @@
 /**
  * Song arrangement math. No browser APIs, so the phone and the tests share it.
  * A loop can wait (pre-gap), play, then rest (post-gap) before it repeats.
- * It only does that between its start bar and its end bar.
+ * An end bar of 0 means the loop never stops. A positive end bar is an
+ * arrangement window. The transport itself has no song end.
  */
 
 const { barSeconds, noteName } = require('./theory')
@@ -53,16 +54,21 @@ function cycleOf(bpm, loopLength, gaps) {
     return { pre, loop, post, cycle: pre + loop + post }
 }
 
-function windowOf(bpm, startBar, endBar) {
+function windowOf(bpm, startBar) {
     const bar = barSeconds(bpm)
     const start = Math.max(0, startBar) * bar
-    const end = Math.max(start + bar, endBar) * bar
-    return { start, end, bar }
+    // endBar used to close this window. Tracks loop for as long as the clock runs.
+    return { start, end: Number.POSITIVE_INFINITY, bar }
+}
+
+/** The looper does not end. A clock past 16 bars or 32 bars is still playing. */
+function playbackContinues() {
+    return true
 }
 
 /**
  * Where a track is at `elapsed` seconds into the song.
- * `sounding` is false in a gap and outside the start/end bars.
+ * `sounding` is false in a gap or before the start bar. The end bar does not stop it.
  * `offset` is seconds into the recorded loop. `through` is 0..1 across that loop.
  */
 function placement(elapsed, bpm, loopLength, gaps, startBar, endBar) {
@@ -229,7 +235,7 @@ function defaultTrack(partial) {
         preGapMs: clamp(seed.preGapMs, 0, 2000),
         postGapMs: clamp(seed.postGapMs, 0, 2000),
         startBar: clamp(seed.startBar, 0, MAX_SONG_BARS - 1),
-        endBar: clamp(seed.endBar == null ? 32 : seed.endBar, 1, MAX_SONG_BARS),
+        endBar: seed.endBar == null || Number(seed.endBar) === 0 ? 0 : clamp(seed.endBar, 1, MAX_SONG_BARS),
         distort: {
             mix: clamp(seed.distort && seed.distort.mix, 0, 1),
             points: Array.isArray(seed.distort && seed.distort.points) && seed.distort.points.length
@@ -247,7 +253,7 @@ function defaultSong(partial) {
         const tracks = Array.isArray(seed.tracks) && seed.tracks.length
         ? seed.tracks.map(defaultTrack)
         : [
-            defaultTrack({ id: 'track-1', name: 'Track 1', strength: 0, bars: 'free', endBar: 16 }),
+            defaultTrack({ id: 'track-1', name: 'Track 1', strength: 0, bars: 'free' }),
         ]
     return {
         id: seed.id || 'song',
@@ -309,7 +315,6 @@ function dropEmptyDemo(song) {
                 bypass: voiced.bypass,
                 audioId: voiced.audioId,
                 volume: voiced.volume,
-                endBar: 16,
             })]
         }
         return base
@@ -444,6 +449,7 @@ module.exports = {
     PRESETS,
     gapSeconds,
     cycleOf,
+    playbackContinues,
     placement,
     schedulePoints,
     driveAt,

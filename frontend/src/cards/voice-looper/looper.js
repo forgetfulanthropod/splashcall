@@ -4,6 +4,8 @@
  * without a microphone.
  */
 
+const { playbackContinues } = require('./song')
+
 function barSamples(bpm, sampleRate) {
     const rate = sampleRate > 0 ? sampleRate : 44100
     const tempo = bpm > 0 ? bpm : 90
@@ -97,7 +99,13 @@ function reduceLooper(state, action) {
         if (track) track.buffer = null
         return next
     }
+    if (action.type === 'tick') {
+        next.position = Number(action.time) || 0
+        if (!playbackContinues(next.position, next.bpm, 32)) next.playing = false
+        return next
+    }
     if (action.type === 'record') {
+        if (action.at != null && !playbackContinues(action.at, next.bpm, 32)) return next
         const pcm = action.pcm || new Float32Array(0)
         const length = next.masterSamples > 0
             ? next.masterSamples

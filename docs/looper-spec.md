@@ -4,7 +4,11 @@ One shared clock. Several tracks. The microphone stays open from the first take 
 
 ## Transport
 
-The master clock is the song position in seconds. Play stores the audio-clock time when playback started. While playing, the position is that start plus how far the audio clock has moved. Stop freezes the position. Seek jumps the position and restarts every sounding loop from the new place. A count-in, when it is on, waits one bar and then starts the take on the downbeat. The metronome clicks on that same clock. It is not part of a recorded take.
+The master clock is the song position in seconds. Play stores the audio-clock time when playback started. While playing, the position is that start plus how far the audio clock has moved. Stop freezes the position. Seek jumps the position and restarts every sounding loop from the new place.
+
+There is no song end. The clock does not stop at 16 bars or at 32 bars, and it does not throw away a take because that time has passed. Every track keeps looping for as long as the transport is playing. An end bar of 0 means forever. A saved end bar does not silence the track either: playback no longer closes the scheduling window.
+
+A count-in, when it is on, waits one bar and then starts the take on the downbeat. The status line says "Count-in…" and the button says "Count". When count-in is off and the clock is already running, the take still waits for the next bar so it lines up, but the status line says "Waiting for bar…" and the button says "Wait", not "Count". A second tap during that wait starts the take immediately. It does not cancel the take. The metronome clicks on that same clock. It is not part of a recorded take.
 
 ## Loop length
 
@@ -17,7 +21,7 @@ Later takes are written into that same length. Each track then loops on its own 
 
 ## Layering
 
-Recording track N does not replace tracks 1 through N-1. Those buffers keep playing on the master clock while the new take is captured. Rec on a track that is already recording ends a free take. Rec on a different track drops the in-progress arm and arms the new one. Dub mixes the new audio on top of that track's existing buffer. The other tracks are left alone.
+Recording track N does not replace tracks 1 through N-1. Those buffers keep playing on the master clock while the new take is captured, including when the new take starts long after the first one (tens of seconds later). Rec on a free take that is already recording ends that take and loops it. Rec on a different track keeps any audio already captured on the previous take. A take is dropped only when it failed, and that failure is shown. The clock running past the old song length is not a failure and does not drop the take. Dub mixes the new audio on top of that track's existing buffer. The other tracks are left alone.
 
 ## Per track
 

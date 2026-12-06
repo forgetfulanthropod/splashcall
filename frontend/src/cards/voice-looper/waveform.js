@@ -132,9 +132,10 @@ function drawLane(canvas, peaks, songBars, startBar, endBar, loopBars) {
     ctx.lineTo(width, height / 2)
     ctx.stroke()
     if (!(songBars > 0)) return
+    const end = endBar > 0 ? endBar : songBars
     const x0 = (Math.max(0, startBar) / songBars) * width
-    const x1 = (Math.max(startBar + 0.05, endBar) / songBars) * width
-    const tileBars = loopBars === 'free' ? Math.max(0.25, endBar - startBar) : loopBars
+    const x1 = (Math.max(startBar + 0.05, end) / songBars) * width
+    const tileBars = loopBars === 'free' ? Math.max(0.25, end - startBar) : loopBars
     const tile = (tileBars / songBars) * width
     if (!(tile > 1) || !(x1 > x0)) return
     const start = Math.max(0, Math.floor(x0))

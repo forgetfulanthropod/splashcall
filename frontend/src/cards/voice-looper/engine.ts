@@ -1,6 +1,6 @@
 import { dbFromRms, micAudioConstraints, needsAudioResume } from './capture'
-import { driveAt, placement, schedulePoints, sectionDrive, shaperSamples, songSeconds } from './song'
-import { barSeconds, loopSeconds, recordDownbeat, scalePitchClasses } from './theory'
+import { driveAt, placement, playbackContinues, schedulePoints, sectionDrive, shaperSamples, songSeconds } from './song'
+import { barSeconds, loopSeconds, recordDownbeat, repeatTap, scalePitchClasses } from './theory'
 import { TUNER_SOURCE } from './workletSource'
 import { captureDecision, latencySamples, shiftEarlier } from './looper'
 import { makeup, peaksPerPixel } from './waveform'
@@ -28,7 +28,7 @@ export type EngineSnapshot = {
     playing: boolean
     elapsed: number
     recordId: string | null
-    phase: 'count-in' | 'recording' | null
+    phase: 'count-in' | 'waiting' | 'recording' | null
     overdub: boolean
     progress: Record<string, number>
 }
@@ -65,7 +65,7 @@ type Take = {
     chunks: Float32Array[]
     need: number
     free: boolean
-    phase: 'count-in' | 'recording'
+    phase: 'count-in' | 'waiting' | 'recording'
     recordAt: number
 }
 
@@ -674,14 +674,16 @@ export class LoopEngine {
             throw new Error(this.failed)
         }
         if (this.recording != null && this.recording.id === id) {
-            if (this.recording.free && this.recording.phase === 'recording') this.finish(true)
-            else {
-                this.dropTake()
-                this.onUpdate()
-            }
+            const again = repeatTap(this.recording.phase, this.recording.free)
+            if (again === 'finish') this.finish(true)
+            else if (again === 'start-now') this.startTakeNow()
+            this.onUpdate()
             return
         }
-        if (this.recording != null) this.dropTake()
+        if (this.recording != null) {
+            if (this.recording.received > 0) this.finish(this.recording.free)
+            else this.dropTake('The previous take was cancelled before it could be saved.')
+        }
         this.setTune(settings)
         const node = this.track(id)
         if (node == null) return
@@ -713,7 +715,7 @@ export class LoopEngine {
             chunks: [],
             need,
             free,
-            phase: delaySamples > ctx.sampleRate * 0.03 ? 'count-in' : 'recording',
+            phase: delaySamples > ctx.sampleRate * 0.03 ? (this.countIn ? 'count-in' : 'waiting') : 'recording',
             recordAt: downbeat,
         }
         this.recordWall = typeof performance !== 'undefined' ? performance.now() : 0
@@ -853,7 +855,17 @@ export class LoopEngine {
         }
     }
 
-    private dropTake(): void {
+    /** Pull a waiting take onto this sample. A second tap must not cancel it. */
+    private startTakeNow(): void {
+        const take = this.recording
+        const ctx = this.ctx
+        if (take == null || ctx == null) return
+        take.recordAt = ctx.currentTime
+        take.phase = 'recording'
+        if (this.tuner != null) this.tuner.port.postMessage({ type: 'record', on: true, delaySamples: 0 })
+    }
+
+    private dropTake(reason?: string): void {
         if (this.tuner != null) this.tuner.port.postMessage({ type: 'record', on: false, delaySamples: 0 })
         if (this.fileRecorder != null && this.fileRecorder.state !== 'inactive') {
             try { this.fileRecorder.stop() } catch (err) { /* already stopped */ }
@@ -863,6 +875,7 @@ export class LoopEngine {
         this.recording = null
         this.monitorOff()
         this.releaseInjection()
+        if (reason) this.failed = reason
     }
 
     private monitorOff(): void {
@@ -878,7 +891,8 @@ export class LoopEngine {
         const ctx = this.ctx
         if (ctx == null || !this.playing) return
         const songNow = this.songElapsed()
-        if (songNow >= songSeconds(this.bpm, this.songBars)) {
+        if (!playbackContinues(songNow, this.bpm, this.songBars)) {
+            this.failed = 'The song ended before this take could be saved.'
             this.stop()
             this.playhead = 0
             return
@@ -914,7 +928,7 @@ export class LoopEngine {
         const horizon = songNow + 0.7
         this.tracks.forEach((track) => {
             if (track.buffer == null) return
-            const points = schedulePoints(songNow - 0.02, horizon, this.bpm, this.durationOf(track), track, track.startBar, Math.min(track.endBar, this.songBars))
+            const points = schedulePoints(songNow - 0.02, horizon, this.bpm, this.durationOf(track), track, track.startBar, track.endBar)
             points.forEach((point) => {
                 if (!(point.duration > 0.02)) return
                 const key = (point.cycle != null ? point.cycle : point.songTime).toFixed(3)
@@ -1001,7 +1015,7 @@ export class LoopEngine {
             preGapMs: 0,
             postGapMs: 0,
             startBar: 0,
-            endBar: this.songBars,
+            endBar: 0,
             distortMix: 0,
             distortPoints: [{ x: 0, y: 0 }, { x: 1, y: 0 }],
             sections: [],

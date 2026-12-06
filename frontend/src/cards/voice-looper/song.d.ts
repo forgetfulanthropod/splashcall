@@ -55,6 +55,7 @@ export type SchedulePoint = { songTime: number, offset: number, duration: number
 
 export function gapSeconds(beats: number, ms: number, bpm: number): number
 export function cycleOf(bpm: number, loopLength: number, gaps: { preGapBeats?: number, preGapMs?: number, postGapBeats?: number, postGapMs?: number }): { pre: number, loop: number, post: number, cycle: number }
+export function playbackContinues(elapsed?: number, bpm?: number, songBars?: number): boolean
 export function placement(elapsed: number, bpm: number, loopLength: number, gaps: { preGapBeats?: number, preGapMs?: number, postGapBeats?: number, postGapMs?: number }, startBar: number, endBar: number): Placement
 export function schedulePoints(from: number, to: number, bpm: number, loopLength: number, gaps: { preGapBeats?: number, preGapMs?: number, postGapBeats?: number, postGapMs?: number }, startBar: number, endBar: number): SchedulePoint[]
 export function driveAt(through: number, points: DistortPoint[]): number

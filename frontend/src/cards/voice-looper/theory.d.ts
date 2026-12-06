@@ -9,4 +9,6 @@ export function loopSeconds(bpm: number, bars: number): number
 export function loopPosition(elapsed: number, seconds: number, bars: number): { bar: number, left: number, progress: number }
 export function alignedOffset(elapsed: number, duration: number): number
 export function recordDownbeat(now: number, playing: boolean, origin: number, barLength: number, countIn: boolean): number
+export function recordStatus(countIn: boolean): string
+export function repeatTap(phase: string, free: boolean): 'finish' | 'start-now' | 'keep'
 export function keyLabel(root: number, scale: string): string

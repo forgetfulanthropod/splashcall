@@ -199,7 +199,9 @@ function Timeline(props: {
     const scroller = useRef<HTMLDivElement | null>(null)
     const cell = 28
     const width = props.song.songBars * cell
-    const playX = props.song.songBars > 0 ? (props.elapsed / songSeconds(props.song.bpm, props.song.songBars)) * width : 0
+    const length = songSeconds(props.song.bpm, props.song.songBars)
+    const wrapped = length > 0 ? ((props.elapsed % length) + length) % length : 0
+    const playX = length > 0 ? (wrapped / length) * width : 0
     return <Scroller ref={scroller}>
         <Board style={{ width }}>
             <Playhead style={{ left: playX }} />
