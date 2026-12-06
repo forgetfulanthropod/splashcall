@@ -1,0 +1,189 @@
+/**
+ * Open World HUD geometry. The card switcher owns the lower right.
+ * Play controls stay on the left. Phone bag stays 112px clear of the right edge.
+ */
+
+const BUTTON = 72
+const STACK_GAP = 12
+
+const DESKTOP_STACK_LEFT = 16
+const DESKTOP_STACK_BOTTOM = 76
+
+const PHONE_COL_A = 150
+const PHONE_COL_B = 230
+const PHONE_ROW_LOW = 24
+const PHONE_ROW_HIGH = 108
+const PHONE_COL_GAP = PHONE_COL_B - PHONE_COL_A - BUTTON
+const PHONE_ROW_GAP = PHONE_ROW_HIGH - PHONE_ROW_LOW - BUTTON
+
+const PHONE_CHROME_BOTTOM = 188
+const CHROME_DESKTOP_BOTTOM = 12
+const CHROME_HEIGHT = 44
+const CHROME_LEFT = 12
+const CHROME_GAP = 8
+
+const JOYSTICK_LEFT = 18
+const JOYSTICK_BOTTOM = 58
+const JOYSTICK_SIZE = 120
+
+const BAG_GUTTER = 112
+const DESKTOP_BAG_LEFT = 108
+// Chrome buttons sit at bottom 12px and are 44px tall, so a panel at 24px covers Reload.
+// 68px keeps the panel just above that cluster and still clear of Talk and Bag (x 16–88).
+const DESKTOP_BAG_BOTTOM = 68
+const DESKTOP_BAG_MAX_WIDTH = 300
+const PHONE_BAG_LEFT = 12
+const PHONE_BAG_BOTTOM = 248
+const PHONE_BAG_TOP = 360
+
+const HINT_LEFT = 176
+const HINT_RIGHT = 140
+const HINT_MAX = 640
+const HINT_BOTTOM = 22
+
+const NOTICE_MS = 3000
+const DIALOGUE_MS = 4000
+const TOUCH_MIN = 44
+const IMAGINE_DISABLED_OPACITY = 0.5
+const PHONE_PLACEHOLDER = 'Imagine a world…'
+
+function box(left, bottom, width, height) {
+    return {
+        left: left,
+        bottom: bottom,
+        width: width,
+        height: height,
+        right: left + width,
+        top: bottom + height,
+    }
+}
+
+function overlaps(a, b) {
+    return a.left < b.right && a.right > b.left && a.bottom < b.top && a.top > b.bottom
+}
+
+function desktopActions() {
+    const ids = ['attack', 'interact', 'bag']
+    return ids.map(function (id, index) {
+        return Object.assign({ id: id }, box(
+            DESKTOP_STACK_LEFT,
+            DESKTOP_STACK_BOTTOM + index * (BUTTON + STACK_GAP),
+            BUTTON,
+            BUTTON
+        ))
+    })
+}
+
+function phoneActions() {
+    return [
+        Object.assign({ id: 'jump' }, box(PHONE_COL_A, PHONE_ROW_HIGH, BUTTON, BUTTON)),
+        Object.assign({ id: 'bag' }, box(PHONE_COL_B, PHONE_ROW_HIGH, BUTTON, BUTTON)),
+        Object.assign({ id: 'attack' }, box(PHONE_COL_A, PHONE_ROW_LOW, BUTTON, BUTTON)),
+        Object.assign({ id: 'interact' }, box(PHONE_COL_B, PHONE_ROW_LOW, BUTTON, BUTTON)),
+    ]
+}
+
+function chromeButtons(touch, widths) {
+    const list = widths == null ? [48, 56, 64] : widths
+    const bottom = touch === true ? PHONE_CHROME_BOTTOM : CHROME_DESKTOP_BOTTOM
+    let left = CHROME_LEFT
+    return list.map(function (width) {
+        const rect = box(left, bottom, Math.max(TOUCH_MIN, width), CHROME_HEIGHT)
+        left = rect.right + CHROME_GAP
+        return rect
+    })
+}
+
+function joystickRect() {
+    return box(JOYSTICK_LEFT, JOYSTICK_BOTTOM, JOYSTICK_SIZE, JOYSTICK_SIZE)
+}
+
+function bagRect(viewportWidth, viewportHeight, touch) {
+    if (touch !== true) {
+        const width = Math.min(DESKTOP_BAG_MAX_WIDTH, Math.max(0, viewportWidth - DESKTOP_BAG_LEFT - BAG_GUTTER))
+        return {
+            left: DESKTOP_BAG_LEFT,
+            bottom: DESKTOP_BAG_BOTTOM,
+            width: width,
+            right: DESKTOP_BAG_LEFT + width,
+            topFromTop: null,
+            height: null,
+        }
+    }
+    const right = viewportWidth - BAG_GUTTER
+    return {
+        left: PHONE_BAG_LEFT,
+        right: right,
+        width: Math.max(0, right - PHONE_BAG_LEFT),
+        bottom: PHONE_BAG_BOTTOM,
+        topFromTop: PHONE_BAG_TOP,
+        height: Math.max(0, viewportHeight - PHONE_BAG_TOP - PHONE_BAG_BOTTOM),
+    }
+}
+
+function hintRect(viewportWidth) {
+    const room = Math.max(0, viewportWidth - HINT_LEFT - HINT_RIGHT)
+    const width = Math.min(HINT_MAX, room)
+    const left = HINT_LEFT + (room - width) / 2
+    return {
+        left: left,
+        width: width,
+        right: left + width,
+        bottom: HINT_BOTTOM,
+        maxWidth: HINT_MAX,
+        leftInset: HINT_LEFT,
+        rightInset: HINT_RIGHT,
+    }
+}
+
+function anyOverlap(list, others) {
+    for (let i = 0; i < list.length; i++) {
+        for (let j = 0; j < others.length; j++) {
+            if (overlaps(list[i], others[j])) return true
+        }
+    }
+    return false
+}
+
+module.exports = {
+    BUTTON,
+    STACK_GAP,
+    DESKTOP_STACK_LEFT,
+    DESKTOP_STACK_BOTTOM,
+    PHONE_COL_A,
+    PHONE_COL_B,
+    PHONE_ROW_LOW,
+    PHONE_ROW_HIGH,
+    PHONE_COL_GAP,
+    PHONE_ROW_GAP,
+    PHONE_CHROME_BOTTOM,
+    CHROME_DESKTOP_BOTTOM,
+    JOYSTICK_LEFT,
+    JOYSTICK_BOTTOM,
+    JOYSTICK_SIZE,
+    BAG_GUTTER,
+    DESKTOP_BAG_LEFT,
+    DESKTOP_BAG_BOTTOM,
+    DESKTOP_BAG_MAX_WIDTH,
+    PHONE_BAG_LEFT,
+    PHONE_BAG_BOTTOM,
+    PHONE_BAG_TOP,
+    HINT_LEFT,
+    HINT_RIGHT,
+    HINT_MAX,
+    HINT_BOTTOM,
+    NOTICE_MS,
+    DIALOGUE_MS,
+    TOUCH_MIN,
+    IMAGINE_DISABLED_OPACITY,
+    PHONE_PLACEHOLDER,
+    box,
+    overlaps,
+    desktopActions,
+    phoneActions,
+    chromeButtons,
+    joystickRect,
+    bagRect,
+    hintRect,
+    anyOverlap,
+}

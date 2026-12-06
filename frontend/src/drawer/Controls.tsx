@@ -206,7 +206,7 @@ export default function Controls(): JSX.Element {
   )
 
   return <Root {...{ isDrawerOpen }} ref={rootRef}>
-    <BottomLeftButtonWrap {...{ isDrawerOpen }}>
+    <BottomLeftButtonWrap className="chrome-cluster" {...{ isDrawerOpen }}>
       {isMicMuted ?
         <button
           id="MuteButton"

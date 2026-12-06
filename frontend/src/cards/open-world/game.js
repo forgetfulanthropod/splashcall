@@ -202,6 +202,49 @@ function calmAll(npcs) {
     }))
 }
 
+/**
+ * One swing hits the nearest living body inside the attack cone.
+ * yaw 0 looks toward +Z. Bodies behind the player, or past reach, are ignored.
+ */
+function nearestStrike(origin, yaw, reach, bodies) {
+    const from = origin != null && typeof origin === 'object' ? origin : { x: 0, z: 0 }
+    const fx = Math.sin(Number(yaw) || 0)
+    const fz = Math.cos(Number(yaw) || 0)
+    const limit = Number(reach) > 0 ? Number(reach) : 0
+    const list = Array.isArray(bodies) ? bodies : []
+    let best = null
+    let bestDist = Infinity
+    for (let i = 0; i < list.length; i++) {
+        const body = list[i]
+        if (body == null || body.alive === false) continue
+        const dx = Number(body.x) - Number(from.x)
+        const dz = Number(body.z) - Number(from.z)
+        const dist = Math.hypot(dx, dz)
+        if (dist > limit) continue
+        const dot = dist < 0.05 ? 1 : (dx / dist) * fx + (dz / dist) * fz
+        if (dot < 0.2) continue
+        if (dist < bestDist) {
+            best = String(body.id)
+            bestDist = dist
+        }
+    }
+    return best
+}
+
+function gearBonus(entry) {
+    if (entry == null || entry.kind !== 'equipable' || entry.stats == null) return ''
+    const parts = []
+    if (entry.stats.attack > 0) parts.push('+' + entry.stats.attack + ' ATK')
+    if (entry.stats.defense > 0) parts.push('+' + entry.stats.defense + ' DEF')
+    if (entry.stats.speed > 0) parts.push('+' + entry.stats.speed + ' SPD')
+    if (entry.stats.hp > 0) parts.push('+' + entry.stats.hp + ' HP')
+    return parts.join(' · ')
+}
+
+function weaponEquipped(loadout) {
+    return loadout != null && loadout.weapon != null
+}
+
 function emptyBag() {
     return { stacks: [] }
 }
@@ -376,8 +419,10 @@ function catalogFrom(world) {
 
 function offlineNotice(status, serverMessage) {
     const message = typeof serverMessage === 'string' ? serverMessage.trim() : ''
-    if (status === 403 && message.length > 0) return message
-    if (status === 0 || status === 404) return 'Practice world. The creator is offline.'
+    const code = Number(status)
+    if (code === 403 && message.length > 0) return message
+    if (code === 0 || code === 404) return 'Practice world. The creator is offline.'
+    if (code >= 500 && code <= 599) return 'The world creator hit an error. Playing an offline world.'
     return 'Practice world. The creator sent a world I could not use.'
 }
 
@@ -574,6 +619,9 @@ module.exports = {
     stepNpc,
     hitNpc,
     calmAll,
+    nearestStrike,
+    gearBonus,
+    weaponEquipped,
     emptyBag,
     addItem,
     removeItem,

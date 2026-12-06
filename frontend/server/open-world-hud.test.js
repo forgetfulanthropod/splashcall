@@ -1,0 +1,131 @@
+const assert = require('assert')
+const test = require('node:test')
+const { SWITCHER_INSET } = require('../src/cards/voice-looper/layout')
+const { jumpPressed } = require('../src/cards/open-world/input')
+const {
+    CAM_MIN,
+    FADE_OPACITY,
+    betweenCamera,
+    fadeOpacity,
+    pullCamera,
+    segmentHitsSphere,
+} = require('../src/cards/open-world/camera')
+const {
+    BAG_GUTTER,
+    BUTTON,
+    HINT_MAX,
+    IMAGINE_DISABLED_OPACITY,
+    NOTICE_MS,
+    PHONE_PLACEHOLDER,
+    TOUCH_MIN,
+    anyOverlap,
+    bagRect,
+    box,
+    chromeButtons,
+    desktopActions,
+    hintRect,
+    joystickRect,
+    phoneActions,
+} = require('../src/cards/open-world/layout')
+
+const WIDE_CHROME = [44, 64, 72]
+
+test('desktop action stack sits clear of Mic, Sound, and Reload', function () {
+    const actions = desktopActions()
+    assert.equal(actions[0].id, 'attack')
+    assert.equal(actions[0].left, 16)
+    assert.equal(actions[0].bottom, 76)
+    assert.equal(actions[1].bottom, 76 + BUTTON + 12)
+    assert.equal(actions[2].id, 'bag')
+    assert.equal(anyOverlap(actions, chromeButtons(false, WIDE_CHROME)), false)
+    const right = Math.max.apply(null, actions.map(action => action.right))
+    assert.ok(right < 1280 - SWITCHER_INSET)
+})
+
+test('phone action grid is 2 by 2 and clears the joystick and chrome', function () {
+    const actions = phoneActions()
+    const columns = actions.map(action => action.left).sort(function (a, b) { return a - b })
+    const rows = actions.map(action => action.bottom).sort(function (a, b) { return a - b })
+    assert.deepEqual([columns[0], columns[2]], [150, 230])
+    assert.deepEqual([rows[0], rows[2]], [24, 108])
+    const right = Math.max.apply(null, actions.map(action => action.right))
+    assert.equal(right, 302)
+    for (const width of [390, 412]) {
+        assert.ok(right <= width - SWITCHER_INSET)
+        assert.equal(anyOverlap(actions, chromeButtons(true, WIDE_CHROME)), false)
+        assert.equal(anyOverlap(actions, [joystickRect()]), false)
+        assert.equal(anyOverlap(chromeButtons(true, WIDE_CHROME), [joystickRect()]), false)
+    }
+})
+
+test('the phone bag stays inside the 112px gutter and above the controls', function () {
+    for (const size of [{ width: 390, height: 844, limit: 278 }, { width: 412, height: 915, limit: 300 }]) {
+        const bag = bagRect(size.width, size.height, true)
+        assert.ok(bag.right <= size.width - BAG_GUTTER)
+        assert.equal(bag.right, size.limit)
+        assert.equal(bag.topFromTop >= 300, true)
+        assert.ok(bag.bottom >= 188)
+        assert.ok(bag.height > 80)
+    }
+    const desk = bagRect(1280, 800, false)
+    assert.equal(desk.left, 108)
+    assert.equal(desk.bottom, 68)
+    assert.ok(desk.left >= 16 + BUTTON)
+    assert.ok(desk.right <= 1280 - BAG_GUTTER)
+    assert.equal(anyOverlap([box(desk.left, desk.bottom, desk.width, 160)], chromeButtons(false, WIDE_CHROME)), false)
+})
+
+test('the desktop hint is centred between the controls and the switcher', function () {
+    const hint = hintRect(1280)
+    assert.equal(hint.leftInset, 176)
+    assert.equal(hint.rightInset, 140)
+    assert.equal(hint.maxWidth, HINT_MAX)
+    assert.equal(hint.width, 640)
+    const areaCenter = (176 + (1280 - 140)) / 2
+    assert.ok(Math.abs((hint.left + hint.right) / 2 - areaCenter) < 1)
+    assert.ok(hint.left > 16 + BUTTON)
+    assert.ok(hint.right <= 1280 - 140)
+})
+
+test('coarse touch targets and the disabled imagine button stay readable', function () {
+    assert.ok(TOUCH_MIN >= 44)
+    assert.equal(IMAGINE_DISABLED_OPACITY, 0.5)
+    assert.equal(PHONE_PLACEHOLDER, 'Imagine a world…')
+    assert.equal(NOTICE_MS, 3000)
+})
+
+test('space jumps once, and the camera pulls in without clipping the player', function () {
+    assert.equal(jumpPressed({ code: 'Space', repeat: false, typing: false }), true)
+    assert.equal(jumpPressed({ code: 'Space', repeat: true, typing: false }), false)
+    assert.equal(jumpPressed({ code: 'Space', repeat: false, typing: true }), false)
+    assert.equal(jumpPressed({ code: 'KeyW', repeat: false, typing: false }), false)
+
+    const origin = { x: 0, y: 1.3, z: 0 }
+    const desired = { x: 0, y: 4, z: 6 }
+    const open = pullCamera(origin, desired, null)
+    assert.equal(open.pulled, false)
+    assert.ok(Math.abs(open.distance - Math.hypot(4 - 1.3, 6)) < 1e-6)
+
+    const blocked = pullCamera(origin, desired, 3)
+    assert.equal(blocked.pulled, true)
+    assert.ok(Math.abs(blocked.distance - (3 - 0.32)) < 1e-6)
+
+    const tight = pullCamera(origin, desired, 0.4)
+    assert.equal(tight.pulled, true)
+    assert.ok(Math.abs(tight.distance - CAM_MIN) < 1e-6)
+    assert.ok(tight.distance >= CAM_MIN)
+
+    const tucked = pullCamera(origin, { x: 0, y: 1.8, z: 1.1 }, null)
+    assert.equal(tucked.pulled, false)
+
+    assert.equal(betweenCamera(2, 5), true)
+    assert.equal(betweenCamera(5.2, 5), false)
+    assert.equal(fadeOpacity(true), FADE_OPACITY)
+    assert.ok(FADE_OPACITY < 1)
+    assert.equal(fadeOpacity(false), 1)
+
+    const look = { x: 0, y: 1.3, z: 0 }
+    const cam = { x: 0, y: 3, z: 6 }
+    assert.equal(segmentHitsSphere(look, cam, { x: 0, y: 3.2, z: 3 }, 1.6), true)
+    assert.equal(segmentHitsSphere(look, cam, { x: 8, y: 3, z: 0 }, 1.2), false)
+})
