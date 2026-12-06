@@ -1,0 +1,68 @@
+export type Mood = 'peaceful' | 'neutral' | 'provoked' | 'aggro'
+export type Slot = 'head' | 'body' | 'weapon' | 'offhand' | 'accessory'
+
+export type NpcState = {
+    id: string
+    group: string
+    temperament: string
+    mood: Mood
+    fight: 'chase' | 'ranged'
+    x: number
+    z: number
+    provoke: number
+    leash: number
+    down: boolean
+}
+
+export type StepResult = {
+    npc: NpcState
+    dist: number
+    wantsChase: boolean
+    wantsAttack: boolean
+    wantsRanged: boolean
+    wantsKite: boolean
+    wantsClose: boolean
+}
+
+export type Stats = { attack: number, defense: number, speed: number, hp: number }
+
+export type CatalogEntry = {
+    id: string
+    name: string
+    kind: 'item' | 'equipable'
+    slot?: Slot
+    stack: number
+    stats: Stats
+}
+
+export type Bag = { stacks: { id: string, qty: number }[] }
+
+export type Loadout = {
+    head: string | null
+    body: string | null
+    weapon: string | null
+    offhand: string | null
+    accessory: string | null
+}
+
+export function homeMood(temperament: string): Mood
+export function spawnNpc(input: { id: string, temperament?: string, mood?: string, fight?: string, group?: string, x?: number, z?: number }): NpcState
+export function stepNpc(npc: NpcState, dt: number, player: { x: number, z: number }): StepResult
+export function hitNpc(npcs: NpcState[], id: string): NpcState[]
+export function calmAll(npcs: NpcState[]): NpcState[]
+export function emptyBag(): Bag
+export function addItem(bag: Bag, entry: CatalogEntry, qty: number): { bag: Bag, added: number, leftover: number }
+export function removeItem(bag: Bag, id: string, qty: number): { bag: Bag, removed: number }
+export function countItem(bag: Bag, id: string): number
+export function emptyLoadout(): Loadout
+export function equip(bag: Bag, loadout: Loadout, catalog: Record<string, CatalogEntry>, id: string): { bag: Bag, loadout: Loadout, ok: boolean }
+export function unequip(bag: Bag, loadout: Loadout, catalog: Record<string, CatalogEntry>, slot: Slot): { bag: Bag, loadout: Loadout, ok: boolean }
+export function statTotals(base: Stats, loadout: Loadout, catalog: Record<string, CatalogEntry>): Stats
+export function consumeItem(bag: Bag, catalog: Record<string, CatalogEntry>, id: string): { bag: Bag, heal: number, ok: boolean }
+export function strikeDamage(attack: number, defense: number): number
+export function baseStats(weaponDamage: number): Stats
+export function catalogFrom(world: {
+    items?: { id: string, name: string, stack: number, hp: number }[]
+    equipables?: { id: string, name: string, slot: Slot, attack: number, defense: number, speed: number, hp: number }[]
+}): Record<string, CatalogEntry>
+export function offlineNotice(status: number, serverMessage: string): string

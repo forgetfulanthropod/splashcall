@@ -2,10 +2,25 @@ import React, { FormEvent, useEffect, useRef, useState } from 'react'
 import styled from 'styled-components'
 import { clearDataEvent, emitDataEvent, onDataEvent } from '../../connection/dataConn'
 import { imagineWorld } from './api'
+import {
+    addItem,
+    Bag,
+    baseStats,
+    catalogFrom,
+    CatalogEntry,
+    emptyBag,
+    emptyLoadout,
+    equip,
+    Loadout,
+    Slot,
+    statTotals,
+    consumeItem,
+    unequip,
+} from './game'
 import { imageToTexturePixels, WorldArt } from './paint'
 import { assetStoreBytes, formatBytes, listWorldSaves, loadWorldSave, rememberWorld, removeWorldSave, writeWorldSave } from './saves'
 import { Placement, practiceWorlds, WorldSpec } from './spec'
-import { mountWorld, PlayerState, Pose, WorldHandle, WorldInput, WorldStatus } from './world'
+import { CombatKit, mountWorld, PlayerState, Pose, WorldEvent, WorldHandle, WorldInput, WorldStatus } from './world'
 import { WorldSave } from './asset-store'
 
 const MOVE_CODES = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
@@ -21,6 +36,7 @@ export default function OpenWorld(): JSX.Element {
         joyY: 0,
         jump: false,
         attack: false,
+        interact: false,
         lookX: 0,
         lookY: 0,
     })
@@ -39,6 +55,15 @@ export default function OpenWorld(): JSX.Element {
     const [health, setHealth] = useState(100)
     const [maxHealth, setMaxHealth] = useState(100)
     const [respawned, setRespawned] = useState(false)
+    const [bag, setBag] = useState<Bag>(() => emptyBag())
+    const [loadout, setLoadout] = useState<Loadout>(() => emptyLoadout())
+    const [bagOpen, setBagOpen] = useState(false)
+    const [talk, setTalk] = useState<string | null>(null)
+    const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '' })
+    const [playingLocal, setPlayingLocal] = useState(false)
+    const bagRef = useRef<Bag>(emptyBag())
+    const kitRef = useRef<CombatKit>({ attack: practiceWorlds()[0].weapon.damage, defense: 0, speed: 0, maxHp: 100 })
+    const pressOrigin = useRef({ x: 0, y: 0, t: 0 })
     const [idea, setIdea] = useState('')
     const [imagining, setImagining] = useState(false)
     const [notice, setNotice] = useState<string | null>(null)
@@ -49,6 +74,15 @@ export default function OpenWorld(): JSX.Element {
     const [saveError, setSaveError] = useState<string | null>(null)
     const request = useRef(0)
     const touch = useTouchControls()
+    const catalog = catalogFrom(session.spec)
+    const totals = statTotals(baseStats(session.spec.weapon.damage), loadout, catalog)
+
+    useEffect(() => {
+        kitRef.current.attack = totals.attack
+        kitRef.current.defense = totals.defense
+        kitRef.current.speed = totals.speed
+        kitRef.current.maxHp = totals.hp
+    }, [totals.attack, totals.defense, totals.speed, totals.hp])
 
     useEffect(() => {
         const canvas = canvasRef.current
@@ -64,10 +98,41 @@ export default function OpenWorld(): JSX.Element {
             onReady: () => {
                 if (alive) setReady(true)
             },
+            kit: kitRef.current,
+            onEvent: (event: WorldEvent): boolean => {
+                if (event.type === 'pickup') {
+                    const def = catalogFrom(session.spec)[event.id]
+                    if (def == null) return false
+                    const result = addItem(bagRef.current, def, 1)
+                    if (result.added < 1) {
+                        setNotice('Your bag is full.')
+                        return false
+                    }
+                    bagRef.current = result.bag
+                    setBag(result.bag)
+                    setNotice('Picked up ' + def.name + '.')
+                    return true
+                }
+                if (event.type === 'talk') {
+                    setTalk(event.name + ': ' + event.line)
+                    return true
+                }
+                if (event.type === 'mood') {
+                    setTalk(event.line)
+                    return true
+                }
+                return false
+            },
             onStatus: (status: WorldStatus) => {
                 if (!alive) return
                 setHealth(status.health)
                 setMaxHealth(status.maxHealth)
+                setField({
+                    hostile: status.hostile,
+                    peaceful: status.peaceful,
+                    nearby: status.nearby,
+                    radar: status.radar,
+                })
                 if (status.respawned) {
                     setRespawned(true)
                     window.setTimeout(() => {
@@ -133,6 +198,8 @@ export default function OpenWorld(): JSX.Element {
             if (event.code === 'Space' || MOVE_CODES.indexOf(event.code) >= 0) event.preventDefault()
             if (event.code === 'Space' && !event.repeat) input.jump = true
             if ((event.code === 'KeyF' || event.code === 'KeyJ') && !event.repeat) input.attack = true
+            if (event.code === 'KeyE' && !event.repeat) input.interact = true
+            if (event.code === 'KeyI' && !event.repeat) setBagOpen(open => !open)
             keys[event.code] = true
             sync()
             setHint(false)
@@ -167,6 +234,7 @@ export default function OpenWorld(): JSX.Element {
         if (camPointer.current != null) return
         camPointer.current = event.pointerId
         lastPointer.current = { x: event.clientX, y: event.clientY }
+        pressOrigin.current = { x: event.clientX, y: event.clientY, t: Date.now() }
         event.currentTarget.setPointerCapture(event.pointerId)
         setHint(false)
     }
@@ -182,13 +250,32 @@ export default function OpenWorld(): JSX.Element {
 
     function onPointerUp(event: React.PointerEvent<HTMLDivElement>): void {
         if (event.pointerId !== camPointer.current) return
+        const moved = Math.hypot(event.clientX - pressOrigin.current.x, event.clientY - pressOrigin.current.y)
+        if (moved < 14 && Date.now() - pressOrigin.current.t < 450) inputRef.current.attack = true
         camPointer.current = null
+    }
+
+    function resetKit(spec: WorldSpec): void {
+        const fresh = emptyBag()
+        bagRef.current = fresh
+        setBag(fresh)
+        setLoadout(emptyLoadout())
+        setBagOpen(false)
+        setTalk(null)
+        setField({ hostile: 0, peaceful: 0, nearby: '', radar: '' })
+        const stats = statTotals(baseStats(spec.weapon.damage), emptyLoadout(), catalogFrom(spec))
+        kitRef.current.attack = stats.attack
+        kitRef.current.defense = stats.defense
+        kitRef.current.speed = stats.speed
+        kitRef.current.maxHp = stats.hp
     }
 
     function showWorld(spec: WorldSpec, player: PlayerState | null, pixels: Uint8Array | null, placements: Placement[] | null, art: WorldArt | null): void {
         setHealth(player == null ? 100 : player.health)
+        setMaxHealth(statTotals(baseStats(spec.weapon.damage), emptyLoadout(), catalogFrom(spec)).hp)
         setRespawned(false)
         setError(null)
+        resetKit(spec)
         setSession(current => ({
             spec,
             player,
@@ -200,8 +287,35 @@ export default function OpenWorld(): JSX.Element {
     }
 
     function openPractice(spec: WorldSpec): void {
+        setPlayingLocal(false)
         setNotice('Practice world. It works with no server.')
         showWorld(spec, null, null, null, null)
+    }
+
+    function onEquip(id: string): void {
+        const result = equip(bagRef.current, loadout, catalog, id)
+        if (!result.ok) return
+        bagRef.current = result.bag
+        setBag(result.bag)
+        setLoadout(result.loadout)
+    }
+
+    function onUnequip(slot: Slot): void {
+        const result = unequip(bagRef.current, loadout, catalog, slot)
+        if (!result.ok) return
+        bagRef.current = result.bag
+        setBag(result.bag)
+        setLoadout(result.loadout)
+    }
+
+    function onUse(id: string): void {
+        const result = consumeItem(bagRef.current, catalog, id)
+        if (!result.ok) return
+        bagRef.current = result.bag
+        setBag(result.bag)
+        worldRef.current?.heal(result.heal)
+        const entry = catalog[id]
+        setNotice(entry == null ? 'Used.' : 'Used ' + entry.name + '.')
     }
 
     async function onImagine(event: FormEvent): Promise<void> {
@@ -220,13 +334,17 @@ export default function OpenWorld(): JSX.Element {
                 : null
             if (mine !== request.current) return
             const painted = result.art != null
-            setNotice(result.offline
-                ? 'Practice world. The creator is offline.'
-                : result.mock
-                    ? 'Practice world. No creator key is set on the server.'
-                    : painted
-                        ? result.world.name + ' · painted'
-                        : result.world.name)
+            const local = result.offline || (result.notice != null && result.notice.length > 0)
+            setPlayingLocal(local)
+            setNotice(result.notice != null && result.notice.length > 0
+                ? result.notice
+                : result.offline
+                    ? 'Practice world. The creator is offline.'
+                    : result.mock
+                        ? 'Practice world. No creator key is set on the server.'
+                        : painted
+                            ? result.world.name + ' · painted'
+                            : result.world.name)
             showWorld(result.world, null, pixels, null, result.art)
             setIdea('')
         } catch (err) {
@@ -302,7 +420,7 @@ export default function OpenWorld(): JSX.Element {
     >
         <Canvas key={session.revision} ref={canvasRef} />
         {!ready && <Loading>Opening {session.spec.name}…</Loading>}
-        <Hud data-control="hud">
+        <Hud data-control="hud" data-game-ui>
             <Prompt onSubmit={onImagine}>
                 <PromptInput
                     aria-label="What world do you imagine?"
@@ -329,14 +447,29 @@ export default function OpenWorld(): JSX.Element {
                 <Chip type="button" onPointerDown={stopHud} onClick={toggleSaves}>Saves</Chip>
             </Practice>
             <HealthRow>
-                <HealthLabel>Health {health}</HealthLabel>
+                <HealthLabel>HP {health}/{maxHealth}</HealthLabel>
                 <HealthTrack aria-label={`Health ${health}`}>
-                    <HealthFill style={{ width: `${Math.max(0, Math.round(health / maxHealth * 100))}%` }} />
+                    <HealthFill style={{ width: `${Math.max(0, Math.round(health / Math.max(1, maxHealth) * 100))}%` }} />
                 </HealthTrack>
             </HealthRow>
-            {notice != null && <Note>{notice}</Note>}
+            <Stats
+                data-game-mood
+                data-game-attack={totals.attack}
+                data-game-defense={totals.defense}
+                data-game-speed={totals.speed}
+                data-game-hostile={field.hostile}
+                data-game-peaceful={field.peaceful}
+                data-game-radar={field.radar}
+            >
+                {field.hostile === 0 ? 'Peaceful' : 'Hostile ' + field.hostile}
+                {' · ATK ' + totals.attack + ' · DEF ' + totals.defense + ' · SPD ' + totals.speed}
+            </Stats>
+            {playingLocal && <Note>You can still play this local world.</Note>}
+            {notice != null && <Note data-game-note>{notice}</Note>}
+            {talk != null && <Note>{talk}</Note>}
+            {field.nearby !== '' && <Note data-game-nearby>{field.nearby}</Note>}
             {error != null && <Problem role="alert">{error}</Problem>}
-            {respawned && <Note>You respawned.</Note>}
+            {respawned && <Note>You respawned. Everyone calms down.</Note>}
             {savesOpen && <SaveList
                 saves={saves}
                 bytes={storeBytes}
@@ -345,10 +478,39 @@ export default function OpenWorld(): JSX.Element {
                 onDelete={onDelete}
             />}
         </Hud>
-        {!touch && hint && <Hint>WASD to move · Shift to run · Space to jump · F to attack · drag to look</Hint>}
+        {bagOpen && <BagPanel
+            bag={bag}
+            loadout={loadout}
+            catalog={catalog}
+            onEquip={onEquip}
+            onUnequip={onUnequip}
+            onUse={onUse}
+            onClose={() => setBagOpen(false)}
+        />}
+        {!touch && hint && <Hint data-game-ui>WASD or arrows · Shift run · Space jump · F or click to attack · E to talk or take · I for the bag</Hint>}
         {touch && <Joystick input={inputRef.current} />}
-        <AttackButton input={inputRef.current} touch={touch} />
+        <RoundButton
+            label="Attack"
+            control="attack"
+            touch={touch}
+            bottom={24}
+            onPress={() => { inputRef.current.attack = true }}
+        />
+        <RoundButton
+            label={field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'}
+            control="interact"
+            touch={touch}
+            bottom={108}
+            onPress={() => { inputRef.current.interact = true }}
+        />
         {touch && <JumpButton input={inputRef.current} />}
+        <RoundButton
+            label="Bag"
+            control="bag"
+            touch={touch}
+            bottom={touch ? 276 : 192}
+            onPress={() => setBagOpen(open => !open)}
+        />
     </Root>
 }
 
@@ -395,6 +557,7 @@ function Joystick({ input }: { input: WorldInput }): JSX.Element {
     }
 
     return <Stick
+        data-game-ui
         data-control="joystick"
         ref={baseRef}
         onPointerDown={(event) => {
@@ -415,20 +578,89 @@ function Joystick({ input }: { input: WorldInput }): JSX.Element {
     </Stick>
 }
 
-function AttackButton({ input, touch }: { input: WorldInput, touch: boolean }): JSX.Element {
-    return <Attack
+function RoundButton({
+    label,
+    control,
+    touch,
+    bottom,
+    onPress,
+}: {
+    label: string
+    control: string
+    touch: boolean
+    bottom: number
+    onPress: () => void
+}): JSX.Element {
+    return <Round
         type="button"
-        data-control="attack"
-        aria-label="Attack"
+        data-game-ui
+        data-control={control}
+        aria-label={label}
         $touch={touch}
+        $bottom={bottom}
         onPointerDown={(event) => {
             event.stopPropagation()
             event.preventDefault()
-            input.attack = true
+            onPress()
         }}
     >
-        Attack
-    </Attack>
+        {label}
+    </Round>
+}
+
+const SLOT_LABEL: Record<Slot, string> = {
+    head: 'Head',
+    body: 'Body',
+    weapon: 'Weapon',
+    offhand: 'Offhand',
+    accessory: 'Accessory',
+}
+
+function BagPanel({
+    bag,
+    loadout,
+    catalog,
+    onEquip,
+    onUnequip,
+    onUse,
+    onClose,
+}: {
+    bag: Bag
+    loadout: Loadout
+    catalog: Record<string, CatalogEntry>
+    onEquip: (id: string) => void
+    onUnequip: (slot: Slot) => void
+    onUse: (id: string) => void
+    onClose: () => void
+}): JSX.Element {
+    const slots = Object.keys(SLOT_LABEL) as Slot[]
+    return <BagBox data-control="bag-panel" data-game-ui>
+        <BagHead>
+            <StoreSize>Bag</StoreSize>
+            <Chip type="button" onPointerDown={stopHud} onClick={onClose}>Close</Chip>
+        </BagHead>
+        {bag.stacks.length === 0 && slots.every(slot => loadout[slot] == null) &&
+            <Note>Nothing in the bag yet. Take what is lying in the grass.</Note>}
+        {bag.stacks.map((stack, index) => {
+            const entry = catalog[stack.id]
+            if (entry == null) return null
+            return <SaveRow key={stack.id + '-' + index}>
+                <SaveName>{entry.name}{stack.qty > 1 ? ' × ' + stack.qty : ''}</SaveName>
+                {entry.kind === 'equipable'
+                    ? <Chip type="button" data-control="equip" data-item-id={entry.id} data-game-ui onPointerDown={stopHud} onClick={() => onEquip(entry.id)}>Equip</Chip>
+                    : <Chip type="button" data-control="use" data-item-id={entry.id} data-game-ui onPointerDown={stopHud} onClick={() => onUse(entry.id)}>Use</Chip>}
+            </SaveRow>
+        })}
+        {slots.map(slot => {
+            const id = loadout[slot]
+            if (id == null) return null
+            const entry = catalog[id]
+            return <SaveRow key={slot}>
+                <SaveName>{SLOT_LABEL[slot]}: {entry == null ? id : entry.name}</SaveName>
+                <Chip type="button" data-control="unequip" data-slot={slot} data-game-ui onPointerDown={stopHud} onClick={() => onUnequip(slot)}>Unequip</Chip>
+            </SaveRow>
+        })}
+    </BagBox>
 }
 
 function SaveList({
@@ -466,6 +698,7 @@ function SaveList({
 function JumpButton({ input }: { input: WorldInput }): JSX.Element {
     return <Jump
         type="button"
+        data-game-ui
         data-control="jump"
         aria-label="Jump"
         onPointerDown={(event) => {
@@ -557,13 +790,13 @@ const Loading = styled.div`
 const Hud = styled.div`
     position: absolute;
     z-index: 6;
-    top: 28px;
+    top: 72px;
     left: 12px;
-    right: 12px;
+    right: 112px;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    max-width: 560px;
+    max-width: 520px;
     pointer-events: none;
 `
 
@@ -571,10 +804,6 @@ const Prompt = styled.form`
     display: flex;
     gap: 8px;
     pointer-events: auto;
-    @media (max-width: 700px) {
-        /* The connect control sits in the top-right. Keep Imagine clear of it. */
-        padding-right: calc(108px + env(safe-area-inset-right, 0px));
-    }
 `
 
 const PromptInput = styled.input`
@@ -655,6 +884,16 @@ const HealthFill = styled.div`
     border-radius: 999px;
 `
 
+const Stats = styled.div`
+    align-self: flex-start;
+    font-size: 13px;
+    font-weight: 700;
+    color: #163524;
+    background: rgba(255, 255, 255, 0.88);
+    border-radius: 999px;
+    padding: 4px 10px;
+`
+
 const Note = styled.p`
     margin: 0;
     font-size: 13px;
@@ -717,17 +956,45 @@ const RowButtons = styled.div`
 
 const Hint = styled.div`
     position: absolute;
-    left: 50%;
-    bottom: 28px;
-    transform: translateX(-50%);
-    max-width: calc(100% - 32px);
+    left: 108px;
+    right: 120px;
+    bottom: 22px;
     padding: 8px 14px;
-    border-radius: 999px;
+    border-radius: 16px;
     background: rgba(255, 255, 255, 0.82);
     color: #24533a;
     font-size: 14px;
-    text-align: center;
+    text-align: left;
     pointer-events: none;
+`
+
+const BagBox = styled.div`
+    position: absolute;
+    z-index: 7;
+    left: 12px;
+    bottom: 120px;
+    width: min(300px, calc(100% - 128px));
+    max-height: 46vh;
+    @media (max-width: 900px) {
+        top: 228px;
+        bottom: auto;
+        max-height: 32vh;
+    }
+    overflow: auto;
+    background: rgba(255, 255, 255, 0.96);
+    border-radius: 16px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: auto;
+`
+
+const BagHead = styled.div`
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
 `
 
 const Stick = styled.div`
@@ -757,22 +1024,21 @@ const Knob = styled.div`
     box-shadow: 0 4px 12px rgba(20, 40, 20, 0.28);
 `
 
-const Attack = styled.button<{ $touch: boolean }>`
+const Round = styled.button<{ $touch: boolean, $bottom: number }>`
     position: absolute;
     z-index: 5;
-    right: 18px;
-    bottom: ${p => p.$touch
-        ? 'calc(190px + env(safe-area-inset-bottom))'
-        : 'calc(96px + env(safe-area-inset-bottom))'};
-    min-width: 76px;
-    height: 76px;
-    padding: 0 12px;
+    left: ${p => p.$touch ? '150px' : '16px'};
+    bottom: ${p => `calc(${p.$bottom}px + env(safe-area-inset-bottom))`};
+    width: 72px;
+    height: 72px;
+    padding: 0 8px;
     border-radius: 50%;
     border: 2px solid rgba(255, 255, 255, 0.9);
     background: rgba(198, 72, 48, 0.92);
     box-shadow: 0 10px 22px rgba(28, 58, 32, 0.2);
     color: white;
     font: inherit;
+    font-size: 13px;
     font-weight: 750;
     touch-action: none;
     &:active { transform: scale(0.94); }
@@ -781,10 +1047,10 @@ const Attack = styled.button<{ $touch: boolean }>`
 const Jump = styled.button`
     position: absolute;
     z-index: 5;
-    right: 18px;
-    bottom: calc(102px + env(safe-area-inset-bottom));
-    width: 76px;
-    height: 76px;
+    left: 150px;
+    bottom: calc(192px + env(safe-area-inset-bottom));
+    width: 72px;
+    height: 72px;
     padding: 0;
     border-radius: 50%;
     border: 2px solid rgba(255, 255, 255, 0.9);
