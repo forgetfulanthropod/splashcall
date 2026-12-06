@@ -11,7 +11,7 @@ import { drawWaveform, testVoice, waveformHasEnergy } from './waveform'
 import { keepAwake, readLibrary, recallAudio, rememberAudio, retainAudio, writeLibrary } from './store'
 import { barSeconds, keyLabel, NOTES, ScaleName } from './theory'
 import { clampVolume, meterScale, pieWedge, volumeFromGesture } from './pie'
-import { COLUMN_MAX, DOCK_LEFT, DOCK_MAX, DOCK_PAD, SWITCHER_INSET, TUNE_PAD, Z_PLAY, Z_SCRIM, Z_TUNE } from './layout'
+import { COLUMN_MAX, DOCK_LEFT, DOCK_MAX, DOCK_PAD, SWITCHER_INSET, TAP_MIN, TRACK_NAME_MAX, TUNE_PAD, tuneChipLabel, Z_PLAY, Z_SCRIM, Z_TUNE } from './layout'
 import { probeId, recordingsHeld } from './probe'
 
 const SCALES: ScaleName[] = ['Major', 'Minor', 'Dorian', 'Mixolydian', 'Pentatonic']
@@ -179,7 +179,7 @@ export default function VoiceLooper(): JSX.Element {
                     if (remote == null) return track
                     return {
                         ...track,
-                        name: typeof remote.name === 'string' ? remote.name.slice(0, 24) : track.name,
+                        name: typeof remote.name === 'string' ? remote.name.slice(0, TRACK_NAME_MAX) : track.name,
                         root: clampIndex(remote.root),
                         scale: isScale(remote.scale) ? remote.scale : track.scale,
                         strength: clampPercent(remote.strength, track.strength),
@@ -634,7 +634,7 @@ export default function VoiceLooper(): JSX.Element {
                                     aria-label="Track name"
                                     value={track.name}
                                     autoFocus
-                                    maxLength={24}
+                                    maxLength={TRACK_NAME_MAX}
                                     onChange={(event) => patch(track.id, { name: event.target.value })}
                                     onBlur={() => setEditing(null)}
                                     onKeyDown={(event) => {
@@ -649,7 +649,7 @@ export default function VoiceLooper(): JSX.Element {
                         <HeadTools>
                             <VolumePie label={track.name + ' volume'} value={track.volume} onChange={(volume) => patch(track.id, { volume })} />
                             <Chip type="button" onClick={() => setSheetId(track.id)}>{keyLabel(track.root, track.scale)}</Chip>
-                            <Chip type="button" onClick={() => setSheetId(track.id)}>{tuneLabel(track)}</Chip>
+                            <Chip type="button" onClick={() => setSheetId(track.id)}>{tuneChipLabel(track)}</Chip>
                         </HeadTools>
                     </TrackHead>
                     <RowLine>
@@ -819,8 +819,8 @@ export default function VoiceLooper(): JSX.Element {
                     value={sheet.volume}
                     onChange={(event) => patch(sheet.id, { volume: Number(event.target.value) })}
                 />
-                <Chip type="button" $on={sheet.bypass} onClick={() => patch(sheet.id, { bypass: !sheet.bypass })}>
-                    {sheet.bypass || sheet.strength <= 0 ? 'Tune off' : 'Tune on'}
+                <Chip type="button" role="switch" aria-checked={tuneChipLabel(sheet) === 'Tune: On'} $on={sheet.bypass} onClick={() => patch(sheet.id, { bypass: !sheet.bypass })}>
+                    {tuneChipLabel(sheet)}
                 </Chip>
             </Sheet>
         </SheetBackdrop>}
@@ -910,11 +910,6 @@ function VolumePie(props: { label: string, value: number, onChange: (value: numb
     </PieButton>
 }
 
-function tuneLabel(track: { bypass: boolean, strength: number }): string {
-    if (track.bypass || track.strength <= 0) return 'Tune off'
-    return 'Tune ' + track.strength + '%'
-}
-
 function Chevron(props: { $up?: boolean }): JSX.Element {
     return <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ transform: props.$up ? 'none' : 'rotate(180deg)' }}>
         <path d="M3 10.5 L8 5.5 L13 10.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -991,7 +986,7 @@ function isScale(value: string): value is ScaleName {
 function cleanRemote(track: Track): Track {
     return defaultTrack({
         id: typeof track.id === 'string' ? track.id.slice(0, 40) : 'track',
-        name: typeof track.name === 'string' ? track.name.slice(0, 24) : 'Track',
+        name: typeof track.name === 'string' ? track.name.slice(0, TRACK_NAME_MAX) : 'Track',
         root: clampIndex(track.root),
         scale: isScale(track.scale) ? track.scale : 'Major',
         strength: clampPercent(track.strength, 70),
@@ -1463,6 +1458,7 @@ const NameInput = styled.input`
 
 const IconButton = styled.button`
     flex: 0 0 auto;
+    box-sizing: border-box;
     width: 32px;
     height: 32px;
     border: 0;
@@ -1475,9 +1471,14 @@ const IconButton = styled.button`
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    @media (pointer: coarse) {
+        width: ${TAP_MIN}px;
+        height: ${TAP_MIN}px;
+    }
 `
 
 const Chip = styled.button<{ $on?: boolean }>`
+    box-sizing: border-box;
     border: 0;
     border-radius: 999px;
     background: ${p => p.$on ? '#2f7a45' : '#e0e5ec'};
@@ -1487,6 +1488,10 @@ const Chip = styled.button<{ $on?: boolean }>`
     font-size: 13px;
     font-weight: 700;
     padding: 6px 10px;
+    @media (pointer: coarse) {
+        min-height: ${TAP_MIN}px;
+        min-width: ${TAP_MIN}px;
+    }
 `
 
 const Tiny = styled.button<{ $hot?: boolean, $on?: boolean }>`
@@ -1526,6 +1531,7 @@ const SheetBackdrop = styled.div`
 const Sheet = styled.div`
     width: min(${COLUMN_MAX}px, 100%);
     max-width: 100%;
+    margin: 0 auto;
     max-height: 78%;
     overflow: auto;
     box-sizing: border-box;

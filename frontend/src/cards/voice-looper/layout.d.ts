@@ -11,6 +11,9 @@ export const Z_TUNE: number
 export const Z_PLAY: number
 export const SONG_CLOSE_LABEL: string
 export const SONG_HANDLE_LABEL: string
+export const TRACK_NAME_MAX: number
+export const TAP_MIN: number
+export function tuneChipLabel(track: { bypass?: boolean, strength?: number } | null | undefined): string
 
 export function switcherLeft(viewportWidth: number): number
 export function dockFrame(viewportWidth: number): { left: number, width: number, right: number, maxWidth: number }

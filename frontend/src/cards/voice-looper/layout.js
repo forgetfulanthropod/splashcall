@@ -28,6 +28,13 @@ const Z_PLAY = 40
 
 const SONG_CLOSE_LABEL = 'Close song tools'
 const SONG_HANDLE_LABEL = 'Song tools handle'
+const TRACK_NAME_MAX = 40
+const TAP_MIN = 44
+
+function tuneChipLabel(track) {
+    if (!track || track.bypass || !(track.strength > 0)) return 'Tune: Off'
+    return 'Tune: On'
+}
 
 const PIE = 44
 const PENCIL = 32
@@ -92,6 +99,9 @@ module.exports = {
     Z_PLAY,
     SONG_CLOSE_LABEL,
     SONG_HANDLE_LABEL,
+    TRACK_NAME_MAX,
+    TAP_MIN,
+    tuneChipLabel,
     switcherLeft,
     dockFrame,
     columnFrame,

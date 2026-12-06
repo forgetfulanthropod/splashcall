@@ -34,6 +34,9 @@ const {
     headerNeedsSecondRow,
     nameSlot,
     switcherLeft,
+    TAP_MIN,
+    TRACK_NAME_MAX,
+    tuneChipLabel,
     tuneSheetFrame,
 } = require('../src/cards/voice-looper/layout')
 const { probeId, recordingsHeld } = require('../src/cards/voice-looper/probe')
@@ -424,6 +427,15 @@ test('the play bar and song sheet share one switcher clearance', function () {
     assert.equal(column.width, COLUMN_MAX)
     assert.ok(Math.abs(column.left - (1280 - COLUMN_MAX) / 2) < 0.1)
     assert.equal(columnFrame(390).width, 390)
+})
+
+test('a tune chip says on or off and a track name can run to 40 characters', function () {
+    assert.equal(tuneChipLabel({ bypass: false, strength: 0 }), 'Tune: Off')
+    assert.equal(tuneChipLabel({ bypass: true, strength: 80 }), 'Tune: Off')
+    assert.equal(tuneChipLabel({ bypass: false, strength: 40 }), 'Tune: On')
+    assert.equal(TRACK_NAME_MAX, 40)
+    assert.ok(TAP_MIN >= 44)
+    assert.ok(nameSlot(390, 70, 80) < 40 * 7)
 })
 
 test('the auto-tune sheet matches the track list and stays off the card switcher', function () {
