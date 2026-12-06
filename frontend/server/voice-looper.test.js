@@ -41,6 +41,17 @@ const {
 } = require('../src/cards/voice-looper/layout')
 const { probeId, recordingsHeld } = require('../src/cards/voice-looper/probe')
 const {
+    captureDecision,
+    freshLooper,
+    latencySamples,
+    loopLengthSamples,
+    mixdown,
+    reduceLooper,
+    rmsOf: layerRms,
+    shiftEarlier,
+    sine,
+} = require('../src/cards/voice-looper/looper')
+const {
     barsForMinutes,
     chordAt,
     createMemoryLibrary,
@@ -480,6 +491,64 @@ test('the self-test probe never borrows a real recording', function () {
     assert.equal(recordingsHeld([track], [Object.assign({}, track, { bars: 'free' })]), false)
     assert.equal(recordingsHeld([track], [Object.assign({}, track, { audioId: 'probe' })]), false)
     assert.equal(recordingsHeld([track], [track, defaultTrack({ id: 'wand-1', name: 'Wand bass', wand: true })]), false)
+})
+
+test('later tracks record while earlier tracks keep playing, and the mix stays aligned', function () {
+    const rate = 8000
+    let state = freshLooper({ sampleRate: rate, bpm: 120 })
+    const first = sine(rate, 220, rate, 0.4)
+    state = reduceLooper(state, { type: 'record', id: 't1', bars: 'free', pcm: first })
+    assert.equal(state.masterSamples, first.length)
+    assert.equal(state.playing, true)
+    assert.ok(layerRms(state.tracks[0].buffer) > 0.1)
+    const second = sine(rate, 330, rate, 0.4)
+    second[100] = 1
+    state = reduceLooper(state, { type: 'record', id: 't2', bars: 'free', pcm: second })
+    const third = sine(rate, 440, rate, 0.35)
+    state = reduceLooper(state, { type: 'record', id: 't3', bars: 'free', pcm: third })
+    assert.equal(state.tracks.length, 3)
+    assert.equal(state.tracks[0].buffer[0], first[0])
+    assert.ok(layerRms(state.tracks[1].buffer) > 0.1)
+    assert.ok(layerRms(state.tracks[2].buffer) > 0.1)
+    const mix = mixdown(state, 0, rate)
+    assert.ok(Math.abs(mix[100] - (first[100] + 1 + third[100])) < 1e-4)
+    assert.ok(layerRms(mix) > layerRms(first))
+    const wrapped = mixdown(state, rate - 2, 4)
+    assert.equal(wrapped[2], mix[0])
+    state = reduceLooper(state, { type: 'mute', id: 't2' })
+    const muted = mixdown(state, 0, rate)
+    assert.ok(Math.abs(muted[100] - (first[100] + third[100])) < 1e-4)
+    state = reduceLooper(state, { type: 'clear', id: 't3' })
+    const cleared = mixdown(state, 0, rate)
+    assert.equal(cleared[50], first[50])
+    state = reduceLooper(state, { type: 'stop' })
+    assert.equal(state.playing, false)
+    state = reduceLooper(state, { type: 'play' })
+    state = reduceLooper(state, { type: 'record', id: 't4', bars: 'free', pcm: sine(rate, 550, rate, 0.3) })
+    assert.equal(state.tracks.length, 4)
+    assert.ok(layerRms(state.tracks[3].buffer) > 0.05)
+    assert.equal(state.tracks[0].buffer[10], first[10])
+    ;['worklet', 'script', 'file'].forEach(function (mode) {
+        const before = state.micStops
+        state = reduceLooper(state, { type: 'capture', mode: mode })
+        assert.equal(state.micStops, before)
+        assert.equal(state.contextClosed, false)
+        assert.equal(state.workletRecreated, 0)
+    })
+    const worklet = captureDecision('worklet')
+    assert.equal(worklet.stopMicTracks, false)
+    assert.equal(worklet.closeContext, false)
+    assert.equal(worklet.recreateWorklet, false)
+    assert.equal(worklet.reuseMic, true)
+    assert.equal(worklet.resumeContext, true)
+    assert.equal(worklet.startFileRecorder, false)
+    assert.equal(worklet.fileRecorderUsesClone, true)
+    assert.equal(captureDecision('file').startFileRecorder, true)
+    const bars = loopLengthSamples({ samples: 10, sampleRate: rate, bpm: 120, bars: 1 })
+    assert.equal(bars, rate * 2)
+    const shifted = shiftEarlier(first, latencySamples({ sampleRate: rate, outputLatency: 0.01, baseLatency: 0 }))
+    assert.equal(shifted[0], first[80])
+    assert.equal(latencySamples({ sampleRate: rate, outputLatency: 2, baseLatency: 2 }), rate / 4)
 })
 
 test('the volume pie maps drag, angle, and track gain', function () {
