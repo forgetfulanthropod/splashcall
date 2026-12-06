@@ -78,6 +78,9 @@
                 "src/cards/open-world/spec.js",
                 "src/cards/open-world/game.js",
                 "src/cards/open-world/asset-store.js",
+                "src/cards/open-world/layout.js",
+                "src/cards/open-world/camera.js",
+                "src/cards/open-world/input.js",
                 "src/cards/voice-looper/theory.js",
                 "src/cards/voice-looper/layout.js",
                 "src/cards/voice-looper/probe.js"

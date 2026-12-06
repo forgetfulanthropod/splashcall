@@ -15,7 +15,8 @@ import {
     setFlash,
     standOnGround,
 } from './actors'
-import { calmAll, hitNpc, homeMood, NpcState, stepNpc, strikeDamage } from './game'
+import { betweenCamera, FADE_OPACITY, pullCamera, segmentHitsSphere } from './camera'
+import { calmAll, hitNpc, homeMood, nearestStrike, NpcState, stepNpc, strikeDamage } from './game'
 import {
     ASSET_INFO,
     buildGrassPixels,
@@ -107,6 +108,7 @@ export type WorldHandle = {
     setRemote: (pose: Pose) => void
     getPlayerState: () => PlayerState
     heal: (amount: number) => void
+    setWeaponEquipped: (equipped: boolean) => void
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -212,6 +214,8 @@ export function mountWorld(
     let respawnPulse = false
     const weaponPivot = makeWeapon(spec.weapon)
     placeWeaponInHand(weaponPivot)
+    weaponPivot.visible = false
+    let weaponEquipped = false
     if (options.art != null && options.art.weapon) dressWeapon(weaponPivot, options.art.weapon)
     const slash = makeSlash('#ffcc33')
     let playerFlashed = false
@@ -248,6 +252,13 @@ export function mountWorld(
     let remoteHas = false
 
     const desiredCam = new THREE.Vector3()
+    const camLook = new THREE.Vector3()
+    const rayOrigin = new THREE.Vector3()
+    const rayDir = new THREE.Vector3()
+    const raycaster = new THREE.Raycaster()
+    const occluderMeshes: THREE.InstancedMesh[] = []
+    const canopies: Canopy[] = []
+    const fadedKeys = new Map<string, { mesh: THREE.InstancedMesh, index: number }>()
     const loader = new GLTFLoader()
     let characterTemplate: { scene: THREE.Group, animations: THREE.AnimationClip[] } | null = null
     let rockTemplate: THREE.Object3D | null = null
@@ -262,7 +273,7 @@ export function mountWorld(
     loader.load(assetUrl('props.glb'), (gltf) => {
         if (disposed) return
         rockTemplate = cloneProp(gltf.scene, 'Rock_Medium_1')
-        addProps(scene, gltf.scene, colliders, placements, spec.hills)
+        addProps(scene, gltf.scene, colliders, placements, spec.hills, occluderMeshes, canopies)
         finishLoad()
     }, undefined, (err) => {
         console.error('Open World props failed to load', err)
@@ -284,6 +295,7 @@ export function mountWorld(
             ;(bone == null ? built.root : bone).add(accessory)
         }
         const hand = findBone(built.root, 'hand_r')
+        weaponPivot.visible = weaponEquipped
         ;(hand == null ? localRoot : hand).add(weaponPivot)
         const remote = adoptCharacter(SkeletonUtils.clone(characterTemplate.scene), characterTemplate.animations, { main: '#3c7de0', joint: '#f2d56a' })
         remoteRoot.add(remote.root)
@@ -295,6 +307,7 @@ export function mountWorld(
     }, undefined, (err) => {
         console.error('Open World character failed to load', err)
         localRoot.add(makeFallback())
+        weaponPivot.visible = weaponEquipped
         localRoot.add(weaponPivot)
         finishLoad()
     })
@@ -495,6 +508,8 @@ export function mountWorld(
             lookY + sp * dist,
             pos.z + Math.cos(camYaw) * cp * dist
         )
+        camLook.set(pos.x, lookY, pos.z)
+        resolveOcclusion(camLook)
         if (snapCam) {
             camera.position.copy(desiredCam)
             snapCam = false
@@ -502,6 +517,93 @@ export function mountWorld(
             camera.position.lerp(desiredCam, 1 - Math.exp(-8 * dt))
         }
         camera.lookAt(pos.x, lookY, pos.z)
+    }
+
+    function resolveOcclusion(look: THREE.Vector3): void {
+        const dx = desiredCam.x - look.x
+        const dy = desiredCam.y - look.y
+        const dz = desiredCam.z - look.z
+        const full = Math.hypot(dx, dy, dz)
+        if (full < 1e-4 || occluderMeshes.length === 0) {
+            restoreFades(new Set<string>())
+            return
+        }
+        rayDir.set(dx / full, dy / full, dz / full)
+        rayOrigin.copy(look).addScaledVector(rayDir, 0.42)
+        raycaster.set(rayOrigin, rayDir)
+        raycaster.near = 0
+        raycaster.far = Math.max(0, full - 0.42)
+        const hits = raycaster.intersectObjects(occluderMeshes, false)
+        let solidDistance: number | null = null
+        for (let i = 0; i < hits.length; i++) {
+            const hit = hits[i]
+            if (hit.object.userData.occluder !== 'solid') continue
+            const fromLook = hit.distance + 0.42
+            if (solidDistance == null || fromLook < solidDistance) solidDistance = fromLook
+        }
+        const pulled = pullCamera(
+            { x: look.x, y: look.y, z: look.z },
+            { x: desiredCam.x, y: desiredCam.y, z: desiredCam.z },
+            solidDistance
+        )
+        desiredCam.set(pulled.x, pulled.y, pulled.z)
+        const next = new Set<string>()
+        for (let i = 0; i < hits.length; i++) {
+            const hit = hits[i]
+            const mesh = hit.object as THREE.InstancedMesh
+            if (mesh.userData.fadeable !== true) continue
+            if (!betweenCamera(hit.distance + 0.42, pulled.distance)) continue
+            const index = typeof hit.instanceId === 'number' ? hit.instanceId : 0
+            markFade(mesh, index, next)
+        }
+        for (let i = 0; i < canopies.length; i++) {
+            const canopy = canopies[i]
+            if (!segmentHitsSphere(
+                { x: look.x, y: look.y, z: look.z },
+                { x: desiredCam.x, y: desiredCam.y, z: desiredCam.z },
+                { x: canopy.x, y: canopy.y, z: canopy.z },
+                canopy.radius
+            )) continue
+            markFade(canopy.mesh, canopy.index, next)
+        }
+        restoreFades(next)
+    }
+
+    function markFade(mesh: THREE.InstancedMesh, index: number, next: Set<string>): void {
+        const key = mesh.uuid + ':' + index
+        next.add(key)
+        paintInstance(mesh, index, FADE_OPACITY)
+        fadedKeys.set(key, { mesh: mesh, index: index })
+    }
+
+    function restoreFades(next: Set<string>): void {
+        fadedKeys.forEach((slot, key) => {
+            if (next.has(key)) return
+            paintInstance(slot.mesh, slot.index, 1)
+            fadedKeys.delete(key)
+        })
+    }
+
+    function paintInstance(mesh: THREE.InstancedMesh, index: number, opacity: number): void {
+        const attr = mesh.geometry.getAttribute('instanceOpacity') as THREE.InstancedBufferAttribute
+        if (attr == null) return
+        const prev = attr.getX(index)
+        if (Math.abs(prev - opacity) < 0.001) return
+        attr.setX(index, opacity)
+        attr.needsUpdate = true
+        const rawCount = mesh.userData.fadeCount
+        const count = typeof rawCount === 'number' ? rawCount : 0
+        let nextCount = count
+        if (opacity < 0.99 && prev >= 0.99) nextCount = count + 1
+        else if (opacity >= 0.99 && prev < 0.99) nextCount = Math.max(0, count - 1)
+        mesh.userData.fadeCount = nextCount
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        const faded = nextCount > 0
+        if (mat.transparent !== faded) {
+            mat.transparent = faded
+            mat.depthWrite = !faded
+            mat.needsUpdate = true
+        }
     }
 
     function updateRemote(dt: number): void {
@@ -611,19 +713,23 @@ export function mountWorld(
     }
 
     function melee(): void {
-        const fx = Math.sin(facing)
-        const fz = Math.cos(facing)
         const reach = Math.max(2.6, spec.weapon.range + 0.45)
+        const bodies: { id: string, x: number, z: number, alive: boolean }[] = []
         for (let i = 0; i < enemies.length; i++) {
             const enemy = enemies[i]
-            if (!enemy.alive || enemy.dying > 0) continue
-            const dx = enemy.x - pos.x
-            const dz = enemy.z - pos.z
-            const dist = Math.hypot(dx, dz)
-            if (dist > reach) continue
-            const dot = dist < 0.05 ? 1 : (dx / dist) * fx + (dz / dist) * fz
-            if (dot < 0.2) continue
-            hurtEnemy(enemy, strikeDamage(kit.attack, 0))
+            bodies.push({
+                id: enemy.id,
+                x: enemy.x,
+                z: enemy.z,
+                alive: enemy.alive && enemy.dying <= 0,
+            })
+        }
+        const id = nearestStrike({ x: pos.x, z: pos.z }, facing, reach, bodies)
+        if (id == null) return
+        for (let i = 0; i < enemies.length; i++) {
+            if (enemies[i].id !== id) continue
+            hurtEnemy(enemies[i], strikeDamage(kit.attack, 0))
+            return
         }
     }
 
@@ -1219,6 +1325,10 @@ export function mountWorld(
             if (health <= 0) return
             health = Math.min(kit.maxHp || PLAYER_MAX_HEALTH, health + Math.max(0, amount))
         },
+        setWeaponEquipped(equipped: boolean): void {
+            weaponEquipped = equipped
+            weaponPivot.visible = equipped
+        },
         setRemote(pose: Pose): void {
             if (remoteHas) remoteFrom = renderedRemote()
             else remoteFrom = pose
@@ -1438,12 +1548,23 @@ function makeSky(sky: WorldSpec['sky']): THREE.Mesh {
     return mesh
 }
 
+type Canopy = {
+    mesh: THREE.InstancedMesh
+    index: number
+    x: number
+    y: number
+    z: number
+    radius: number
+}
+
 function addProps(
     scene: THREE.Scene,
     root: THREE.Object3D,
     colliders: Circle[],
     placements: Placement[],
-    hills: number
+    hills: number,
+    occluders: THREE.InstancedMesh[],
+    canopies: Canopy[]
 ): void {
     root.updateMatrixWorld(true)
     const counts = new Map<string, number>()
@@ -1465,7 +1586,7 @@ function addProps(
         const proto = protos.get(spot.asset)
         if (info == null || proto == null) continue
         const scale = (info.targetHeight / proto.height) * spot.scale
-        placeOne(proto, info, spot.x, spot.z, spot.yaw, scale, hills, dummy, colliders)
+        placeOne(proto, info, spot.x, spot.z, spot.yaw, scale, hills, dummy, colliders, canopies)
     }
     protos.forEach((proto) => {
         for (let p = 0; p < proto.parts.length; p++) {
@@ -1477,6 +1598,7 @@ function addProps(
                 mesh.receiveShadow = true
             }
             if (mesh.parent == null) scene.add(mesh)
+            occluders.push(mesh)
         }
     })
 }
@@ -1484,6 +1606,7 @@ function addProps(
 type ProtoPart = {
     mesh: THREE.InstancedMesh
     cutout: boolean
+    canopy: boolean
 }
 type PropProto = {
     height: number
@@ -1521,7 +1644,10 @@ function prepareProto(node: THREE.Object3D, capacity: number): PropProto {
         geoms[i].translate(-cx, -box.min.y, -cz)
         const mesh = new THREE.InstancedMesh(geoms[i], mats[i], capacity)
         mesh.count = 0
-        parts.push({ mesh, cutout: isCutoutName(mats[i].name) || isCutoutName(node.name) })
+        const cutout = isCutoutName(mats[i].name) || isCutoutName(node.name)
+        attachInstanceFade(mesh)
+        mesh.userData.occluder = cutout ? 'canopy' : 'solid'
+        parts.push({ mesh, cutout, canopy: cutout && /tree/i.test(node.name) })
     }
     return { height, parts, cursor: 0, capacity, castShadow: info == null ? true : info.castShadow }
 }
@@ -1535,7 +1661,8 @@ function placeOne(
     scale: number,
     hills: number,
     dummy: THREE.Object3D,
-    colliders: Circle[]
+    colliders: Circle[],
+    canopies: Canopy[]
 ): void {
     if (proto.cursor >= proto.capacity) return
     const y = terrainHeight(x, z, hills)
@@ -1550,9 +1677,40 @@ function placeOne(
         mesh.count = index + 1
     }
     proto.cursor += 1
+    const worldHeight = proto.height * scale
+    for (let p = 0; p < proto.parts.length; p++) {
+        if (!proto.parts[p].canopy) continue
+        canopies.push({
+            mesh: proto.parts[p].mesh,
+            index: index,
+            x: x,
+            y: y + worldHeight * 0.62,
+            z: z,
+            radius: Math.max(0.8, worldHeight * 0.4),
+        })
+    }
     if (info.collide > 0) {
         const base = info.targetHeight / proto.height
         colliders.push({ x, z, r: info.collide * (scale / Math.max(0.001, base)) })
+    }
+}
+
+function attachInstanceFade(mesh: THREE.InstancedMesh): void {
+    const source = mesh.material as THREE.Material
+    const mat = source.clone()
+    mesh.material = mat
+    const data = new Float32Array(mesh.instanceMatrix.count)
+    data.fill(1)
+    mesh.geometry.setAttribute('instanceOpacity', new THREE.InstancedBufferAttribute(data, 1))
+    mesh.userData.fadeCount = 0
+    mesh.userData.fadeable = true
+    mat.onBeforeCompile = (shader: { vertexShader: string, fragmentShader: string }) => {
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nattribute float instanceOpacity;\nvarying float vInstanceOpacity;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInstanceOpacity = instanceOpacity;')
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying float vInstanceOpacity;')
+            .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\ndiffuseColor.a *= vInstanceOpacity;')
     }
 }
 

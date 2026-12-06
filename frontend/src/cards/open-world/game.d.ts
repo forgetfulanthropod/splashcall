@@ -50,6 +50,14 @@ export function spawnNpc(input: { id: string, temperament?: string, mood?: strin
 export function stepNpc(npc: NpcState, dt: number, player: { x: number, z: number }): StepResult
 export function hitNpc(npcs: NpcState[], id: string): NpcState[]
 export function calmAll(npcs: NpcState[]): NpcState[]
+export function nearestStrike(
+    origin: { x: number, z: number },
+    yaw: number,
+    reach: number,
+    bodies: { id: string, x: number, z: number, alive?: boolean }[]
+): string | null
+export function gearBonus(entry: CatalogEntry | null | undefined): string
+export function weaponEquipped(loadout: Loadout | null | undefined): boolean
 export function emptyBag(): Bag
 export function addItem(bag: Bag, entry: CatalogEntry, qty: number): { bag: Bag, added: number, leftover: number }
 export function removeItem(bag: Bag, id: string, qty: number): { bag: Bag, removed: number }

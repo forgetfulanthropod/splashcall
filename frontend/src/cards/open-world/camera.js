@@ -1,0 +1,79 @@
+/**
+ * Third-person camera collision. Pure math: the world raycasts, then asks
+ * these helpers how far to pull in and which canopies to fade.
+ */
+
+const CAM_MIN = 1.45
+const CAM_GAP = 0.32
+const FADE_OPACITY = 0.28
+
+function length3(dx, dy, dz) {
+    return Math.hypot(dx, dy, dz)
+}
+
+/**
+ * Pull the camera toward the player when a solid hit is closer than the
+ * desired boom. Never closer than CAM_MIN, and never farther than desired
+ * (a hill may already have tucked the camera in).
+ * solidDistance is the distance from the look point to the first solid hit,
+ * or null when nothing solid blocks the boom.
+ */
+function pullCamera(origin, desired, solidDistance) {
+    const dx = desired.x - origin.x
+    const dy = desired.y - origin.y
+    const dz = desired.z - origin.z
+    const full = length3(dx, dy, dz)
+    if (full < 1e-5) {
+        return { x: origin.x, y: origin.y, z: origin.z, distance: 0, pulled: false }
+    }
+    let dist = full
+    if (typeof solidDistance === 'number' && Number.isFinite(solidDistance) && solidDistance < full) {
+        dist = Math.min(full, Math.max(CAM_MIN, solidDistance - CAM_GAP))
+    }
+    const t = dist / full
+    return {
+        x: origin.x + dx * t,
+        y: origin.y + dy * t,
+        z: origin.z + dz * t,
+        distance: dist,
+        pulled: dist < full - 1e-3,
+    }
+}
+
+function betweenCamera(hitDistance, cameraDistance) {
+    return hitDistance > 0.05 && hitDistance < cameraDistance - 0.04
+}
+
+function segmentHitsSphere(a, b, center, radius) {
+    const abx = b.x - a.x
+    const aby = b.y - a.y
+    const abz = b.z - a.z
+    const acx = center.x - a.x
+    const acy = center.y - a.y
+    const acz = center.z - a.z
+    const ab2 = abx * abx + aby * aby + abz * abz
+    if (ab2 < 1e-8) {
+        return acx * acx + acy * acy + acz * acz <= radius * radius
+    }
+    let t = (acx * abx + acy * aby + acz * abz) / ab2
+    if (t < 0) t = 0
+    else if (t > 1) t = 1
+    const dx = acx - abx * t
+    const dy = acy - aby * t
+    const dz = acz - abz * t
+    return dx * dx + dy * dy + dz * dz <= radius * radius
+}
+
+function fadeOpacity(blocking) {
+    return blocking === true ? FADE_OPACITY : 1
+}
+
+module.exports = {
+    CAM_MIN,
+    CAM_GAP,
+    FADE_OPACITY,
+    pullCamera,
+    betweenCamera,
+    segmentHitsSphere,
+    fadeOpacity,
+}

@@ -17,6 +17,11 @@ const {
     strikeDamage,
     consumeItem,
     unequip,
+    nearestStrike,
+    gearBonus,
+    weaponEquipped,
+    catalogFrom,
+    baseStats,
 } = require('../src/cards/open-world/game')
 const {
     acceptGenerated,
@@ -328,4 +333,76 @@ test('generated JSON is clamped, and garbage falls back to a stable seeded world
     assert.equal(offlineNotice(0, credits).includes('offline'), true)
     assert.equal(offlineNotice(404, '').includes('offline'), true)
     assert.equal(offlineNotice(200, credits).includes('could not use'), true)
+})
+
+test('offline notices distinguish network, 404, 500, 403, and bad JSON', function () {
+    const credits = 'Your team has used all of its credits. Buy more at x.ai.'
+    assert.equal(offlineNotice(404, ''), 'Practice world. The creator is offline.')
+    assert.equal(offlineNotice(0, ''), 'Practice world. The creator is offline.')
+    assert.equal(offlineNotice(500, 'internal'), 'The world creator hit an error. Playing an offline world.')
+    assert.equal(offlineNotice(503, 'sk-live-secret'), 'The world creator hit an error. Playing an offline world.')
+    assert.equal(offlineNotice(500, 'sk-live-secret').includes('sk-'), false)
+    assert.equal(offlineNotice(403, credits), credits)
+    assert.equal(offlineNotice(403, credits).includes('credits'), true)
+    assert.equal(offlineNotice(200, ''), 'Practice world. The creator sent a world I could not use.')
+    assert.equal(offlineNotice(200, 'not json').includes('could not use'), true)
+})
+
+test('one swing hits only the nearest person in front, and loyal friends may still join', function () {
+    const origin = { x: 0, z: 0 }
+    const reach = 2.6
+    const bodies = [
+        { id: 'far', x: 0, z: 2.2, alive: true },
+        { id: 'near', x: 0, z: 1.2, alive: true },
+        { id: 'back', x: 0, z: -1.2, alive: true },
+        { id: 'down', x: 0, z: 0.4, alive: false },
+    ]
+    assert.equal(nearestStrike(origin, 0, reach, bodies), 'near')
+    assert.equal(nearestStrike(origin, 0, 1, bodies), null)
+
+    const stranger = spawnNpc({ id: 'far', temperament: 'calm', group: 'road', x: 0, z: 2.2 })
+    const victim = spawnNpc({ id: 'near', temperament: 'loyal', group: 'grove', x: 0, z: 1.2 })
+    const friend = spawnNpc({ id: 'nia', temperament: 'calm', group: 'grove', x: 0.5, z: 2 })
+    const id = nearestStrike(origin, 0, reach, [
+        { id: stranger.id, x: stranger.x, z: stranger.z, alive: true },
+        { id: victim.id, x: victim.x, z: victim.z, alive: true },
+        { id: friend.id, x: friend.x, z: friend.z, alive: true },
+    ])
+    assert.equal(id, 'near')
+    const after = hitNpc([stranger, victim, friend], id)
+    assert.equal(after[0].mood, 'peaceful')
+    assert.equal(after[1].mood, 'provoked')
+    assert.equal(after[2].mood, 'provoked')
+})
+
+test('aggro cools off only after the player stays farther than 12 m', function () {
+    let npc = spawnNpc({ id: 'lina', temperament: 'calm', x: 0, z: 0 })
+    npc = hitNpc([npc], 'lina')[0]
+    npc = stepNpc(npc, 1, { x: 0, z: 0 }).npc
+    assert.equal(npc.mood, 'aggro')
+
+    for (let i = 0; i < 10; i++) npc = stepNpc(npc, 0.5, { x: 0, z: 11 }).npc
+    assert.equal(npc.mood, 'aggro')
+
+    let close = npc
+    close = stepNpc(close, 2, { x: 20, z: 0 }).npc
+    assert.equal(close.mood, 'aggro')
+    close = stepNpc(close, 0.2, { x: 1, z: 0 }).npc
+    assert.equal(close.mood, 'aggro')
+    assert.equal(close.leash, 0)
+    close = stepNpc(close, 2, { x: 20, z: 0 }).npc
+    assert.equal(close.mood, 'aggro')
+    close = stepNpc(close, 2, { x: 20, z: 0 }).npc
+    assert.equal(close.mood, 'peaceful')
+})
+
+test('the meadow blade adds 4 attack and the sword shows only while that slot is filled', function () {
+    const meadow = practiceWorlds()[0]
+    const catalog = catalogFrom(meadow)
+    assert.equal(gearBonus(catalog['meadow-blade']), '+4 ATK')
+    assert.equal(baseStats(meadow.weapon.damage).attack, 12)
+    const worn = Object.assign(emptyLoadout(), { weapon: 'meadow-blade' })
+    assert.equal(statTotals(baseStats(meadow.weapon.damage), worn, catalog).attack, 16)
+    assert.equal(weaponEquipped(emptyLoadout()), false)
+    assert.equal(weaponEquipped(worn), true)
 })
