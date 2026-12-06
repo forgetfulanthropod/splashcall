@@ -4,6 +4,7 @@ import { MicLevel } from './engine'
 import { Song, SongTrack, formatClock, parseProgression, PRESETS, songSeconds } from './song'
 import { barSeconds } from './theory'
 import { drawLane } from './waveform'
+import { DOCK_LEFT, DOCK_MAX, SONG_HANDLE_LABEL, SWITCHER_INSET, Z_SONG } from './layout'
 
 const TABS = ['Song', 'Mic', 'Chords', 'Distort', 'Revisions', 'Other'] as const
 export type SheetTab = typeof TABS[number]
@@ -47,7 +48,7 @@ export default function PlaySheet(props: Props): JSX.Element {
     const [selected, setSelected] = useState(song.tracks[0] ? song.tracks[0].id : '')
     const track = song.tracks.find((item) => item.id === selected) || song.tracks[0]
     return <Sheet role="dialog" aria-label="Song">
-        <Handle type="button" aria-label="Close song tools" onClick={props.onClose} />
+        <Handle type="button" aria-label={SONG_HANDLE_LABEL} onClick={props.onClose} />
         <Tabs>
             {TABS.map((tab) =>
                 <Tab key={tab} type="button" $on={props.tab === tab} onClick={() => props.onTab(tab)}>{tab}</Tab>
@@ -204,7 +205,7 @@ function Timeline(props: {
             <Playhead style={{ left: playX }} />
             {props.song.tracks.map((track) =>
                 <Lane key={track.id} $on={track.id === props.selected} onClick={() => props.onSelect(track.id)}>
-                    <LaneName>{track.name}</LaneName>
+                    <LaneName title={track.name}>{track.name}</LaneName>
                     <LaneWave
                         peaks={props.waves[track.id]}
                         width={Math.max(cell, width - 64)}
@@ -307,12 +308,15 @@ function Curve(props: { points: { x: number, y: number }[], onChange: (points: {
 
 const Sheet = styled.section`
     position: absolute;
-    z-index: 35;
-    left: 8px;
-    right: 120px;
+    z-index: ${Z_SONG};
+    left: ${DOCK_LEFT}px;
+    width: min(${DOCK_MAX}px, calc(100% - ${DOCK_LEFT}px - ${SWITCHER_INSET}px));
+    right: auto;
     bottom: calc(146px + env(safe-area-inset-bottom));
+    box-sizing: border-box;
     max-height: 58vh;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 8px 10px 12px;
     border-radius: 16px 16px 0 0;
     background: #DFE5EC;
@@ -331,10 +335,13 @@ const Handle = styled.button`
 const Tabs = styled.div`
     display: flex;
     gap: 6px;
+    max-width: 100%;
+    min-width: 0;
     overflow-x: auto;
     margin-bottom: 8px;
 `
 const Tab = styled.button<{ $on?: boolean }>`
+    flex: 0 0 auto;
     border: 0;
     border-radius: 999px;
     background: ${p => p.$on ? '#2f7a45' : '#e0e5ec'};
@@ -392,6 +399,9 @@ const LaneName = styled.span`
     left: 0;
     width: 64px;
     flex: 0 0 64px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: 11px;
     font-weight: 700;
     background: #e7edf3;

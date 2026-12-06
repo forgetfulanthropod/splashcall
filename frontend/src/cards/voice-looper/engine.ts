@@ -1017,6 +1017,12 @@ export class LoopEngine {
         this.pendingAudio.delete(id)
     }
 
+    /** Drop a test probe. It never belonged to the song. */
+    discardClip(id: string): void {
+        this.pendingAudio.delete(id)
+        this.removeTrack(id)
+    }
+
     retainTracks(ids: string[]): void {
         Array.from(this.tracks.keys()).forEach((id) => {
             if (ids.indexOf(id) < 0) this.removeTrack(id)
