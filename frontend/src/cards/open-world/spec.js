@@ -4,10 +4,14 @@
  * and it does not read an API key.
  */
 
+// Shared with the phone bundle. This file stays plain CommonJS.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { decorateNpc, generateContent, sanitizeGoods } = require('./game')
+
 const TEXTURE_SIZE = 256
 const MAX_PROP_GROUPS = 6
 const MAX_PROP_INSTANCES = 110
-const MAX_ENEMY_KINDS = 3
+const MAX_ENEMY_KINDS = 4
 const MAX_ENEMIES = 8
 const MAX_NAME = 28
 
@@ -65,7 +69,7 @@ const NAMED_COLORS = {
 const WORLD_SCHEMA = {
     type: 'object',
     additionalProperties: false,
-    required: ['name', 'biome', 'palette', 'sky', 'hills', 'props', 'player', 'weapon', 'enemies'],
+    required: ['name', 'biome', 'palette', 'sky', 'hills', 'props', 'player', 'weapon', 'enemies', 'items', 'equipables', 'pickups'],
     properties: {
         name: { type: 'string', maxLength: MAX_NAME },
         biome: { type: 'string', enum: BIOMES },
@@ -114,7 +118,7 @@ const WORLD_SCHEMA = {
             items: {
                 type: 'object',
                 additionalProperties: false,
-                required: ['name', 'count', 'health', 'speed', 'behavior', 'model', 'tint', 'scale', 'damage'],
+                required: ['name', 'count', 'health', 'speed', 'behavior', 'model', 'tint', 'scale', 'damage', 'temperament', 'group', 'dialogue', 'loot'],
                 properties: {
                     name: { type: 'string', maxLength: 18 },
                     count: { type: 'integer', minimum: 1, maximum: 4 },
@@ -125,6 +129,61 @@ const WORLD_SCHEMA = {
                     tint: { type: 'string', maxLength: 16 },
                     scale: { type: 'number', minimum: 0.65, maximum: 1.7 },
                     damage: { type: 'integer', minimum: 3, maximum: 14 },
+                    temperament: { type: 'string', enum: ['calm', 'wary', 'loyal', 'pack'] },
+                    group: { type: 'string', maxLength: 16 },
+                    dialogue: {
+                        type: 'array',
+                        maxItems: 2,
+                        items: { type: 'string', maxLength: 80 },
+                    },
+                    loot: { type: 'string', maxLength: 16 },
+                },
+            },
+        },
+        items: {
+            type: 'array',
+            maxItems: 4,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['id', 'name', 'stack', 'hp'],
+                properties: {
+                    id: { type: 'string', maxLength: 16 },
+                    name: { type: 'string', maxLength: 18 },
+                    stack: { type: 'integer', minimum: 1, maximum: 20 },
+                    hp: { type: 'integer', minimum: 0, maximum: 30 },
+                },
+            },
+        },
+        equipables: {
+            type: 'array',
+            maxItems: 4,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['id', 'name', 'slot', 'attack', 'defense', 'speed', 'hp'],
+                properties: {
+                    id: { type: 'string', maxLength: 16 },
+                    name: { type: 'string', maxLength: 18 },
+                    slot: { type: 'string', enum: ['head', 'body', 'weapon', 'offhand', 'accessory'] },
+                    attack: { type: 'integer', minimum: 0, maximum: 12 },
+                    defense: { type: 'integer', minimum: 0, maximum: 10 },
+                    speed: { type: 'integer', minimum: 0, maximum: 4 },
+                    hp: { type: 'integer', minimum: 0, maximum: 25 },
+                },
+            },
+        },
+        pickups: {
+            type: 'array',
+            maxItems: 6,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['item', 'x', 'z'],
+                properties: {
+                    item: { type: 'string', maxLength: 16 },
+                    x: { type: 'number', minimum: -16, maximum: 16 },
+                    z: { type: 'number', minimum: -16, maximum: 16 },
                 },
             },
         },
@@ -144,11 +203,19 @@ const WORLD_PROMPT = [
     'accessory is none, hat, cape, horns, or halo. Pick one that fits.',
     'weapon.type is sword, staff, bow, or blaster. The mesh is built in code. Do not name a file.',
     'Sword and staff damage is 8 to 16 and range is about 2. Bow and blaster damage is 6 to 12 and range is 8 to 12.',
-    'enemies: 1 or 2 kinds. count is 2 to 4. health is 12 to 40. speed is 1 to 3.',
-    'behavior is wander, chase, or ranged. Give the player one kind that chases or shoots.',
+    'enemies are the people in the world. They start peaceful and never attack first.',
+    'Use 3 or 4 people. count is 1. health is 12 to 40. speed is 1 to 3. damage is 4 to 10.',
+    'behavior is how they fight back after the player hits them: chase or ranged. wander is allowed and still will not attack first.',
+    'temperament is calm, wary, loyal, or pack. group is one short word such as grove.',
+    'dialogue is one short friendly line. loot is an item or equipable id, or an empty string.',
     'model is procedural, rock, or character. Prefer procedural. Use character at most once.',
-    'tint, scale near 1, damage 4 to 10.',
-    'The game scatters props and enemies. You only choose counts and colors.',
+    'tint and scale near 1.',
+    'items are food. 1 or 2. id is a short slug. stack is 4 to 12. hp is the heal, 6 to 18.',
+    'equipables are 2 pieces. slot is head, body, weapon, offhand, or accessory.',
+    'attack, defense, speed, and hp are small integers. Most stats are 0. One stat is the point of the piece.',
+    'pickups are 2 or 3. item is an id you listed. x and z are between -8 and 8, and not both near 0.',
+    'Put one pickup near the player: x between -2 and 0, z between -2 and 0.',
+    'The game scatters trees and people when you leave a spot out. You choose counts, colors, names, and gear.',
     'No code, no URLs, no secrets.',
 ].join(' ')
 
@@ -289,7 +356,7 @@ function sanitizeProps(value, biome) {
     return props.length > 0 ? props : defaultProps(biome)
 }
 
-function sanitizeEnemies(value) {
+function sanitizeEnemies(value, ids) {
     const source = Array.isArray(value) ? value : []
     const enemies = []
     let bodies = 0
@@ -309,7 +376,7 @@ function sanitizeEnemies(value) {
         if (count > room) count = room
         bodies += count
         const behavior = oneOf(BEHAVIORS, item.behavior, 'chase')
-        enemies.push({
+        enemies.push(decorateNpc({
             name: cleanName(item.name, model === 'rock' ? 'Golem' : 'Critter'),
             count,
             health: clampInt(item.health, 8, 60, 20),
@@ -319,10 +386,10 @@ function sanitizeEnemies(value) {
             tint: cssColor(item.tint, '#c4523a'),
             scale: round3(clamp(item.scale, 0.65, 1.7, 1)),
             damage: clampInt(item.damage, 3, 14, 6),
-        })
+        }, item, ids))
     }
     if (enemies.length === 0) {
-        enemies.push({
+        enemies.push(decorateNpc({
             name: 'Critter',
             count: 3,
             health: 18,
@@ -332,7 +399,7 @@ function sanitizeEnemies(value) {
             tint: '#c4523a',
             scale: 1,
             damage: 6,
-        })
+        }, {}, ids))
     }
     return enemies
 }
@@ -363,6 +430,8 @@ function sanitizeWorld(raw) {
     const source = raw && typeof raw === 'object' ? raw : {}
     const biome = oneOf(BIOMES, source.biome, 'meadow')
     const fallback = practiceTemplate(biome)
+    const goods = sanitizeGoods(source)
+    const cast = Array.isArray(source.enemies) ? source.enemies : source.npcs
     return {
         name: cleanName(source.name, fallback.name),
         biome,
@@ -372,8 +441,27 @@ function sanitizeWorld(raw) {
         props: sanitizeProps(source.props, biome),
         player: sanitizePlayer(source.player),
         weapon: sanitizeWeapon(source.weapon),
-        enemies: sanitizeEnemies(source.enemies),
+        enemies: sanitizeEnemies(cast, goods.ids),
+        items: goods.items,
+        equipables: goods.equipables,
+        pickups: goods.pickups,
     }
+}
+
+function seededWorld(idea) {
+    const base = practiceWorldFor(idea)
+    const extra = generateContent(String(idea || 'meadow'))
+    return sanitizeWorld(Object.assign({}, base, extra))
+}
+
+function acceptGenerated(raw, seed) {
+    if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
+        return { world: seededWorld(seed), fallback: true, reason: 'invalid-json' }
+    }
+    const useful = raw.name != null || raw.biome != null || raw.enemies != null
+        || raw.items != null || raw.equipables != null || raw.npcs != null
+    if (!useful) return { world: seededWorld(seed), fallback: true, reason: 'empty' }
+    return { world: sanitizeWorld(raw), fallback: false, reason: '' }
 }
 
 function round3(value) {
@@ -385,7 +473,7 @@ function buildWorldChatRequest(idea) {
         model: 'grok-4.7',
         reasoning_effort: 'low',
         temperature: 0.7,
-        max_tokens: 1800,
+        max_tokens: 2200,
         messages: [
             { role: 'system', content: WORLD_PROMPT },
             { role: 'user', content: 'World:\n' + idea },
@@ -426,16 +514,82 @@ function meadow() {
         weapon: { type: 'sword', damage: 12, range: 2.1, color: '#d7dde6' },
         enemies: [
             {
-                name: 'Sprout',
-                count: 3,
+                name: 'Lina',
+                count: 1,
+                health: 22,
+                speed: 1.5,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#6ea2e0',
+                scale: 1,
+                damage: 5,
+                temperament: 'calm',
+                group: 'lina',
+                dialogue: ['The meadow is quiet. Nobody here swings first.'],
+                loot: '',
+                x: -1.15,
+                z: -1.6,
+            },
+            {
+                name: 'Bram',
+                count: 1,
                 health: 18,
-                speed: 1.7,
+                speed: 1.6,
                 behavior: 'chase',
                 model: 'procedural',
-                tint: '#d3553a',
+                tint: '#d08a4a',
                 scale: 1,
                 damage: 6,
+                temperament: 'loyal',
+                group: 'grove',
+                dialogue: ['We keep to the grove unless someone starts a fight.'],
+                loot: 'leaf-cap',
             },
+            {
+                name: 'Nia',
+                count: 1,
+                health: 18,
+                speed: 1.4,
+                behavior: 'chase',
+                model: 'procedural',
+                tint: '#7dba6a',
+                scale: 1,
+                damage: 5,
+                temperament: 'loyal',
+                group: 'grove',
+                dialogue: ['I stand with Bram.'],
+                loot: '',
+            },
+            {
+                name: 'Pip',
+                count: 1,
+                health: 14,
+                speed: 1.4,
+                behavior: 'chase',
+                model: 'procedural',
+                tint: '#c47ad4',
+                scale: 0.9,
+                damage: 4,
+                temperament: 'wary',
+                group: 'pip',
+                dialogue: ['I watch the path. I do not strike first.'],
+                loot: '',
+            },
+        ],
+        items: [
+            { id: 'berry', name: 'Berry', stack: 8, hp: 12 },
+        ],
+        equipables: [
+            { id: 'meadow-blade', name: 'Meadow blade', slot: 'weapon', attack: 4, defense: 0, speed: 0, hp: 0 },
+            { id: 'leaf-cap', name: 'Leaf cap', slot: 'head', attack: 0, defense: 3, speed: 0, hp: 0 },
+            { id: 'runner-band', name: 'Runner band', slot: 'accessory', attack: 0, defense: 0, speed: 2, hp: 0 },
+        ],
+        pickups: [
+            { item: 'meadow-blade', x: -0.67, z: -0.94 },
+            { item: 'leaf-cap', x: 3.2, z: 2.4 },
+            { item: 'berry', x: 3.5, z: -2.2 },
+            { item: 'berry', x: 4.1, z: -1.6 },
+            { item: 'runner-band', x: 5.5, z: 1.2 },
         ],
     }
 }
@@ -466,6 +620,10 @@ function dunes() {
                 tint: '#c47a2a',
                 scale: 0.9,
                 damage: 7,
+                temperament: 'calm',
+                group: 'scarab',
+                dialogue: ['The dunes stay quiet until you strike.'],
+                loot: '',
             },
             {
                 name: 'Spitter',
@@ -477,7 +635,21 @@ function dunes() {
                 tint: '#6a8f3a',
                 scale: 1,
                 damage: 5,
+                temperament: 'wary',
+                group: 'spitter',
+                dialogue: ['I only spit if you swing first.'],
+                loot: '',
             },
+        ],
+        items: [
+            { id: 'date', name: 'Date', stack: 6, hp: 8 },
+        ],
+        equipables: [
+            { id: 'sun-hat', name: 'Sun hat', slot: 'head', attack: 0, defense: 2, speed: 0, hp: 0 },
+        ],
+        pickups: [
+            { item: 'sun-hat', x: -0.8, z: -1.1 },
+            { item: 'date', x: 2.4, z: 3 },
         ],
     }
 }
@@ -508,7 +680,21 @@ function frost() {
                 tint: '#6f8eae',
                 scale: 1.05,
                 damage: 8,
+                temperament: 'pack',
+                group: 'wolf',
+                dialogue: ['The snow is quiet. Do not swing.'],
+                loot: '',
             },
+        ],
+        items: [
+            { id: 'broth', name: 'Broth', stack: 4, hp: 14 },
+        ],
+        equipables: [
+            { id: 'fur-hood', name: 'Fur hood', slot: 'head', attack: 0, defense: 3, speed: 0, hp: 0 },
+        ],
+        pickups: [
+            { item: 'fur-hood', x: -0.7, z: -1 },
+            { item: 'broth', x: 2.2, z: 2.6 },
         ],
     }
 }
@@ -539,7 +725,20 @@ function swamp() {
                 tint: '#3f6b32',
                 scale: 1.15,
                 damage: 7,
+                temperament: 'wary',
+                group: 'lurker',
+                dialogue: ['The marsh is still. I will not bite first.'],
+                loot: '',
             },
+        ],
+        items: [
+            { id: 'reed', name: 'Reed chew', stack: 6, hp: 8 },
+        ],
+        equipables: [
+            { id: 'mud-cloak', name: 'Mud cloak', slot: 'body', attack: 0, defense: 2, speed: 0, hp: 4 },
+        ],
+        pickups: [
+            { item: 'mud-cloak', x: -0.9, z: -1.2 },
         ],
     }
 }
@@ -715,6 +914,8 @@ module.exports = {
     buildWorldChatRequest,
     practiceWorlds,
     practiceWorldFor,
+    seededWorld,
+    acceptGenerated,
     buildPlacements,
     sanitizePlacements,
     buildGrassPixels,

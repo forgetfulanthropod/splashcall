@@ -1,0 +1,593 @@
+/**
+ * Open World rules. No rendering, no network, no API key.
+ * The phone and the tests both use this file.
+ */
+
+const SLOTS = ['head', 'body', 'weapon', 'offhand', 'accessory']
+const TEMPERAMENTS = ['calm', 'wary', 'loyal', 'pack']
+const MAX_BAG_STACKS = 16
+const PROVOKE_SECONDS = 0.9
+const LEASH_METERS = 12
+const MELEE_REACH = 2.15
+const CHASE_NEAR = 1.9
+const CHASE_FAR = 14
+
+const NAMES = ['Lina', 'Bram', 'Nia', 'Pip', 'Sora', 'Wren', 'Otto', 'Mira', 'Cal', 'June', 'Ned', 'Ada']
+const TITLES = ['Quiet Glen', 'Kind Road', 'Stillwater', 'Open Pasture', 'Little Ridge', 'Sun Hollow']
+const TINTS = ['#6ea2e0', '#d08a4a', '#7dba6a', '#c47ad4', '#e6b15a', '#8a6bb5']
+const GEAR_TABLE = [
+    { id: 'oak-sword', name: 'Oak sword', slot: 'weapon', attack: 4, defense: 0, speed: 0, hp: 0 },
+    { id: 'wool-cap', name: 'Wool cap', slot: 'head', attack: 0, defense: 2, speed: 0, hp: 0 },
+    { id: 'runner-band', name: 'Runner band', slot: 'accessory', attack: 0, defense: 0, speed: 2, hp: 0 },
+    { id: 'round-shield', name: 'Round shield', slot: 'offhand', attack: 0, defense: 3, speed: 0, hp: 0 },
+    { id: 'travel-coat', name: 'Travel coat', slot: 'body', attack: 0, defense: 2, speed: 0, hp: 8 },
+]
+const BITE_TABLE = [
+    { id: 'berry', name: 'Berry', stack: 8, hp: 12 },
+    { id: 'bread', name: 'Bread', stack: 4, hp: 18 },
+    { id: 'water', name: 'Water', stack: 6, hp: 8 },
+]
+
+function clamp(value, min, max, fallback) {
+    const number = typeof value === 'number' ? value : Number(value)
+    if (!Number.isFinite(number)) return fallback
+    return Math.min(max, Math.max(min, number))
+}
+
+function clampInt(value, min, max, fallback) {
+    return Math.round(clamp(value, min, max, fallback))
+}
+
+function round3(value) {
+    return Math.round(value * 1000) / 1000
+}
+
+function oneOf(list, value, fallback) {
+    return list.indexOf(value) >= 0 ? value : fallback
+}
+
+function cleanText(value, max, fallback) {
+    const raw = typeof value === 'string' ? value : ''
+    const text = raw.replace(/<[^>]*>/g, '').replace(/[<>&]/g, '').replace(/\s+/g, ' ').trim().slice(0, max)
+    return text.length > 0 ? text : fallback
+}
+
+function slug(value) {
+    if (typeof value !== 'string') return ''
+    return value.toLowerCase().replace(/[^a-z0-9-]+/g, '').slice(0, 16)
+}
+
+function hashString(text) {
+    let hash = 2166136261
+    const value = String(text)
+    for (let i = 0; i < value.length; i++) {
+        hash ^= value.charCodeAt(i)
+        hash = Math.imul(hash, 16777619)
+    }
+    return hash >>> 0
+}
+
+function mulberry32(seed) {
+    let state = seed >>> 0
+    return function rand() {
+        state |= 0
+        state = state + 0x6D2B79F5 | 0
+        let t = Math.imul(state ^ state >>> 15, 1 | state)
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
+        return ((t ^ t >>> 14) >>> 0) / 4294967296
+    }
+}
+
+function homeMood(temperament) {
+    return temperament === 'wary' || temperament === 'pack' ? 'neutral' : 'peaceful'
+}
+
+function leashSeconds(temperament) {
+    if (temperament === 'wary') return 6
+    if (temperament === 'loyal' || temperament === 'pack') return 7
+    return 3.5
+}
+
+function allyRadius(temperament) {
+    if (temperament === 'loyal') return 8
+    if (temperament === 'pack') return 14
+    return 0
+}
+
+function spawnNpc(input) {
+    const source = input && typeof input === 'object' ? input : {}
+    const temperament = oneOf(TEMPERAMENTS, source.temperament, 'calm')
+    return {
+        id: String(source.id == null ? 'npc' : source.id),
+        group: typeof source.group === 'string' && source.group.length > 0 ? source.group : 'town',
+        temperament,
+        mood: homeMood(temperament),
+        fight: source.fight === 'ranged' ? 'ranged' : 'chase',
+        x: Number.isFinite(Number(source.x)) ? Number(source.x) : 0,
+        z: Number.isFinite(Number(source.z)) ? Number(source.z) : 0,
+        provoke: 0,
+        leash: 0,
+        down: false,
+    }
+}
+
+function idleFlags(dist) {
+    return {
+        dist,
+        wantsChase: false,
+        wantsAttack: false,
+        wantsRanged: false,
+        wantsKite: false,
+        wantsClose: false,
+    }
+}
+
+function stepNpc(npc, dt, player) {
+    const who = player && typeof player === 'object' ? player : { x: 0, z: 0 }
+    const dist = Math.hypot(who.x - npc.x, who.z - npc.z)
+    if (npc.down) {
+        return Object.assign({ npc: Object.assign({}, npc) }, idleFlags(dist))
+    }
+    const step = Number.isFinite(dt) ? Math.max(0, dt) : 0
+    let mood = npc.mood
+    let provoke = npc.provoke
+    let leash = npc.leash
+    if (mood === 'provoked') {
+        provoke = Math.max(0, provoke - step)
+        if (provoke <= 0) {
+            mood = 'aggro'
+            provoke = 0
+        }
+    }
+    const hostile = mood === 'aggro' || mood === 'provoked'
+    if (hostile && dist > LEASH_METERS) {
+        leash += step
+        if (leash >= leashSeconds(npc.temperament)) {
+            mood = homeMood(npc.temperament)
+            provoke = 0
+            leash = 0
+        }
+    } else if (hostile) {
+        leash = 0
+    }
+    const aggro = mood === 'aggro'
+    const ranged = npc.fight === 'ranged'
+    return {
+        npc: Object.assign({}, npc, { mood, provoke, leash }),
+        dist,
+        wantsChase: aggro && !ranged && dist > CHASE_NEAR && dist < CHASE_FAR,
+        wantsAttack: aggro && !ranged && dist <= MELEE_REACH,
+        wantsRanged: aggro && ranged && dist < 12 && dist > 3.4,
+        wantsKite: aggro && ranged && dist < 4.4,
+        wantsClose: aggro && ranged && dist > 8.2,
+    }
+}
+
+function hitNpc(npcs, id) {
+    const list = Array.isArray(npcs) ? npcs : []
+    let victim = null
+    for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].id === id) victim = list[i]
+    }
+    if (victim == null || victim.down) {
+        return list.map(npc => Object.assign({}, npc))
+    }
+    const radius = allyRadius(victim.temperament)
+    return list.map(npc => {
+        const copy = Object.assign({}, npc)
+        if (copy.down) return copy
+        const struck = copy.id === id
+        let near = false
+        if (!struck && radius > 0 && copy.group === victim.group) {
+            near = Math.hypot(copy.x - victim.x, copy.z - victim.z) <= radius
+        }
+        if (!struck && !near) return copy
+        if (copy.mood === 'aggro') {
+            copy.leash = 0
+            return copy
+        }
+        copy.mood = 'provoked'
+        copy.provoke = PROVOKE_SECONDS
+        copy.leash = 0
+        return copy
+    })
+}
+
+function calmAll(npcs) {
+    const list = Array.isArray(npcs) ? npcs : []
+    return list.map(npc => Object.assign({}, npc, {
+        mood: homeMood(npc.temperament),
+        provoke: 0,
+        leash: 0,
+    }))
+}
+
+function emptyBag() {
+    return { stacks: [] }
+}
+
+function copyBag(bag) {
+    const stacks = []
+    const source = bag && Array.isArray(bag.stacks) ? bag.stacks : []
+    for (let i = 0; i < source.length; i++) {
+        stacks.push({ id: source[i].id, qty: source[i].qty })
+    }
+    return { stacks }
+}
+
+function countItem(bag, id) {
+    const source = bag && Array.isArray(bag.stacks) ? bag.stacks : []
+    let total = 0
+    for (let i = 0; i < source.length; i++) {
+        if (source[i].id === id) total += source[i].qty
+    }
+    return total
+}
+
+function addItem(bag, entry, qty) {
+    const next = copyBag(bag)
+    const id = entry && typeof entry.id === 'string' ? entry.id : ''
+    const max = clampInt(entry && entry.stack, 1, 20, 1)
+    const asked = clampInt(qty, 0, 99, 0)
+    let left = asked
+    if (id.length === 0 || left === 0) return { bag: next, added: 0, leftover: left }
+    for (let i = 0; i < next.stacks.length && left > 0; i++) {
+        const pile = next.stacks[i]
+        if (pile.id !== id || pile.qty >= max) continue
+        const put = Math.min(max - pile.qty, left)
+        pile.qty += put
+        left -= put
+    }
+    while (left > 0 && next.stacks.length < MAX_BAG_STACKS) {
+        const put = Math.min(max, left)
+        next.stacks.push({ id, qty: put })
+        left -= put
+    }
+    return { bag: next, added: asked - left, leftover: left }
+}
+
+function removeItem(bag, id, qty) {
+    const next = { stacks: [] }
+    const asked = clampInt(qty, 0, 99, 0)
+    let left = asked
+    const source = bag && Array.isArray(bag.stacks) ? bag.stacks : []
+    for (let i = 0; i < source.length; i++) {
+        const pile = source[i]
+        if (pile.id !== id || left <= 0) {
+            next.stacks.push({ id: pile.id, qty: pile.qty })
+            continue
+        }
+        const take = Math.min(pile.qty, left)
+        left -= take
+        if (pile.qty - take > 0) next.stacks.push({ id: pile.id, qty: pile.qty - take })
+    }
+    return { bag: next, removed: asked - left }
+}
+
+function emptyLoadout() {
+    return { head: null, body: null, weapon: null, offhand: null, accessory: null }
+}
+
+function copyLoadout(loadout) {
+    return Object.assign(emptyLoadout(), loadout || {})
+}
+
+function equip(bag, loadout, catalog, id) {
+    const nextLoad = copyLoadout(loadout)
+    const entry = catalog && catalog[id]
+    if (entry == null || entry.kind !== 'equipable' || SLOTS.indexOf(entry.slot) < 0 || countItem(bag, id) < 1) {
+        return { bag: copyBag(bag), loadout: nextLoad, ok: false }
+    }
+    let nextBag = removeItem(bag, id, 1).bag
+    const prev = nextLoad[entry.slot]
+    if (typeof prev === 'string' && prev.length > 0 && catalog[prev]) {
+        const put = addItem(nextBag, catalog[prev], 1)
+        if (put.added < 1) return { bag: copyBag(bag), loadout: nextLoad, ok: false }
+        nextBag = put.bag
+    }
+    nextLoad[entry.slot] = id
+    return { bag: nextBag, loadout: nextLoad, ok: true }
+}
+
+function unequip(bag, loadout, catalog, slot) {
+    const nextLoad = copyLoadout(loadout)
+    const id = nextLoad[slot]
+    if (typeof id !== 'string' || id.length === 0 || catalog == null || catalog[id] == null) {
+        return { bag: copyBag(bag), loadout: nextLoad, ok: false }
+    }
+    const put = addItem(bag, catalog[id], 1)
+    if (put.added < 1) return { bag: copyBag(bag), loadout: nextLoad, ok: false }
+    nextLoad[slot] = null
+    return { bag: put.bag, loadout: nextLoad, ok: true }
+}
+
+function statTotals(base, loadout, catalog) {
+    const totals = {
+        attack: Number(base && base.attack) || 0,
+        defense: Number(base && base.defense) || 0,
+        speed: Number(base && base.speed) || 0,
+        hp: Number(base && base.hp) || 0,
+    }
+    const worn = loadout || {}
+    for (let i = 0; i < SLOTS.length; i++) {
+        const id = worn[SLOTS[i]]
+        const entry = id && catalog ? catalog[id] : null
+        if (entry == null || entry.stats == null) continue
+        totals.attack += Number(entry.stats.attack) || 0
+        totals.defense += Number(entry.stats.defense) || 0
+        totals.speed += Number(entry.stats.speed) || 0
+        totals.hp += Number(entry.stats.hp) || 0
+    }
+    return {
+        attack: clampInt(totals.attack, 0, 60, 0),
+        defense: clampInt(totals.defense, 0, 40, 0),
+        speed: clampInt(totals.speed, 0, 12, 0),
+        hp: clampInt(totals.hp, 1, 180, 100),
+    }
+}
+
+function consumeItem(bag, catalog, id) {
+    const entry = catalog && catalog[id]
+    if (entry == null || entry.kind !== 'item' || countItem(bag, id) < 1) {
+        return { bag: copyBag(bag), heal: 0, ok: false }
+    }
+    const removed = removeItem(bag, id, 1)
+    const heal = entry.stats == null ? 0 : clampInt(entry.stats.hp, 0, 30, 0)
+    return { bag: removed.bag, heal, ok: true }
+}
+
+function strikeDamage(attack, defense) {
+    const dealt = (Number(attack) || 0) - Math.max(0, Number(defense) || 0)
+    return Math.max(1, Math.round(dealt))
+}
+
+function baseStats(weaponDamage) {
+    return { attack: clampInt(weaponDamage, 0, 40, 12), defense: 0, speed: 0, hp: 100 }
+}
+
+function catalogFrom(world) {
+    const catalog = {}
+    const items = world && Array.isArray(world.items) ? world.items : []
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i]
+        catalog[item.id] = {
+            id: item.id,
+            name: item.name,
+            kind: 'item',
+            stack: item.stack,
+            stats: { attack: 0, defense: 0, speed: 0, hp: item.hp },
+        }
+    }
+    const pieces = world && Array.isArray(world.equipables) ? world.equipables : []
+    for (let i = 0; i < pieces.length; i++) {
+        const item = pieces[i]
+        if (catalog[item.id]) continue
+        catalog[item.id] = {
+            id: item.id,
+            name: item.name,
+            kind: 'equipable',
+            slot: item.slot,
+            stack: 1,
+            stats: { attack: item.attack, defense: item.defense, speed: item.speed, hp: item.hp },
+        }
+    }
+    return catalog
+}
+
+function offlineNotice(status, serverMessage) {
+    const message = typeof serverMessage === 'string' ? serverMessage.trim() : ''
+    if (status === 403 && message.length > 0) return message
+    if (status === 0 || status === 404) return 'Practice world. The creator is offline.'
+    return 'Practice world. The creator sent a world I could not use.'
+}
+
+function sanitizeDialogue(value) {
+    const source = Array.isArray(value) ? value : []
+    const lines = []
+    for (let i = 0; i < source.length && lines.length < 2; i++) {
+        const line = cleanText(source[i], 80, '')
+        if (line.length > 0) lines.push(line)
+    }
+    if (lines.length === 0) lines.push('The day is quiet.')
+    return lines
+}
+
+function decorateNpc(enemy, item, ids) {
+    const source = item && typeof item === 'object' ? item : {}
+    const temperament = oneOf(TEMPERAMENTS, source.temperament, 'calm')
+    let loot = slug(source.loot)
+    if (ids == null || ids[loot] !== true) loot = ''
+    const out = {
+        name: enemy.name,
+        count: enemy.count,
+        health: enemy.health,
+        speed: enemy.speed,
+        behavior: enemy.behavior,
+        model: enemy.model,
+        tint: enemy.tint,
+        scale: enemy.scale,
+        damage: enemy.damage,
+        temperament,
+        group: slug(source.group) || slug(enemy.name) || 'town',
+        dialogue: sanitizeDialogue(source.dialogue),
+        loot,
+    }
+    if (Number.isFinite(Number(source.x)) && Number.isFinite(Number(source.z))) {
+        out.x = round3(clamp(Number(source.x), -16, 16, 0))
+        out.z = round3(clamp(Number(source.z), -16, 16, 0))
+    }
+    return out
+}
+
+function sanitizeGoods(raw) {
+    const source = raw && typeof raw === 'object' ? raw : {}
+    const items = []
+    const equipables = []
+    const ids = {}
+    const itemList = Array.isArray(source.items) ? source.items : []
+    for (let i = 0; i < itemList.length && items.length < 4; i++) {
+        const item = itemList[i]
+        if (item == null || typeof item !== 'object') continue
+        const id = slug(item.id)
+        if (id.length === 0 || ids[id] === true) continue
+        ids[id] = true
+        items.push({
+            id,
+            name: cleanText(item.name, 18, 'Bite'),
+            stack: clampInt(item.stack, 1, 20, 4),
+            hp: clampInt(item.hp, 0, 30, 0),
+        })
+    }
+    const gearList = Array.isArray(source.equipables) ? source.equipables : []
+    for (let i = 0; i < gearList.length && equipables.length < 4; i++) {
+        const item = gearList[i]
+        if (item == null || typeof item !== 'object') continue
+        const id = slug(item.id)
+        if (id.length === 0 || ids[id] === true) continue
+        if (SLOTS.indexOf(item.slot) < 0) continue
+        ids[id] = true
+        equipables.push({
+            id,
+            name: cleanText(item.name, 18, 'Gear'),
+            slot: item.slot,
+            attack: clampInt(item.attack, 0, 12, 0),
+            defense: clampInt(item.defense, 0, 10, 0),
+            speed: clampInt(item.speed, 0, 4, 0),
+            hp: clampInt(item.hp, 0, 25, 0),
+        })
+    }
+    const pickups = []
+    const spots = Array.isArray(source.pickups) ? source.pickups : []
+    for (let i = 0; i < spots.length && pickups.length < 6; i++) {
+        const spot = spots[i]
+        if (spot == null || typeof spot !== 'object') continue
+        const item = slug(spot.item)
+        if (ids[item] !== true) continue
+        pickups.push({
+            item,
+            x: round3(clamp(Number(spot.x), -16, 16, 0)),
+            z: round3(clamp(Number(spot.z), -16, 16, 0)),
+        })
+    }
+    return { items, equipables, pickups, ids }
+}
+
+function takeAt(rand, list) {
+    const index = Math.floor(rand() * list.length)
+    return list.splice(index, 1)[0]
+}
+
+function generateContent(seedText) {
+    const rand = mulberry32(hashString(String(seedText || 'meadow')) || 1)
+    const title = TITLES[Math.floor(rand() * TITLES.length)]
+    const names = NAMES.slice()
+    const gear = GEAR_TABLE.map(piece => Object.assign({}, piece))
+    const bite = Object.assign({}, BITE_TABLE[Math.floor(rand() * BITE_TABLE.length)])
+    const wornA = takeAt(rand, gear)
+    const wornB = takeAt(rand, gear)
+    const first = takeAt(rand, names)
+    const second = takeAt(rand, names)
+    const third = takeAt(rand, names)
+    const fourth = takeAt(rand, names)
+    const tintAt = Math.floor(rand() * TINTS.length)
+    return {
+        name: title,
+        enemies: [
+            {
+                name: first,
+                count: 1,
+                health: 20,
+                speed: 1.5,
+                behavior: 'chase',
+                model: 'character',
+                tint: TINTS[tintAt % TINTS.length],
+                scale: 1,
+                damage: 5,
+                temperament: 'calm',
+                group: 'home',
+                dialogue: ['Nobody here swings first.'],
+                loot: '',
+                x: -1.15,
+                z: -1.6,
+            },
+            {
+                name: second,
+                count: 1,
+                health: 18,
+                speed: 1.6,
+                behavior: 'chase',
+                model: 'procedural',
+                tint: TINTS[(tintAt + 1) % TINTS.length],
+                scale: 1,
+                damage: 6,
+                temperament: 'loyal',
+                group: 'grove',
+                dialogue: ['I stand with my friends, and only if you swing.'],
+                loot: wornB.id,
+            },
+            {
+                name: third,
+                count: 1,
+                health: 18,
+                speed: 1.4,
+                behavior: 'chase',
+                model: 'procedural',
+                tint: TINTS[(tintAt + 2) % TINTS.length],
+                scale: 0.95,
+                damage: 5,
+                temperament: 'loyal',
+                group: 'grove',
+                dialogue: ['The path is open if you are kind.'],
+                loot: '',
+            },
+            {
+                name: fourth,
+                count: 1,
+                health: 14,
+                speed: 1.5,
+                behavior: 'ranged',
+                model: 'procedural',
+                tint: TINTS[(tintAt + 3) % TINTS.length],
+                scale: 0.9,
+                damage: 4,
+                temperament: 'wary',
+                group: 'path',
+                dialogue: ['I watch the path. I do not strike first.'],
+                loot: '',
+            },
+        ],
+        items: [bite],
+        equipables: [wornA, wornB],
+        pickups: [
+            { item: wornA.id, x: -0.67, z: -0.94 },
+            { item: bite.id, x: 2.4, z: -1.8 },
+            { item: wornB.id, x: 3.1, z: 2.2 },
+        ],
+    }
+}
+
+module.exports = {
+    SLOTS,
+    TEMPERAMENTS,
+    homeMood,
+    spawnNpc,
+    stepNpc,
+    hitNpc,
+    calmAll,
+    emptyBag,
+    addItem,
+    removeItem,
+    countItem,
+    emptyLoadout,
+    equip,
+    unequip,
+    statTotals,
+    consumeItem,
+    strikeDamage,
+    baseStats,
+    catalogFrom,
+    offlineNotice,
+    decorateNpc,
+    sanitizeGoods,
+    generateContent,
+}

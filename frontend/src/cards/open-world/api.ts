@@ -1,12 +1,14 @@
 import { imagineWorldApiUrl } from '../../environment'
+import { offlineNotice } from './game'
 import { acceptArt, WorldArt } from './paint'
-import { practiceWorldFor, sanitizeWorld, WorldSpec } from './spec'
+import { acceptGenerated, seededWorld, WorldSpec } from './spec'
 
 export type ImagineWorldResult = {
     world: WorldSpec
     mock: boolean
     offline: boolean
     art: WorldArt | null
+    notice?: string
 }
 
 function messageFrom(status: number, data: unknown): string {
@@ -33,10 +35,10 @@ export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
             cache: 'no-store',
         })
     } catch (err) {
-        return { world: practiceWorldFor(idea), mock: true, offline: true, art: null }
+        return { world: seededWorld(idea), mock: true, offline: true, art: null, notice: offlineNotice(0, '') }
     }
     if (response.status === 404) {
-        return { world: practiceWorldFor(idea), mock: true, offline: true, art: null }
+        return { world: seededWorld(idea), mock: true, offline: true, art: null, notice: offlineNotice(404, '') }
     }
     let data: unknown = null
     try {
@@ -44,18 +46,37 @@ export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
     } catch (err) {
         data = null
     }
-    if (!response.ok) throw new Error(messageFrom(response.status, data))
+    if (!response.ok) {
+        const message = messageFrom(response.status, data)
+        if (response.status === 403 || response.status >= 500) {
+            return {
+                world: seededWorld(idea),
+                mock: true,
+                offline: true,
+                art: null,
+                notice: offlineNotice(response.status, message),
+            }
+        }
+        throw new Error(message)
+    }
     const raw = data != null && typeof data === 'object' && 'world' in data
         ? (data as { world: unknown, mock?: unknown }).world
         : null
-    if (raw == null) {
-        return { world: practiceWorldFor(idea), mock: true, offline: true, art: null }
-    }
+    const accepted = acceptGenerated(raw, idea)
     const mock = data != null && typeof data === 'object' && 'mock' in data
         ? Boolean((data as { mock?: unknown }).mock)
         : false
     const art = data != null && typeof data === 'object' && 'art' in data
         ? acceptArt((data as { art?: unknown }).art)
         : null
-    return { world: sanitizeWorld(raw), mock, offline: false, art }
+    if (accepted.fallback) {
+        return {
+            world: accepted.world,
+            mock: true,
+            offline: true,
+            art: null,
+            notice: offlineNotice(200, ''),
+        }
+    }
+    return { world: accepted.world, mock, offline: false, art }
 }

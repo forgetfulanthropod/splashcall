@@ -15,6 +15,7 @@ import {
     setFlash,
     standOnGround,
 } from './actors'
+import { calmAll, hitNpc, homeMood, NpcState, stepNpc, strikeDamage } from './game'
 import {
     ASSET_INFO,
     buildGrassPixels,
@@ -53,6 +54,7 @@ export type WorldInput = {
     joyY: number
     jump: boolean
     attack: boolean
+    interact: boolean
     lookX: number
     lookY: number
 }
@@ -65,10 +67,26 @@ export type PlayerState = {
     health: number
 }
 
+export type CombatKit = {
+    attack: number
+    defense: number
+    speed: number
+    maxHp: number
+}
+
+export type WorldEvent =
+    | { type: 'pickup', id: string }
+    | { type: 'talk', name: string, line: string }
+    | { type: 'mood', name: string, line: string }
+
 export type WorldStatus = {
     health: number
     maxHealth: number
     respawned: boolean
+    hostile: number
+    peaceful: number
+    nearby: string
+    radar: string
 }
 
 export type MountOptions = {
@@ -78,6 +96,8 @@ export type MountOptions = {
     placements?: Placement[] | null
     onReady?: () => void
     onStatus?: (status: WorldStatus) => void
+    onEvent?: (event: WorldEvent) => boolean | void
+    kit?: CombatKit
     art?: { enemy?: string, weapon?: string } | null
 }
 
@@ -86,6 +106,7 @@ export type WorldHandle = {
     getPose: () => Pose
     setRemote: (pose: Pose) => void
     getPlayerState: () => PlayerState
+    heal: (amount: number) => void
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -174,11 +195,20 @@ export function mountWorld(
     const spawnX = spawn == null ? 0 : clamp(spawn.x, -PLAY_RADIUS + 1, PLAY_RADIUS - 1)
     const spawnZ = spawn == null ? 0 : clamp(spawn.z, -PLAY_RADIUS + 1, PLAY_RADIUS - 1)
     const pos = new THREE.Vector3(spawnX, heightAt(spawnX, spawnZ), spawnZ)
+    const kit: CombatKit = options.kit == null
+        ? { attack: spec.weapon.damage, defense: 0, speed: 0, maxHp: PLAYER_MAX_HEALTH }
+        : options.kit
     let health = spawn == null ? PLAYER_MAX_HEALTH : clamp(spawn.health, 1, PLAYER_MAX_HEALTH)
+    let seenMax = kit.maxHp
     let hurtWait = 0
     let attackWait = 0
     let swing = 0
     let statusHealth = -1
+    let statusMax = -1
+    let statusHostile = -1
+    let statusPeaceful = -1
+    let statusNearby = ''
+    let statusRadar = ''
     let respawnPulse = false
     const weaponPivot = makeWeapon(spec.weapon)
     placeWeaponInHand(weaponPivot)
@@ -223,6 +253,11 @@ export function mountWorld(
     let rockTemplate: THREE.Object3D | null = null
     const enemies: Enemy[] = []
     const projectiles: Bolt[] = []
+    const pickups: Pickup[] = []
+    const pickupList = Array.isArray(spec.pickups) ? spec.pickups : []
+    for (let i = 0; i < pickupList.length; i++) {
+        spawnPickup(pickupList[i].item, pickupList[i].x, pickupList[i].z)
+    }
 
     loader.load(assetUrl('props.glb'), (gltf) => {
         if (disposed) return
@@ -313,7 +348,14 @@ export function mountWorld(
             running = joyMag > 0.78
         }
         const moveMag = Math.min(1, Math.hypot(forward, strafe))
-        const speed = (running ? RUN_SPEED : WALK_SPEED) * moveMag
+        const speedBonus = 1 + Math.max(0, Math.min(12, kit.speed)) * 0.045
+        const speed = (running ? RUN_SPEED : WALK_SPEED) * moveMag * speedBonus
+        if (kit.maxHp !== seenMax) {
+            const delta = kit.maxHp - seenMax
+            seenMax = kit.maxHp
+            if (delta > 0) health = Math.min(seenMax, health + delta)
+            else health = Math.min(health, seenMax)
+        }
         const forwardX = -Math.sin(camYaw)
         const forwardZ = -Math.cos(camYaw)
         const rightX = Math.cos(camYaw)
@@ -393,6 +435,7 @@ export function mountWorld(
             }
         }
         localMixer?.update(dt)
+        bobPickups(dt)
         stepCombat(dt)
         placeCamera(dt)
         sun.position.set(pos.x + 14, pos.y + 22, pos.z + 8)
@@ -494,11 +537,34 @@ export function mountWorld(
 
     function publishStatus(): void {
         const rounded = Math.max(0, Math.round(health))
+        const maxHealth = Math.max(1, Math.round(kit.maxHp || PLAYER_MAX_HEALTH))
+        const field = fieldReport()
         const respawned = respawnPulse
         respawnPulse = false
-        if (!respawned && rounded === statusHealth) return
+        if (!respawned
+            && rounded === statusHealth
+            && maxHealth === statusMax
+            && field.hostile === statusHostile
+            && field.peaceful === statusPeaceful
+            && field.nearby === statusNearby
+            && field.radar === statusRadar) return
         statusHealth = rounded
-        if (options.onStatus != null) options.onStatus({ health: rounded, maxHealth: PLAYER_MAX_HEALTH, respawned })
+        statusMax = maxHealth
+        statusHostile = field.hostile
+        statusPeaceful = field.peaceful
+        statusNearby = field.nearby
+        statusRadar = field.radar
+        if (options.onStatus != null) {
+            options.onStatus({
+                health: rounded,
+                maxHealth,
+                respawned,
+                hostile: field.hostile,
+                peaceful: field.peaceful,
+                nearby: field.nearby,
+                radar: field.radar,
+            })
+        }
     }
 
     function stepCombat(dt: number): void {
@@ -519,13 +585,17 @@ export function mountWorld(
             setFlash(localRoot, flashed ? 1 : 0)
         }
 
+        if (input.interact) {
+            input.interact = false
+            tryInteract()
+        }
         if (input.attack && attackWait <= 0 && health > 0) {
             input.attack = false
             attackWait = rangedWeapon ? (spec.weapon.type === 'blaster' ? 0.34 : 0.55) : (spec.weapon.type === 'staff' ? 0.62 : 0.46)
             swing = 1
             swingArmed = !rangedWeapon
             if (rangedWeapon) {
-                fireBolt('player', pos.x, pos.z, facing, spec.weapon.damage, 8, spec.weapon.range / 8 + 0.2, '#ffcc33', 0.26)
+                fireBolt('player', pos.x, pos.z, facing, strikeDamage(kit.attack, 0), 8, spec.weapon.range / 8 + 0.2, '#ffcc33', 0.26)
             }
         } else if (input.attack) {
             input.attack = false
@@ -553,7 +623,7 @@ export function mountWorld(
             if (dist > reach) continue
             const dot = dist < 0.05 ? 1 : (dx / dist) * fx + (dz / dist) * fz
             if (dot < 0.2) continue
-            hurtEnemy(enemy, spec.weapon.damage)
+            hurtEnemy(enemy, strikeDamage(kit.attack, 0))
         }
     }
 
@@ -610,9 +680,11 @@ export function mountWorld(
             if (enemy.respawn <= 0) reviveEnemy(enemy, index)
             return
         }
+        const brain = stepNpc(toNpc(enemy), dt, { x: pos.x, z: pos.z })
+        applyNpc(enemy, brain.npc)
         const dx = pos.x - enemy.x
         const dz = pos.z - enemy.z
-        const dist = Math.hypot(dx, dz)
+        const dist = brain.dist
         const personal = 1.9
         enemy.goalT -= dt
         enemy.attackWait -= dt
@@ -620,28 +692,31 @@ export function mountWorld(
         let wishX = 0
         let wishZ = 0
         let wantsAttack = false
-        if (enemy.behavior === 'chase' && dist < 14) {
-            if (dist > personal + 0.25) {
+        if (enemy.mood === 'aggro' && enemy.behavior === 'ranged') {
+            if (brain.wantsClose) {
                 wishX = dx
                 wishZ = dz
-            } else {
-                wantsAttack = true
-            }
-        } else if (enemy.behavior === 'ranged') {
-            if (dist > 8.2) {
-                wishX = dx
-                wishZ = dz
-            } else if (dist < 4.4) {
+            } else if (brain.wantsKite) {
                 wishX = -dx
                 wishZ = -dz
             }
-            if (dist < 12 && dist > 3.4 && enemy.attackWait <= 0) {
+            if (brain.wantsRanged && enemy.attackWait <= 0) {
                 const aim = Math.atan2(dx, dz)
                 enemy.yaw = aim
                 enemy.windup = 0.35
                 fireBolt('enemy', enemy.x, enemy.z, aim, enemy.damage, 6.5, 1.8, '#ff7a1a', 0.26)
                 enemy.attackWait = 1.6
             }
+        } else if (enemy.mood === 'aggro') {
+            if (dist > personal + 0.25) {
+                wishX = dx
+                wishZ = dz
+            } else if (brain.wantsAttack) {
+                wantsAttack = true
+            }
+        } else if (enemy.mood === 'provoked') {
+            enemy.yaw = Math.atan2(dx, dz)
+            enemy.windup = Math.max(enemy.windup, 0.16)
         } else {
             if (enemy.goalT <= 0) {
                 const ang = Math.random() * Math.PI * 2
@@ -652,7 +727,6 @@ export function mountWorld(
             }
             wishX = enemy.goalX - enemy.x
             wishZ = enemy.goalZ - enemy.z
-            if (dist < personal + 0.35) wantsAttack = true
         }
         const wishLen = Math.hypot(wishX, wishZ)
         let moving = false
@@ -708,7 +782,8 @@ export function mountWorld(
         const barY = y + 1.7 * enemy.scale + 0.45
         enemy.bar.position.set(enemy.x, barY, enemy.z)
         enemy.bar.quaternion.copy(camera.quaternion)
-        enemy.bar.visible = enemy.health < enemy.maxHealth || enemy.flash > 0
+        const showing = enemy.mood === 'aggro' || enemy.mood === 'provoked'
+        enemy.bar.visible = showing || enemy.health < enemy.maxHealth || enemy.flash > 0
         paintBar(enemy, enemy.health / enemy.maxHealth)
     }
 
@@ -717,7 +792,8 @@ export function mountWorld(
         enemy.barFill.scale.x = Math.max(0.04, k)
         enemy.barFill.position.x = -(1 - k) * 0.575
         const fill = enemy.barFill.material as THREE.MeshBasicMaterial
-        fill.color.setHex(k > 0.45 ? 0x3ddc6a : 0xe23d3d)
+        const angry = enemy.mood === 'aggro' || enemy.mood === 'provoked'
+        fill.color.setHex(k > 0.45 ? (angry ? 0xe0a030 : 0x3ddc6a) : 0xe23d3d)
     }
 
     function separateEnemy(enemy: Enemy): void {
@@ -780,7 +856,7 @@ export function mountWorld(
 
     function damagePlayer(amount: number, fromX: number, fromZ: number): void {
         if (hurtWait > 0 || health <= 0) return
-        health = Math.max(0, health - amount)
+        health = Math.max(0, health - strikeDamage(amount, kit.defense))
         hurtWait = 0.55
         const away = Math.atan2(pos.x - fromX, pos.z - fromZ)
         const nx = pos.x + Math.sin(away) * 0.42
@@ -796,9 +872,12 @@ export function mountWorld(
         pos.set(0, heightAt(0, 0), 0)
         vy = 0
         grounded = true
-        health = PLAYER_MAX_HEALTH
+        health = Math.max(1, kit.maxHp || PLAYER_MAX_HEALTH)
+        seenMax = health
         hurtWait = 1.7
         respawnPulse = true
+        const calmed = calmAll(enemies.map(toNpc))
+        for (let i = 0; i < enemies.length; i++) applyNpc(enemies[i], calmed[i])
         for (let i = projectiles.length - 1; i >= 0; i--) {
             const bolt = projectiles[i]
             if (bolt.team === 'player') continue
@@ -811,6 +890,24 @@ export function mountWorld(
 
     function hurtEnemy(enemy: Enemy, amount: number): void {
         if (!enemy.alive || enemy.dying > 0) return
+        const wasHostile = enemy.mood === 'aggro' || enemy.mood === 'provoked'
+        const next = hitNpc(enemies.map(toNpc), enemy.id)
+        let allies = 0
+        for (let i = 0; i < enemies.length; i++) {
+            const before = enemies[i].mood
+            applyNpc(enemies[i], next[i])
+            const joined = enemies[i] !== enemy
+                && before !== 'aggro'
+                && before !== 'provoked'
+                && (enemies[i].mood === 'provoked' || enemies[i].mood === 'aggro')
+            if (joined) allies += 1
+        }
+        if (!wasHostile && options.onEvent != null) {
+            const line = allies > 0
+                ? enemy.name + ' and nearby friends turn hostile.'
+                : enemy.name + ' turns hostile.'
+            options.onEvent({ type: 'mood', name: enemy.name, line })
+        }
         enemy.health = Math.max(0, enemy.health - amount)
         enemy.flash = 0.28
         const away = Math.atan2(enemy.x - pos.x, enemy.z - pos.z)
@@ -825,6 +922,10 @@ export function mountWorld(
         enemy.health = 0
         enemy.dying = 0.7
         enemy.windup = 0
+        if (!enemy.dropped && enemy.loot.length > 0) {
+            enemy.dropped = true
+            spawnPickup(enemy.loot, enemy.x, enemy.z)
+        }
     }
 
     function reviveEnemy(enemy: Enemy, index: number): void {
@@ -838,6 +939,10 @@ export function mountWorld(
         enemy.attackWait = 0.8
         enemy.windup = 0
         enemy.flash = 0
+        enemy.mood = homeMood(enemy.temperament)
+        enemy.provoke = 0
+        enemy.leash = 0
+        enemy.dropped = false
         enemy.root.rotation.x = 0
         enemy.root.visible = true
     }
@@ -858,7 +963,8 @@ export function mountWorld(
         for (let k = 0; k < spec.enemies.length; k++) {
             const kind = spec.enemies[k]
             for (let n = 0; n < kind.count; n++) {
-                const spot = enemySpot(index)
+                const placed = n === 0 && Number.isFinite(kind.x) && Number.isFinite(kind.z)
+                const spot = placed ? { x: kind.x as number, z: kind.z as number } : enemySpot(index)
                 const root = new THREE.Group()
                 root.scale.setScalar(kind.scale)
                 let mixer: THREE.AnimationMixer | null = null
@@ -893,7 +999,19 @@ export function mountWorld(
                 scene.add(root)
                 const bar = makeHealthBar()
                 scene.add(bar.group)
+                const temperament = kind.temperament == null ? 'calm' : kind.temperament
                 const enemy: Enemy = {
+                    id: 'n' + index,
+                    name: kind.name,
+                    group: kind.group == null || kind.group.length === 0 ? kind.name : kind.group,
+                    temperament,
+                    mood: homeMood(temperament),
+                    provoke: 0,
+                    leash: 0,
+                    dialogue: kind.dialogue == null || kind.dialogue.length === 0 ? ['The day is quiet.'] : kind.dialogue,
+                    talkAt: 0,
+                    loot: kind.loot == null ? '' : kind.loot,
+                    dropped: false,
                     behavior: kind.behavior,
                     model: kind.model,
                     tint: kind.tint,
@@ -909,7 +1027,7 @@ export function mountWorld(
                     respawn: 0,
                     goalX: spot.x,
                     goalZ: spot.z,
-                    goalT: 0.4,
+                    goalT: placed ? 40 : 0.6,
                     attackWait: 0.8,
                     windup: 0,
                     dying: 0,
@@ -935,6 +1053,140 @@ export function mountWorld(
         const ang = index * 2.399963 + 0.7
         const radius = 7.2 + (index % 5) * 1.6
         return { x: Math.cos(ang) * radius, z: Math.sin(ang) * radius }
+    }
+
+    function toNpc(enemy: Enemy): NpcState {
+        return {
+            id: enemy.id,
+            group: enemy.group,
+            temperament: enemy.temperament,
+            mood: enemy.mood,
+            fight: enemy.behavior === 'ranged' ? 'ranged' : 'chase',
+            x: enemy.x,
+            z: enemy.z,
+            provoke: enemy.provoke,
+            leash: enemy.leash,
+            down: !enemy.alive,
+        }
+    }
+
+    function applyNpc(enemy: Enemy, npc: NpcState): void {
+        enemy.mood = npc.mood
+        enemy.provoke = npc.provoke
+        enemy.leash = npc.leash
+    }
+
+    function itemLabel(itemId: string): string {
+        const pieces = spec.equipables
+        for (let i = 0; i < pieces.length; i++) {
+            if (pieces[i].id === itemId) return pieces[i].name
+        }
+        const bites = spec.items
+        for (let i = 0; i < bites.length; i++) {
+            if (bites[i].id === itemId) return bites[i].name
+        }
+        return 'Item'
+    }
+
+    function slotColor(itemId: string): string {
+        const pieces = spec.equipables
+        for (let i = 0; i < pieces.length; i++) {
+            if (pieces[i].id !== itemId) continue
+            if (pieces[i].slot === 'weapon') return '#d7dde6'
+            if (pieces[i].slot === 'head') return '#6ea2e0'
+            if (pieces[i].slot === 'body') return '#d08a4a'
+            if (pieces[i].slot === 'offhand') return '#c47ad4'
+            return '#f2c14e'
+        }
+        return '#3ddc6a'
+    }
+
+    function spawnPickup(itemId: string, x: number, z: number): void {
+        const mesh = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.22, 0),
+            new THREE.MeshStandardMaterial({ color: slotColor(itemId), roughness: 0.35, metalness: 0.15 })
+        )
+        mesh.castShadow = true
+        mesh.position.set(x, heightAt(x, z) + 0.55, z)
+        scene.add(mesh)
+        pickups.push({ item: itemId, x, z, phase: pickups.length * 0.7, alive: true, mesh })
+    }
+
+    function bobPickups(dt: number): void {
+        for (let i = 0; i < pickups.length; i++) {
+            const pickup = pickups[i]
+            if (!pickup.alive) continue
+            const y = heightAt(pickup.x, pickup.z) + 0.55 + Math.sin(clock.elapsedTime * 3 + pickup.phase) * 0.08
+            pickup.mesh.position.set(pickup.x, y, pickup.z)
+            pickup.mesh.rotation.y += dt * 1.4
+        }
+    }
+
+    function nearest(): { pickup: Pickup | null, pickupDist: number, npc: Enemy | null, npcDist: number } {
+        let pickup: Pickup | null = null
+        let pickupDist = 1.75
+        for (let i = 0; i < pickups.length; i++) {
+            const candidate = pickups[i]
+            if (!candidate.alive) continue
+            const dist = Math.hypot(candidate.x - pos.x, candidate.z - pos.z)
+            if (dist < pickupDist) {
+                pickupDist = dist
+                pickup = candidate
+            }
+        }
+        let npc: Enemy | null = null
+        let npcDist = 2.2
+        for (let i = 0; i < enemies.length; i++) {
+            const enemy = enemies[i]
+            if (!enemy.alive) continue
+            if (enemy.mood === 'aggro' || enemy.mood === 'provoked') continue
+            const dist = Math.hypot(enemy.x - pos.x, enemy.z - pos.z)
+            if (dist < npcDist) {
+                npcDist = dist
+                npc = enemy
+            }
+        }
+        return { pickup, pickupDist, npc, npcDist }
+    }
+
+    function tryInteract(): void {
+        const near = nearest()
+        if (near.pickup != null && (near.npc == null || near.pickupDist <= near.npcDist)) {
+            const accepted = options.onEvent == null
+                ? true
+                : options.onEvent({ type: 'pickup', id: near.pickup.item }) !== false
+            if (!accepted) return
+            near.pickup.alive = false
+            near.pickup.mesh.visible = false
+            return
+        }
+        if (near.npc == null || options.onEvent == null) return
+        const lines = near.npc.dialogue.length > 0 ? near.npc.dialogue : ['The day is quiet.']
+        const line = lines[near.npc.talkAt % lines.length]
+        near.npc.talkAt += 1
+        options.onEvent({ type: 'talk', name: near.npc.name, line })
+    }
+
+    function fieldReport(): { hostile: number, peaceful: number, nearby: string, radar: string } {
+        let hostile = 0
+        let peaceful = 0
+        const bits: string[] = []
+        for (let i = 0; i < enemies.length; i++) {
+            const enemy = enemies[i]
+            if (!enemy.alive) continue
+            if (enemy.mood === 'aggro' || enemy.mood === 'provoked') hostile += 1
+            else peaceful += 1
+            const dist = Math.round(Math.hypot(enemy.x - pos.x, enemy.z - pos.z))
+            bits.push(enemy.name + ':' + enemy.mood + ':' + dist)
+        }
+        const near = nearest()
+        let nearby = ''
+        if (near.pickup != null && (near.npc == null || near.pickupDist <= near.npcDist)) {
+            nearby = 'Take ' + itemLabel(near.pickup.item)
+        } else if (near.npc != null) {
+            nearby = 'Talk to ' + near.npc.name
+        }
+        return { hostile, peaceful, nearby, radar: bits.join(' ') }
     }
 
     return {
@@ -963,6 +1215,10 @@ export function mountWorld(
                 health: Math.max(0, Math.round(health)),
             }
         },
+        heal(amount: number): void {
+            if (health <= 0) return
+            health = Math.min(kit.maxHp || PLAYER_MAX_HEALTH, health + Math.max(0, amount))
+        },
         setRemote(pose: Pose): void {
             if (remoteHas) remoteFrom = renderedRemote()
             else remoteFrom = pose
@@ -974,7 +1230,27 @@ export function mountWorld(
     }
 }
 
+type Pickup = {
+    item: string
+    x: number
+    z: number
+    phase: number
+    alive: boolean
+    mesh: THREE.Mesh
+}
+
 type Enemy = {
+    id: string
+    name: string
+    group: string
+    temperament: WorldSpec['enemies'][number]['temperament']
+    mood: NpcState['mood']
+    provoke: number
+    leash: number
+    dialogue: string[]
+    talkAt: number
+    loot: string
+    dropped: boolean
     behavior: WorldSpec['enemies'][number]['behavior']
     model: WorldSpec['enemies'][number]['model']
     tint: string

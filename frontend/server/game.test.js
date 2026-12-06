@@ -15,8 +15,8 @@ const {
     statTotals,
     stepNpc,
     strikeDamage,
+    consumeItem,
     unequip,
-    useConsumable,
 } = require('../src/cards/open-world/game')
 const {
     acceptGenerated,
@@ -249,11 +249,11 @@ test('equip respects slots, swaps the old piece, and totals the stats', function
     const clamped = statTotals(base, Object.assign(emptyLoadout(), { weapon: 'huge' }), { huge })
     assert.equal(clamped.attack, 60)
 
-    const used = useConsumable(bag, catalog, 'berry')
+    const used = consumeItem(bag, catalog, 'berry')
     assert.equal(used.ok, true)
     assert.equal(used.heal, 8)
     assert.equal(countItem(used.bag, 'berry'), 1)
-    assert.equal(useConsumable(used.bag, catalog, 'oak').ok, false)
+    assert.equal(consumeItem(used.bag, catalog, 'oak').ok, false)
 
     assert.equal(strikeDamage(12, 0), 12)
     assert.equal(strikeDamage(12, 5), 7)

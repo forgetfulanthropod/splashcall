@@ -17,6 +17,8 @@ export type Accessory = 'none' | 'hat' | 'cape' | 'horns' | 'halo'
 export type WeaponType = 'sword' | 'staff' | 'bow' | 'blaster'
 export type EnemyBehavior = 'wander' | 'chase' | 'ranged'
 export type EnemyModel = 'character' | 'procedural' | 'rock'
+export type Temperament = 'calm' | 'wary' | 'loyal' | 'pack'
+export type GearSlot = 'head' | 'body' | 'weapon' | 'offhand' | 'accessory'
 
 export type AssetInfo = {
     minR: number
@@ -58,7 +60,27 @@ export type EnemySpec = {
     tint: string
     scale: number
     damage: number
+    temperament: Temperament
+    group: string
+    dialogue: string[]
+    loot: string
+    x?: number
+    z?: number
 }
+
+export type ItemSpec = { id: string, name: string, stack: number, hp: number }
+
+export type EquipSpec = {
+    id: string
+    name: string
+    slot: GearSlot
+    attack: number
+    defense: number
+    speed: number
+    hp: number
+}
+
+export type PickupSpec = { item: string, x: number, z: number }
 
 export type WorldSpec = {
     name: string
@@ -70,6 +92,9 @@ export type WorldSpec = {
     player: PlayerSpec
     weapon: WeaponSpec
     enemies: EnemySpec[]
+    items: ItemSpec[]
+    equipables: EquipSpec[]
+    pickups: PickupSpec[]
 }
 
 export type Placement = {
@@ -84,6 +109,8 @@ export function sanitizeWorld(raw: unknown): WorldSpec
 export function buildWorldChatRequest(idea: string): unknown
 export function practiceWorlds(): WorldSpec[]
 export function practiceWorldFor(idea: string): WorldSpec
+export function seededWorld(idea: string): WorldSpec
+export function acceptGenerated(raw: unknown, seed: string): { world: WorldSpec, fallback: boolean, reason: string }
 export function buildPlacements(spec: WorldSpec): Placement[]
 export function sanitizePlacements(raw: unknown, spec: WorldSpec): Placement[]
 export function buildGrassPixels(palette: Palette, seed: number): Uint8Array
