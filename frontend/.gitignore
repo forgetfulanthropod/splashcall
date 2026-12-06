@@ -30,3 +30,7 @@ yarn-error.log*
 package-lock.json
 
 resources/ios/
+
+# Playwright
+/playwright-report
+/test-results
