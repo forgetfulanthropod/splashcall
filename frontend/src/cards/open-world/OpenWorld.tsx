@@ -37,7 +37,8 @@ import {
     NOTICE_MS,
     PHONE_BAG_BOTTOM,
     PHONE_BAG_LEFT,
-    PHONE_BAG_TOP,
+    PHONE_BAG_MAX_VH,
+    showTalkCue,
     PHONE_CHROME_BOTTOM,
     PHONE_COL_A,
     PHONE_COL_GAP,
@@ -89,6 +90,7 @@ export default function OpenWorld(): JSX.Element {
     const [loadout, setLoadout] = useState<Loadout>(() => emptyLoadout())
     const [bagOpen, setBagOpen] = useState(false)
     const [dialogue, setDialogue] = useState<Dialogue | null>(null)
+    const [interactTicks, setInteractTicks] = useState(0)
     const [biomesOpen, setBiomesOpen] = useState(false)
     const [worldOpen, setWorldOpen] = useState(false)
     const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '' })
@@ -275,6 +277,19 @@ export default function OpenWorld(): JSX.Element {
     useEffect(() => {
         worldRef.current?.setWeaponEquipped(weaponEquipped(loadout))
     }, [loadout, ready, session.revision])
+
+    useEffect(() => {
+        const hook = {
+            frameTree: (): boolean => worldRef.current != null && worldRef.current.frameTree(),
+            frameTalk: (): boolean => worldRef.current != null && worldRef.current.frameTalk(),
+            interact: (): void => { inputRef.current.interact = true },
+        }
+        const host = window as Window & { __openWorld?: typeof hook }
+        host.__openWorld = hook
+        return () => {
+            if (host.__openWorld === hook) delete host.__openWorld
+        }
+    }, [])
 
     useEffect(() => {
         document.body.classList.add('open-world-card')
@@ -477,9 +492,10 @@ export default function OpenWorld(): JSX.Element {
     }
 
     const interactLabel = field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'
-    const showNearby = field.nearby !== '' && !(dialogue != null && field.nearby.indexOf('Talk') === 0)
+    const showTalkButton = showTalkCue(dialogue != null, interactLabel)
+    const showNearby = field.nearby !== '' && showTalkCue(dialogue != null, field.nearby)
 
-    return <Root
+    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -588,10 +604,10 @@ export default function OpenWorld(): JSX.Element {
                 <JumpButton input={inputRef.current} />
                 <RoundButton label="Bag" control="bag" onPress={() => setBagOpen(open => !open)} />
                 <RoundButton label="Attack" control="attack" onPress={() => { inputRef.current.attack = true }} />
-                <RoundButton label={interactLabel} control="interact" onPress={() => { inputRef.current.interact = true }} />
+                <RoundButton label={interactLabel} control="interact" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
             </> : <>
                 <RoundButton label="Attack" control="attack" onPress={() => { inputRef.current.attack = true }} />
-                <RoundButton label={interactLabel} control="interact" onPress={() => { inputRef.current.interact = true }} />
+                <RoundButton label={interactLabel} control="interact" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
                 <RoundButton label="Bag" control="bag" onPress={() => setBagOpen(open => !open)} />
             </>}
         </ActionStack>
@@ -667,17 +683,24 @@ function Joystick({ input }: { input: WorldInput }): JSX.Element {
 function RoundButton({
     label,
     control,
+    hidden,
     onPress,
 }: {
     label: string
     control: string
+    hidden?: boolean
     onPress: () => void
 }): JSX.Element {
+    const concealed = hidden === true
     return <Round
         type="button"
         data-game-ui
         data-control={control}
+        data-talk-pill={label === 'Talk' ? '1' : '0'}
         aria-label={label}
+        aria-hidden={concealed}
+        $hidden={concealed}
+        tabIndex={concealed ? -1 : 0}
         onPointerDown={(event) => {
             event.stopPropagation()
             event.preventDefault()
@@ -1078,10 +1101,11 @@ const BagBox = styled.div`
     @media (pointer: coarse), (max-width: 900px) {
         left: ${PHONE_BAG_LEFT}px;
         right: ${BAG_GUTTER}px;
-        top: ${PHONE_BAG_TOP}px;
+        top: auto;
+        height: auto;
+        max-height: ${PHONE_BAG_MAX_VH}vh;
         bottom: calc(${PHONE_BAG_BOTTOM}px + env(safe-area-inset-bottom));
         width: auto;
-        max-height: none;
     }
     overflow: auto;
     background: rgba(255, 255, 255, 0.96);
@@ -1129,7 +1153,8 @@ const Knob = styled.div`
 
 const ActionStack = styled.div<{ $touch: boolean }>`
     position: absolute;
-    z-index: 5;
+    z-index: 6;
+    pointer-events: none;
     ${p => p.$touch ? `
         left: ${PHONE_COL_A}px;
         bottom: calc(${PHONE_ROW_LOW}px + env(safe-area-inset-bottom));
@@ -1146,11 +1171,15 @@ const ActionStack = styled.div<{ $touch: boolean }>`
     `}
 `
 
-const Round = styled.button`
+const Round = styled.button<{ $hidden: boolean }>`
     width: ${BUTTON}px;
     height: ${BUTTON}px;
     margin: 0;
     box-sizing: border-box;
+    position: relative;
+    z-index: 1;
+    visibility: ${p => p.$hidden ? 'hidden' : 'visible'};
+    pointer-events: ${p => p.$hidden ? 'none' : 'auto'};
     padding: 0 8px;
     border-radius: 50%;
     border: 2px solid rgba(255, 255, 255, 0.9);
@@ -1165,10 +1194,13 @@ const Round = styled.button`
 `
 
 const Jump = styled.button`
+    position: relative;
+    z-index: 1;
     width: ${BUTTON}px;
     height: ${BUTTON}px;
     margin: 0;
     box-sizing: border-box;
+    pointer-events: auto;
     padding: 0;
     border-radius: 50%;
     border: 2px solid rgba(255, 255, 255, 0.9);

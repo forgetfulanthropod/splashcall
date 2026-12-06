@@ -68,6 +68,12 @@ function fadeOpacity(blocking) {
     return blocking === true ? FADE_OPACITY : 1
 }
 
+// Ground cover (grass, flowers) becomes a screen-sized sheet when faded near the lens.
+// Tree canopies and solid trunks still fade. Cover never does.
+function shouldFadeKind(kind) {
+    return kind === 'tree' || kind === 'solid'
+}
+
 module.exports = {
     CAM_MIN,
     CAM_GAP,
@@ -76,4 +82,5 @@ module.exports = {
     betweenCamera,
     segmentHitsSphere,
     fadeOpacity,
+    shouldFadeKind,
 }

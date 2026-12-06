@@ -15,7 +15,9 @@ export const DESKTOP_BAG_BOTTOM: number
 export const DESKTOP_BAG_MAX_WIDTH: number
 export const PHONE_BAG_LEFT: number
 export const PHONE_BAG_BOTTOM: number
-export const PHONE_BAG_TOP: number
+export const PHONE_BAG_MAX_VH: number
+
+export function showTalkCue(dialogueOpen: boolean, label: string): boolean
 export const HINT_LEFT: number
 export const HINT_RIGHT: number
 export const HINT_MAX: number

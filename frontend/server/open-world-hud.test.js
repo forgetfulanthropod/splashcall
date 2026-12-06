@@ -9,6 +9,7 @@ const {
     fadeOpacity,
     pullCamera,
     segmentHitsSphere,
+    shouldFadeKind,
 } = require('../src/cards/open-world/camera')
 const {
     BAG_GUTTER,
@@ -21,6 +22,7 @@ const {
     anyOverlap,
     bagRect,
     box,
+    showTalkCue,
     chromeButtons,
     desktopActions,
     hintRect,
@@ -63,9 +65,10 @@ test('the phone bag stays inside the 112px gutter and above the controls', funct
         const bag = bagRect(size.width, size.height, true)
         assert.ok(bag.right <= size.width - BAG_GUTTER)
         assert.equal(bag.right, size.limit)
-        assert.equal(bag.topFromTop >= 300, true)
-        assert.ok(bag.bottom >= 188)
-        assert.ok(bag.height > 80)
+        assert.equal(bag.fitsContent, true)
+        assert.equal(bag.maxHeightVh, 40)
+        assert.equal(bag.aboveMic, true)
+        assert.equal(bag.bottom, 240)
     }
     const desk = bagRect(1280, 800, false)
     assert.equal(desk.left, 108)
@@ -85,6 +88,20 @@ test('the desktop hint is centred between the controls and the switcher', functi
     assert.ok(Math.abs((hint.left + hint.right) / 2 - areaCenter) < 1)
     assert.ok(hint.left > 16 + BUTTON)
     assert.ok(hint.right <= 1280 - 140)
+})
+
+test('the talk pill hides while a dialogue line is open and returns when it closes', function () {
+    assert.equal(showTalkCue(false, 'Talk'), true)
+    assert.equal(showTalkCue(false, 'Talk to Lina'), true)
+    assert.equal(showTalkCue(true, 'Talk'), false)
+    assert.equal(showTalkCue(true, 'Talk to Lina'), false)
+    assert.equal(showTalkCue(true, 'Take Meadow blade'), true)
+})
+
+test('ground cover does not fade and tree canopies do', function () {
+    assert.equal(shouldFadeKind('cover'), false)
+    assert.equal(shouldFadeKind('tree'), true)
+    assert.equal(shouldFadeKind('solid'), true)
 })
 
 test('coarse touch targets and the disabled imagine button stay readable', function () {

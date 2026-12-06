@@ -18,3 +18,4 @@ export function segmentHitsSphere(
 ): boolean
 
 export function fadeOpacity(blocking: boolean): number
+export function shouldFadeKind(kind: string): boolean

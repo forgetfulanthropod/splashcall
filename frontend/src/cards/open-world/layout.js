@@ -33,8 +33,9 @@ const DESKTOP_BAG_LEFT = 108
 const DESKTOP_BAG_BOTTOM = 68
 const DESKTOP_BAG_MAX_WIDTH = 300
 const PHONE_BAG_LEFT = 12
-const PHONE_BAG_BOTTOM = 248
-const PHONE_BAG_TOP = 360
+// Mic row is bottom 188 and 44 tall, so its top is 232. The sheet sits just above that.
+const PHONE_BAG_BOTTOM = 240
+const PHONE_BAG_MAX_VH = 40
 
 const HINT_LEFT = 176
 const HINT_RIGHT = 140
@@ -98,7 +99,7 @@ function joystickRect() {
     return box(JOYSTICK_LEFT, JOYSTICK_BOTTOM, JOYSTICK_SIZE, JOYSTICK_SIZE)
 }
 
-function bagRect(viewportWidth, viewportHeight, touch) {
+function bagRect(viewportWidth, _viewportHeight, touch) {
     if (touch !== true) {
         const width = Math.min(DESKTOP_BAG_MAX_WIDTH, Math.max(0, viewportWidth - DESKTOP_BAG_LEFT - BAG_GUTTER))
         return {
@@ -116,9 +117,15 @@ function bagRect(viewportWidth, viewportHeight, touch) {
         right: right,
         width: Math.max(0, right - PHONE_BAG_LEFT),
         bottom: PHONE_BAG_BOTTOM,
-        topFromTop: PHONE_BAG_TOP,
-        height: Math.max(0, viewportHeight - PHONE_BAG_TOP - PHONE_BAG_BOTTOM),
+        maxHeightVh: PHONE_BAG_MAX_VH,
+        fitsContent: true,
+        aboveMic: PHONE_BAG_BOTTOM >= PHONE_CHROME_BOTTOM + CHROME_HEIGHT,
     }
+}
+
+function showTalkCue(dialogueOpen, label) {
+    if (dialogueOpen === true && typeof label === 'string' && label.indexOf('Talk') === 0) return false
+    return true
 }
 
 function hintRect(viewportWidth) {
@@ -167,7 +174,7 @@ module.exports = {
     DESKTOP_BAG_MAX_WIDTH,
     PHONE_BAG_LEFT,
     PHONE_BAG_BOTTOM,
-    PHONE_BAG_TOP,
+    PHONE_BAG_MAX_VH,
     HINT_LEFT,
     HINT_RIGHT,
     HINT_MAX,
@@ -186,4 +193,5 @@ module.exports = {
     bagRect,
     hintRect,
     anyOverlap,
+    showTalkCue,
 }
