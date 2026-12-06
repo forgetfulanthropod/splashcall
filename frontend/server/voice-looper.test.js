@@ -19,6 +19,24 @@ const { clampVolume, gainFromVolume, meterScale, pieEnd, pieWedge, volumeFromGes
 const { createArrangement } = require('../server/wand')
 const { defaultTrack, freshLibrary } = require('../src/cards/voice-looper/song')
 const {
+    COLUMN_MAX,
+    DOCK_MAX,
+    DOCK_PAD,
+    DOCK_SCRIM,
+    SONG_CLOSE_LABEL,
+    SONG_HANDLE_LABEL,
+    TUNE_PAD,
+    Z_PLAY,
+    Z_SONG,
+    Z_TUNE,
+    columnFrame,
+    dockFrame,
+    headerNeedsSecondRow,
+    nameSlot,
+    switcherLeft,
+} = require('../src/cards/voice-looper/layout')
+const { probeId, recordingsHeld } = require('../src/cards/voice-looper/probe')
+const {
     barsForMinutes,
     chordAt,
     createMemoryLibrary,
@@ -388,6 +406,55 @@ test('the clock wraps inside the loop', function () {
     assert.ok(Math.abs(spot.progress - 0.25) < 0.001)
     const wrapped = loopPosition(25, 20, 8)
     assert.ok(Math.abs(wrapped.bar - 3) < 0.01)
+})
+
+test('the play bar and song sheet share one switcher clearance', function () {
+    ;[390, 412, 1280].forEach(function (width) {
+        const dock = dockFrame(width)
+        const gap = switcherLeft(width) - dock.right
+        assert.ok(gap >= 8, width + ' gap ' + gap)
+        assert.ok(dock.left + DOCK_PAD <= 40, width + ' play left')
+        assert.ok(dock.width <= DOCK_MAX)
+    })
+    const desktop = dockFrame(1280)
+    assert.ok(desktop.width <= 520)
+    assert.ok(desktop.width > 400)
+    const column = columnFrame(1280)
+    assert.equal(column.width, COLUMN_MAX)
+    assert.ok(Math.abs(column.left - (1280 - COLUMN_MAX) / 2) < 0.1)
+    assert.equal(columnFrame(390).width, 390)
+})
+
+test('the auto-tune sheet clears the dock and sits above song tools', function () {
+    assert.ok(TUNE_PAD >= DOCK_SCRIM + 8)
+    assert.ok(Z_TUNE > Z_SONG)
+    assert.ok(Z_PLAY > Z_TUNE)
+    assert.notEqual(SONG_HANDLE_LABEL, SONG_CLOSE_LABEL)
+    assert.equal(SONG_CLOSE_LABEL, 'Close song tools')
+})
+
+test('a phone header keeps the pie and chips on one line and still ellipsizes a long name', function () {
+    assert.equal(headerNeedsSecondRow(390), false)
+    assert.equal(headerNeedsSecondRow(412), false)
+    assert.equal(headerNeedsSecondRow(1280), false)
+    // Measured chip widths: "C major" 70.2, "Tune off" 73.14, a 24-character name 190.7.
+    assert.ok(nameSlot(390, 70.2, 73.14) < 190)
+    assert.ok(nameSlot(412, 70.2, 73.14) < 190)
+    // Widest chips ("F# mixolydian" 110.91, "Tune 100%" 89.05) still leave an ellipsis.
+    assert.ok(nameSlot(390, 110.91, 89.05) >= 24)
+})
+
+test('the self-test probe never borrows a real recording', function () {
+    const track = defaultTrack({ id: 'track-1', name: 'Track 1', audioId: 'take-1', strength: 40, bypass: false, bars: 4 })
+    const id = probeId([track])
+    assert.notEqual(id, 'track-1')
+    assert.equal(probeId([]), probeId([{ id: 'other' }]))
+    assert.equal(recordingsHeld([track], [Object.assign({}, track)]), true)
+    assert.equal(recordingsHeld([track], [Object.assign({}, track, { strength: 0 })]), false)
+    assert.equal(recordingsHeld([track], [Object.assign({}, track, { bypass: true })]), false)
+    assert.equal(recordingsHeld([track], [Object.assign({}, track, { bars: 'free' })]), false)
+    assert.equal(recordingsHeld([track], [Object.assign({}, track, { audioId: 'probe' })]), false)
+    assert.equal(recordingsHeld([track], [track, defaultTrack({ id: 'wand-1', name: 'Wand bass', wand: true })]), false)
 })
 
 test('the volume pie maps drag, angle, and track gain', function () {

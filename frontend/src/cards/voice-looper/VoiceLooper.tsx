@@ -11,6 +11,8 @@ import { drawWaveform, testVoice, waveformHasEnergy } from './waveform'
 import { keepAwake, readLibrary, recallAudio, rememberAudio, retainAudio, writeLibrary } from './store'
 import { barSeconds, keyLabel, NOTES, ScaleName } from './theory'
 import { clampVolume, meterScale, pieWedge, volumeFromGesture } from './pie'
+import { COLUMN_MAX, DOCK_LEFT, DOCK_MAX, DOCK_PAD, SWITCHER_INSET, TUNE_PAD, Z_PLAY, Z_SCRIM, Z_TUNE } from './layout'
+import { probeId, recordingsHeld } from './probe'
 
 const SCALES: ScaleName[] = ['Major', 'Minor', 'Dorian', 'Mixolydian', 'Pentatonic']
 const LENGTHS: LoopLength[] = [1, 2, 4, 8, 'free']
@@ -460,33 +462,35 @@ export default function VoiceLooper(): JSX.Element {
 
     async function onTest(): Promise<void> {
         const eng = engine()
+        const before = songRef.current.tracks.map((track) => ({ ...track }))
+        const probe = probeId(before)
+        const scratch = [probe]
         eng.prime()
         setTesting(true)
         setError(null)
         setResults([{ name: 'Running', pass: true, detail: 'Injecting a test voice…' }])
         const lines: TestLine[] = []
         try {
-            const track = tracksRef.current[0]
+            const track = before[0]
             if (track == null) throw new Error('Add a track first.')
             eng.setCountIn(false)
             eng.setInputTrim(1)
-            eng.configure(track.id, {
+            eng.configure(probe, {
                 bars: 'free',
                 preGapBeats: 0,
                 postGapBeats: 0,
                 preGapMs: 0,
                 postGapMs: 0,
-                startBar: track.startBar,
-                endBar: Math.max(track.endBar, 4),
+                startBar: 0,
+                endBar: 4,
                 distortMix: 0,
-                distortPoints: track.distort.points,
+                distortPoints: [{ x: 0, y: 0 }, { x: 1, y: 0 }],
                 sections: [],
             })
-            patch(track.id, { bars: 'free', strength: 0, bypass: true, preGapBeats: 0, postGapBeats: 0, preGapMs: 0, postGapMs: 0 })
             await new Promise((resolve) => window.requestAnimationFrame(() => resolve(null)))
             const samples = testVoice(eng.sampleRate(), 0.5)
             eng.armInjection(samples)
-            await eng.record(track.id, false, { root: track.root, scale: track.scale, strength: 0, bypass: true }, 'free')
+            await eng.record(probe, false, { root: track.root, scale: track.scale, strength: 0, bypass: true }, 'free')
             const take = await eng.waitForTake(4000)
             const saved = take != null && take.rms >= 0.08 && take.samples > eng.sampleRate() * 0.2
             lines.push({
@@ -496,8 +500,7 @@ export default function VoiceLooper(): JSX.Element {
                     ? 'No take arrived (' + eng.clockState() + ')'
                     : 'RMS ' + take.rms.toFixed(3) + ' · ' + take.via + ' · ' + take.samples + ' samples',
             })
-            const wave = eng.peaks(track.id, 96)
-            setWaves((current) => ({ ...current, [track.id]: wave }))
+            const wave = eng.peaks(probe, 96)
             const drawn = waveformHasEnergy(wave)
             lines.push({ name: 'Waveform', pass: drawn, detail: drawn ? 'Peaks are drawn from the buffer' : 'The buffer is flat' })
             const first = await eng.measureOutput(450)
@@ -511,9 +514,9 @@ export default function VoiceLooper(): JSX.Element {
             })
             const tone = sineTone(eng.sampleRate(), 450, 0.85)
             eng.armInjection(tone)
-            await eng.record(track.id, false, { root: 9, scale: 'Major', strength: 100, bypass: false }, 'free')
+            await eng.record(probe, false, { root: 9, scale: 'Major', strength: 100, bypass: false }, 'free')
             await eng.waitForTake(4000)
-            const tunedClip = eng.copySamples(track.id)
+            const tunedClip = eng.copySamples(probe)
             const tunedTail = tunedClip == null ? null : tunedClip.samples.subarray(Math.floor(tunedClip.samples.length * 0.6))
             const tunedHz = tunedTail == null ? 0 : estimatePitch(tunedTail, tunedClip == null ? eng.sampleRate() : tunedClip.rate)
             const tuneCents = Math.abs(centsBetween(tunedHz, 440))
@@ -525,25 +528,43 @@ export default function VoiceLooper(): JSX.Element {
             })
             const profile = listenToVocal(samples, eng.sampleRate(), songRef.current.bpm)
             profile.vocalVolume = track.volume
-            const built = localWand(profile, 1, songRef.current.tracks, Date.now())
-            const other = localWand(profile, 2, songRef.current.tracks, Date.now() + 1)
+            const built = localWand(profile, 1, before, Date.now())
+            const other = localWand(profile, 2, before, Date.now() + 1)
             const added = built.tracks.filter((item) => item.wand)
             const kept = built.tracks.find((item) => item.id === track.id)
-            let wandOk = added.length >= 2 && kept != null && !kept.wand && wandStamp(built) !== wandStamp(other)
-            applyWand(built, 'Before test wand')
-            added.forEach((item) => {
+            let wandOk = added.length >= 2 && kept != null && !kept.wand && kept.audioId === track.audioId && wandStamp(built) !== wandStamp(other)
+            added.forEach((item, index) => {
+                scratch.push(item.id)
+                const part = built.arrangement.parts[index]
+                if (part == null) {
+                    wandOk = false
+                    return
+                }
+                eng.loadSamples(item.id, renderPart(part, songRef.current.bpm, 44100), 44100)
                 if (!waveformHasEnergy(eng.peaks(item.id, 64))) wandOk = false
             })
             lines.push({ name: 'Magic wand', pass: wandOk, detail: built.note })
+            if (!recordingsHeld(before, songRef.current.tracks)) {
+                lines.push({ name: 'Kept', pass: false, detail: 'Test changed a recording' })
+            }
         } catch (err) {
             lines.push({ name: 'Test', pass: false, detail: messageFrom(err) })
+        } finally {
+            scratch.forEach((id) => eng.discardClip(id))
+            const current = songRef.current
+            eng.setCountIn(current.countIn)
+            eng.setInputTrim(current.inputTrim / 100)
+            const keep = current.tracks[0]
+            if (keep != null) eng.setTune(tuneOf(keep))
+            eng.stop()
+            setTesting(false)
         }
         setResults(lines)
-        setTesting(false)
     }
 
     return <Root>
         <Scroller>
+        <Column>
         <Header>
             <Title>Voice Looper</Title>
             <Subtitle>On a call with {peer} · 4/4 · {bpm} BPM</Subtitle>
@@ -606,27 +627,31 @@ export default function VoiceLooper(): JSX.Element {
             {tracks.map((track) => {
                 const recording = clock.recordId === track.id
                 return <Row key={track.id} id={'loop-track-' + track.id}>
-                    <RowLine>
-                        {editing === track.id
-                            ? <NameInput
-                                aria-label="Track name"
-                                value={track.name}
-                                autoFocus
-                                maxLength={24}
-                                onChange={(event) => patch(track.id, { name: event.target.value })}
-                                onBlur={() => setEditing(null)}
-                                onKeyDown={(event) => {
-                                    if (event.key === 'Enter') setEditing(null)
-                                }}
-                            />
-                            : <Name>{track.name}{audio[track.id] ? ' ·' : ''}</Name>}
-                        <IconButton type="button" aria-label={'Rename ' + track.name} onClick={() => setEditing(track.id)}>
-                            <Pencil />
-                        </IconButton>
-                        <VolumePie label={track.name + ' volume'} value={track.volume} onChange={(volume) => patch(track.id, { volume })} />
-                        <Chip type="button" onClick={() => setSheetId(track.id)}>{keyLabel(track.root, track.scale)}</Chip>
-                        <Chip type="button" onClick={() => setSheetId(track.id)}>{tuneLabel(track)}</Chip>
-                    </RowLine>
+                    <TrackHead>
+                        <NameCluster>
+                            {editing === track.id
+                                ? <NameInput
+                                    aria-label="Track name"
+                                    value={track.name}
+                                    autoFocus
+                                    maxLength={24}
+                                    onChange={(event) => patch(track.id, { name: event.target.value })}
+                                    onBlur={() => setEditing(null)}
+                                    onKeyDown={(event) => {
+                                        if (event.key === 'Enter') setEditing(null)
+                                    }}
+                                />
+                                : <Name title={track.name}>{track.name}{audio[track.id] ? ' ·' : ''}</Name>}
+                            <IconButton type="button" aria-label={'Rename ' + track.name} onClick={() => setEditing(track.id)}>
+                                <Pencil />
+                            </IconButton>
+                        </NameCluster>
+                        <HeadTools>
+                            <VolumePie label={track.name + ' volume'} value={track.volume} onChange={(volume) => patch(track.id, { volume })} />
+                            <Chip type="button" onClick={() => setSheetId(track.id)}>{keyLabel(track.root, track.scale)}</Chip>
+                            <Chip type="button" onClick={() => setSheetId(track.id)}>{tuneLabel(track)}</Chip>
+                        </HeadTools>
+                    </TrackHead>
                     <RowLine>
                         {LENGTHS.map((length) =>
                             <Chip
@@ -667,6 +692,7 @@ export default function VoiceLooper(): JSX.Element {
             })}
             <Add type="button" id="VoiceLooperAdd" onClick={addTrack}>Add track</Add>
         </List>
+        </Column>
         </Scroller>
         <DockScrim aria-hidden="true" />
         <PlayBar>
@@ -979,12 +1005,14 @@ function cleanRemote(track: Track): Track {
 const raised = '0.22rem 0.22rem 0.45rem rgb(195 193 198 / 90%), -0.12rem -0.12rem 0.35rem #fff'
 const inset = 'inset 0.15rem 0.15rem 0.35rem rgb(195 193 198 / 90%), inset -0.1rem -0.1rem 0.3rem #fff'
 
+const dockWidth = `min(${DOCK_MAX}px, calc(100% - ${DOCK_LEFT}px - ${SWITCHER_INSET}px))`
+
 const PlayBar = styled.div`
     position: fixed;
-    z-index: 20;
-    /* Equal insets inside the space left of the card switcher (60px button + 15px inset). */
-    left: 12px;
-    right: 87px;
+    z-index: ${Z_PLAY};
+    left: ${DOCK_LEFT}px;
+    width: ${dockWidth};
+    right: auto;
     bottom: calc(78px + env(safe-area-inset-bottom));
     display: flex;
     pointer-events: none;
@@ -994,11 +1022,11 @@ const PlayPanel = styled.div`
     pointer-events: auto;
     display: flex;
     align-items: center;
-    justify-content: space-evenly;
-    gap: 6px;
+    justify-content: flex-start;
+    gap: 12px;
     width: 100%;
     height: 92px;
-    padding: 0 8px;
+    padding: 0 ${DOCK_PAD}px;
     box-sizing: border-box;
     border-radius: 28px;
     background: #DFE5EC;
@@ -1007,7 +1035,7 @@ const PlayPanel = styled.div`
 
 const DockScrim = styled.div`
     position: fixed;
-    z-index: 4;
+    z-index: ${Z_SCRIM};
     left: 0;
     right: 0;
     bottom: 0;
@@ -1059,8 +1087,9 @@ const MeterHint = styled.p`
 const MeterSheet = styled.section`
     position: absolute;
     z-index: 30;
-    left: 12px;
-    right: 87px;
+    left: ${DOCK_LEFT}px;
+    width: ${dockWidth};
+    right: auto;
     bottom: calc(146px + env(safe-area-inset-bottom));
     max-height: 62vh;
     overflow: auto;
@@ -1311,7 +1340,6 @@ const WaveHead = styled.div`
 `
 
 const PieButton = styled.button<{ $hot?: boolean, $key?: boolean }>`
-    margin-left: auto;
     width: 44px;
     height: 44px;
     flex: 0 0 44px;
@@ -1353,6 +1381,35 @@ const PieReadout = styled.span`
     color: #1f2a24;
 `
 
+const Column = styled.div`
+    width: min(${COLUMN_MAX}px, 100%);
+    margin: 0 auto;
+`
+
+const TrackHead = styled.div`
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+`
+
+const NameCluster = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+`
+
+const HeadTools = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+`
+
 const List = styled.div`
     display: flex;
     flex-direction: column;
@@ -1379,6 +1436,11 @@ const RowLine = styled.div`
 `
 
 const Name = styled.span`
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 15px;
     font-weight: 750;
 `
@@ -1396,6 +1458,7 @@ const NameInput = styled.input`
 `
 
 const IconButton = styled.button`
+    flex: 0 0 auto;
     width: 32px;
     height: 32px;
     border: 0;
@@ -1452,7 +1515,7 @@ const SheetBackdrop = styled.div`
     background: rgba(20, 28, 32, 0.28);
     display: flex;
     align-items: flex-end;
-    z-index: 5;
+    z-index: ${Z_TUNE};
 `
 
 const Sheet = styled.div`
@@ -1460,7 +1523,7 @@ const Sheet = styled.div`
     max-height: 78%;
     overflow: auto;
     box-sizing: border-box;
-    padding: 14px 16px calc(110px + env(safe-area-inset-bottom));
+    padding: 14px 16px calc(${TUNE_PAD}px + env(safe-area-inset-bottom));
     border-radius: 18px 18px 0 0;
     background: #DFE5EC;
     box-shadow: 0 -8px 24px rgba(20, 28, 32, 0.16);
