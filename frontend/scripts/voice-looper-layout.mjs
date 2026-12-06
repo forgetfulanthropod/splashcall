@@ -221,11 +221,21 @@ function longNameInfo() {
     if (!card) return null
     const el = nameEl(card, LONG)
     if (!el) return null
+    const style = getComputedStyle(el)
+    const nameBox = el.getBoundingClientRect()
+    const cardBox = card.getBoundingClientRect()
     return {
         title: el.getAttribute('title'),
         scrollWidth: el.scrollWidth,
         clientWidth: el.clientWidth,
         text: el.textContent,
+        textOverflow: style.textOverflow,
+        overflowX: style.overflowX,
+        whiteSpace: style.whiteSpace,
+        minWidth: style.minWidth,
+        display: style.display,
+        right: nameBox.right,
+        cardRight: cardBox.right,
     }
 }
 function scrollParent(el) {
@@ -634,9 +644,14 @@ function judge(block, viewport, before, after, idle, tracks, tune, tuneWithSong,
     assertLine(checks, sw && bar && bar.right <= sw.left - 8, 'bar clears switcher by 8px (' + fmt(bar) + ' vs switcher ' + fmt(sw) + ')')
     assertLine(checks, sw && sheet && sheet.right <= sw.left - 8, 'sheet clears switcher by 8px (' + fmt(sheet) + ')')
     if (viewport.width === 1280) {
-        assertLine(checks, bar && bar.width <= 520, 'desktop bar width <= 520 (' + (bar && bar.width) + ')')
+        assertLine(checks, bar && bar.width <= 400, 'desktop bar hugs its buttons (' + (bar && bar.width) + ')')
+        assertLine(checks, bar && bar.width >= 240, 'desktop bar still holds the buttons (' + (bar && bar.width) + ')')
         assertLine(checks, play && play.left <= 40, 'Play left edge <= 40 (' + (play && play.left) + ')')
+        const dialog = tune && tune.dialog
         const list = tracks && tracks.column && tracks.column.list
+        assertLine(checks, dialog && list && dialog.width <= list.width + 1, 'tune sheet is no wider than the list (' + (dialog && dialog.width) + ' vs ' + (list && list.width) + ')')
+        assertLine(checks, dialog && sw && dialog.right <= sw.left - 8, 'tune sheet clears the switcher (' + fmt(dialog) + ')')
+        assertLine(checks, dialog && list && Math.abs((dialog.left + dialog.width / 2) - (list.left + list.width / 2)) <= 16, 'tune sheet is centered on the list')
         const header = tracks && tracks.column && tracks.column.header
         assertLine(checks, list && list.width <= 724, 'list width <= 720 (' + (list && list.width) + ')')
         assertLine(checks, header && header.width <= 724, 'header width <= 720 (' + (header && header.width) + ')')
@@ -658,10 +673,21 @@ function judge(block, viewport, before, after, idle, tracks, tune, tuneWithSong,
         })
     }
     const longName = tracks && tracks.longName
+    const ellipsisStyles = longName && longName.textOverflow === 'ellipsis' && longName.overflowX === 'hidden' && longName.whiteSpace === 'nowrap' && longName.minWidth === '0px'
+    assertLine(checks, ellipsisStyles, 'long name uses ellipsis styles (' + (longName && longName.textOverflow) + ')')
+    assertLine(checks, longName && longName.right <= longName.cardRight + 1, 'long name stays inside its card')
     if (viewport.width <= 412) {
         assertLine(checks, longName && longName.scrollWidth > longName.clientWidth, 'long name ellipsizes')
     }
+    if (viewport.width === 1280) {
+        const clipped = longName && longName.scrollWidth > longName.clientWidth + 1
+        assertLine(checks, ellipsisStyles && longName && longName.title === LONG_NAME && (clipped || longName.clientWidth + 1 >= longName.scrollWidth) && longName.right <= longName.cardRight + 1, 'desktop long name ellipsizes instead of hard-clipping (' + (longName && Math.round(longName.clientWidth)) + 'px box / ' + (longName && Math.round(longName.scrollWidth)) + 'px text)')
+    }
     assertLine(checks, longName && longName.title === LONG_NAME, 'long name title attribute')
+    if (viewport.width <= 412) {
+        const phoneDialog = tune && tune.dialog
+        assertLine(checks, phoneDialog && phoneDialog.width >= viewport.width - 2, 'tune sheet stays full width on a phone (' + (phoneDialog && phoneDialog.width) + ')')
+    }
     assertLine(checks, tune && tune.volume && tune.volume.ok, 'volume slider is the hit target (' + (tune && tune.volume && tune.volume.label) + ')')
     assertLine(checks, tune && tune.tune && tune.tune.ok, 'tune chip is the hit target (' + (tune && tune.tune && tune.tune.label) + ')')
     assertLine(checks, tuneWithSong && tuneWithSong.volume && tuneWithSong.volume.ok, 'volume slider stays hittable with song tools open')

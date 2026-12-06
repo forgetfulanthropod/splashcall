@@ -34,6 +34,7 @@ const {
     headerNeedsSecondRow,
     nameSlot,
     switcherLeft,
+    tuneSheetFrame,
 } = require('../src/cards/voice-looper/layout')
 const { probeId, recordingsHeld } = require('../src/cards/voice-looper/probe')
 const {
@@ -423,6 +424,18 @@ test('the play bar and song sheet share one switcher clearance', function () {
     assert.equal(column.width, COLUMN_MAX)
     assert.ok(Math.abs(column.left - (1280 - COLUMN_MAX) / 2) < 0.1)
     assert.equal(columnFrame(390).width, 390)
+})
+
+test('the auto-tune sheet matches the track list and stays off the card switcher', function () {
+    const desktop = tuneSheetFrame(1280)
+    const column = columnFrame(1280)
+    assert.ok(desktop.width <= column.width + 0.1, 'sheet ' + desktop.width + ' list ' + column.width)
+    assert.ok(desktop.right <= switcherLeft(1280) - 8)
+    assert.ok(Math.abs(desktop.left - column.left) < 1)
+    assert.equal(tuneSheetFrame(390).width, 390)
+    assert.equal(tuneSheetFrame(412).width, 412)
+    assert.equal(tuneSheetFrame(390).left, 0)
+    assert.equal(tuneSheetFrame(412).left, 0)
 })
 
 test('the auto-tune sheet clears the dock and sits above song tools', function () {

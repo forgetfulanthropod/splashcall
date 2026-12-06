@@ -1011,7 +1011,8 @@ const PlayBar = styled.div`
     position: fixed;
     z-index: ${Z_PLAY};
     left: ${DOCK_LEFT}px;
-    width: ${dockWidth};
+    width: fit-content;
+    max-width: ${dockWidth};
     right: auto;
     bottom: calc(78px + env(safe-area-inset-bottom));
     display: flex;
@@ -1024,7 +1025,8 @@ const PlayPanel = styled.div`
     align-items: center;
     justify-content: flex-start;
     gap: 12px;
-    width: 100%;
+    width: max-content;
+    max-width: 100%;
     height: 92px;
     padding: 0 ${DOCK_PAD}px;
     box-sizing: border-box;
@@ -1399,7 +1401,7 @@ const NameCluster = styled.div`
     display: flex;
     align-items: center;
     gap: 6px;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
 `
 
@@ -1436,8 +1438,10 @@ const RowLine = styled.div`
 `
 
 const Name = styled.span`
+    display: block;
     flex: 0 1 auto;
     min-width: 0;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1515,11 +1519,13 @@ const SheetBackdrop = styled.div`
     background: rgba(20, 28, 32, 0.28);
     display: flex;
     align-items: flex-end;
+    justify-content: center;
     z-index: ${Z_TUNE};
 `
 
 const Sheet = styled.div`
-    width: 100%;
+    width: min(${COLUMN_MAX}px, 100%);
+    max-width: 100%;
     max-height: 78%;
     overflow: auto;
     box-sizing: border-box;

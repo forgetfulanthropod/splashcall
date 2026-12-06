@@ -15,6 +15,7 @@ export const SONG_HANDLE_LABEL: string
 export function switcherLeft(viewportWidth: number): number
 export function dockFrame(viewportWidth: number): { left: number, width: number, right: number, maxWidth: number }
 export function columnFrame(viewportWidth: number): { left: number, width: number, right: number, maxWidth: number }
+export function tuneSheetFrame(viewportWidth: number): { left: number, width: number, right: number }
 export function headerInner(viewportWidth: number): number
 export function headerNeedsSecondRow(viewportWidth: number): boolean
 export function nameSlot(viewportWidth: number, keyWidth: number, tuneWidth: number): number

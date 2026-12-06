@@ -57,6 +57,14 @@ function columnFrame(viewportWidth) {
     return { left: left, width: width, right: left + width, maxWidth: COLUMN_MAX }
 }
 
+/** Phones keep a full-width auto-tune sheet. Wider windows use the track list. */
+function tuneSheetFrame(viewportWidth) {
+    const width = Math.max(0, viewportWidth)
+    if (width <= COLUMN_MAX) return { left: 0, width: width, right: width }
+    const column = columnFrame(width)
+    return { left: column.left, width: column.width, right: column.right }
+}
+
 function headerInner(viewportWidth) {
     return columnFrame(viewportWidth).width - LIST_PAD_X * 2 - ROW_PAD_X * 2
 }
@@ -87,6 +95,7 @@ module.exports = {
     switcherLeft,
     dockFrame,
     columnFrame,
+    tuneSheetFrame,
     headerInner,
     headerNeedsSecondRow,
     nameSlot,
