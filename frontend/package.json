@@ -20,7 +20,11 @@
     "strictcheck": "tsc -p tsconfig-strict.json",
     "test": "react-scripts test",
     "generateicons": "python3 scripts/generate-icons.py",
-    "tsc": "tsc"
+    "tsc": "tsc",
+    "test:unit": "node --test server/*.test.js",
+    "typecheck:ci": "node scripts/typecheck-ci.js",
+    "build:web": "ESBUILD_NODE_ENV=production ./esbuild.js",
+    "test:e2e": "playwright test"
   },
   "eslintConfig": {
     "extends": "./.eslintrc.json"
@@ -53,6 +57,7 @@
     "@capacitor/android": "^8.6.0",
     "@capacitor/cli": "^8.6.0",
     "@capacitor/ios": "^8.6.0",
+    "@playwright/test": "^1.65.2",
     "@testing-library/jest-dom": "^5.14.1",
     "@testing-library/react": "^12.0.0",
     "@testing-library/user-event": "^13.2.0",
