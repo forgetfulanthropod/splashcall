@@ -83,7 +83,8 @@
                 "src/cards/open-world/input.js",
                 "src/cards/voice-looper/theory.js",
                 "src/cards/voice-looper/layout.js",
-                "src/cards/voice-looper/probe.js"
+                "src/cards/voice-looper/probe.js",
+                "src/safeSettings.js"
             ],
             "env": {
                 "node": true,
