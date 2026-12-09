@@ -169,6 +169,13 @@ const CardsLabel = styled.span`
   padding: 3px 7px;
   pointer-events: none;
   white-space: nowrap;
+  @media (pointer: coarse) {
+    top: auto;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
 `
 
 type ContentType = 'cards' | 'settings'
@@ -238,7 +245,7 @@ export default function Controls(): JSX.Element {
     {/* maybe bind drag here to cover button and contents.. */}
     {/* TODO: fix: changing onClick to onPointerUp causes random texture switching */}
     <DrawerWrap>
-    {!isDrawerOpen && <CardsLabel>Cards</CardsLabel>}
+    {!isDrawerOpen && <CardsLabel data-chrome="cards-label">Cards</CardsLabel>}
     <DrawerButton
       id="DrawerButton"
       role="button"

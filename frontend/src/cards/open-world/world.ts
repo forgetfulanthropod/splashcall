@@ -15,7 +15,7 @@ import {
     setFlash,
     standOnGround,
 } from './actors'
-import { betweenCamera, FADE_OPACITY, pullCamera, segmentHitsSphere } from './camera'
+import { betweenCamera, FADE_OPACITY, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
 import { calmAll, hitNpc, homeMood, nearestStrike, NpcState, stepNpc, strikeDamage } from './game'
 import {
     ASSET_INFO,
@@ -109,6 +109,8 @@ export type WorldHandle = {
     getPlayerState: () => PlayerState
     heal: (amount: number) => void
     setWeaponEquipped: (equipped: boolean) => void
+    frameTree: () => boolean
+    frameTalk: () => boolean
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -316,6 +318,8 @@ export function mountWorld(
         pendingLoads -= 1
         if (pendingLoads > 0 || disposed) return
         spawnEnemies()
+        canvas.dataset.ready = '1'
+        canvas.dataset.trees = String(canopies.length)
         onReady()
     }
 
@@ -526,6 +530,7 @@ export function mountWorld(
         const full = Math.hypot(dx, dy, dz)
         if (full < 1e-4 || occluderMeshes.length === 0) {
             restoreFades(new Set<string>())
+            publishOcclusion(look, 0)
             return
         }
         rayDir.set(dx / full, dy / full, dz / full)
@@ -567,6 +572,12 @@ export function mountWorld(
             markFade(canopy.mesh, canopy.index, next)
         }
         restoreFades(next)
+        publishOcclusion(look, fadedKeys.size)
+    }
+
+    function publishOcclusion(look: THREE.Vector3, faded: number): void {
+        canvas.dataset.occluded = faded > 0 ? '1' : '0'
+        canvas.dataset.camDist = String(Math.round(desiredCam.distanceTo(look) * 100) / 100)
     }
 
     function markFade(mesh: THREE.InstancedMesh, index: number, next: Set<string>): void {
@@ -1329,6 +1340,41 @@ export function mountWorld(
             weaponEquipped = equipped
             weaponPivot.visible = equipped
         },
+        frameTree(): boolean {
+            const tree = canopies.length > 0 ? canopies[0] : null
+            if (tree == null) return false
+            pos.x = tree.x + 2.4
+            pos.z = tree.z + 0.35
+            pos.y = heightAt(pos.x, pos.z)
+            localRoot.position.set(pos.x, pos.y, pos.z)
+            camYaw = Math.atan2(tree.x - pos.x, tree.z - pos.z)
+            camPitch = 0.32
+            facing = camYaw + Math.PI
+            localRoot.rotation.y = facing
+            snapCam = true
+            return true
+        },
+        frameTalk(): boolean {
+            let npc: Enemy | null = null
+            for (let i = 0; i < enemies.length; i++) {
+                if (enemies[i].alive && enemies[i].dying <= 0) {
+                    npc = enemies[i]
+                    break
+                }
+            }
+            if (npc == null) return false
+            const len = Math.hypot(npc.x, npc.z) || 1
+            pos.x = npc.x + npc.x / len * 1.15
+            pos.z = npc.z + npc.z / len * 1.15
+            pos.y = heightAt(pos.x, pos.z)
+            localRoot.position.set(pos.x, pos.y, pos.z)
+            facing = Math.atan2(npc.x - pos.x, npc.z - pos.z)
+            localRoot.rotation.y = facing
+            camYaw = facing + Math.PI
+            camPitch = 0.42
+            snapCam = true
+            return true
+        },
         setRemote(pose: Pose): void {
             if (remoteHas) remoteFrom = renderedRemote()
             else remoteFrom = pose
@@ -1645,9 +1691,13 @@ function prepareProto(node: THREE.Object3D, capacity: number): PropProto {
         const mesh = new THREE.InstancedMesh(geoms[i], mats[i], capacity)
         mesh.count = 0
         const cutout = isCutoutName(mats[i].name) || isCutoutName(node.name)
+        const tree = cutout && /tree/i.test(node.name)
+        const fadeKind = tree ? 'tree' : cutout ? 'cover' : 'solid'
         attachInstanceFade(mesh)
         mesh.userData.occluder = cutout ? 'canopy' : 'solid'
-        parts.push({ mesh, cutout, canopy: cutout && /tree/i.test(node.name) })
+        mesh.userData.fadeKind = fadeKind
+        mesh.userData.fadeable = shouldFadeKind(fadeKind)
+        parts.push({ mesh, cutout, canopy: tree })
     }
     return { height, parts, cursor: 0, capacity, castShadow: info == null ? true : info.castShadow }
 }
@@ -1735,7 +1785,8 @@ function tuneMaterial(mat: THREE.Material, nodeName: string): void {
 }
 
 function isCutoutName(name: string): boolean {
-    return /leaf|flower|grass|clover/i.test(name || '')
+    // The nature kit spells the canopy material "Leaves", which does not contain "leaf".
+    return /leaf|leave|flower|grass|clover/i.test(name || '')
 }
 
 function adoptCharacter(
