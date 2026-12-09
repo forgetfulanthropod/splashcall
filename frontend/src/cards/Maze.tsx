@@ -880,13 +880,16 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
     }
 
     function setSettings(s) {
+        // Stored settings can predate drawer.avatarColors. Keep the default colours then.
+        const colors = s?.drawer?.avatarColors?.value
+        if (!Array.isArray(colors) || colors.length < 2) return
         if (isHost) {
-            playerRGB = getRGB(s.drawer.avatarColors.value[0])
-            otherRGB = getRGB(s.drawer.avatarColors.value[1])
+            playerRGB = getRGB(colors[0])
+            otherRGB = getRGB(colors[1])
             if (lastCoords != null) drawAvatar()
         } else {
-            playerRGB = getRGB(s.drawer.avatarColors.value[1])
-            otherRGB = getRGB(s.drawer.avatarColors.value[0])
+            playerRGB = getRGB(colors[1])
+            otherRGB = getRGB(colors[0])
             if (lastCoords != null) drawAvatar()
         }
         function getRGB(hex) {

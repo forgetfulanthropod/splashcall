@@ -7,6 +7,8 @@ import { emitDataEvent, onDataEvent } from './connection/dataConn'
 import { SceneApi } from './textureUtils'
 import { rand } from './utils'
 import { useEventListener, useUpdateEffect } from 'ahooks'
+import { allDefaultSettings } from './constants'
+import { prepareStoredSettings } from './safeSettings'
 
 /** Should work but not tested */
 export function useOnRef<T>(onMount: (node: T) => (void | (() => void)), deps: unknown[]): (n: T) => void {
@@ -59,7 +61,11 @@ export function useScene<SceneX extends SceneApi, Node extends HTMLElement>(
     })
     useEffect(() => {
         if (sceneRef.current?.setSettings == null) return
-        sceneRef.current.setSettings(settings)
+        // A saved setting can be an older shape than this card's defaults. Never hand that through.
+        const defaults = settings != null ? allDefaultSettings[settings.id] : undefined
+        const safe = prepareStoredSettings(settings, defaults)
+        if (safe == null) return
+        sceneRef.current.setSettings(safe)
     }, [settings])
 
     return [onRef, scene]
