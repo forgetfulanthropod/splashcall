@@ -1,7 +1,8 @@
 import { dbFromRms, micAudioConstraints, needsAudioResume } from './capture'
-import { driveAt, placement, schedulePoints, sectionDrive, shaperSamples, songSeconds } from './song'
-import { barSeconds, loopSeconds, recordDownbeat, scalePitchClasses } from './theory'
+import { driveAt, placement, playbackContinues, schedulePoints, sectionDrive, shaperSamples, songSeconds } from './song'
+import { barSeconds, loopSeconds, recordDownbeat, repeatTap, scalePitchClasses } from './theory'
 import { TUNER_SOURCE } from './workletSource'
+import { captureDecision, latencySamples, shiftEarlier } from './looper'
 import { makeup, peaksPerPixel } from './waveform'
 import { gainFromVolume } from './pie'
 
@@ -27,7 +28,7 @@ export type EngineSnapshot = {
     playing: boolean
     elapsed: number
     recordId: string | null
-    phase: 'count-in' | 'recording' | null
+    phase: 'count-in' | 'waiting' | 'recording' | null
     overdub: boolean
     progress: Record<string, number>
 }
@@ -64,7 +65,7 @@ type Take = {
     chunks: Float32Array[]
     need: number
     free: boolean
-    phase: 'count-in' | 'recording'
+    phase: 'count-in' | 'waiting' | 'recording'
     recordAt: number
 }
 
@@ -415,7 +416,7 @@ export class LoopEngine {
     snapshot(): EngineSnapshot {
         if (this.recording != null && this.injection == null && this.ctx != null && this.ctx.currentTime >= this.recording.recordAt) {
             this.recording.phase = 'recording'
-            this.startFileRecorder()
+            if (captureDecision(this.captureMode).startFileRecorder) this.startFileRecorder()
         }
         if (this.recording != null && this.recording.received === 0 && this.recordWall > 0 && typeof performance !== 'undefined' && performance.now() - this.recordWall > 8000) {
             this.failed = this.captureMode === 'file'
@@ -641,12 +642,30 @@ export class LoopEngine {
         this.tracks.delete(id)
     }
 
+    private micIsLive(): boolean {
+        if (this.mic == null) return false
+        return this.mic.getAudioTracks().some((track) => track.readyState === 'live')
+    }
+
+    /** A dead stream is replaced. The context and the worklet stay. */
+    private async ensureLiveMic(): Promise<void> {
+        if (this.micIsLive()) return
+        if (this.micSource != null) {
+            try { this.micSource.disconnect() } catch (err) { /* already disconnected */ }
+            this.micSource = null
+        }
+        this.mic = null
+        await this.attachMic()
+    }
+
     async record(id: string, overdub: boolean, settings: TuneSettings, bars: LoopLength): Promise<void> {
         this.beginCapture()
+        const early = this.bus()
+        if (early != null && needsAudioResume(early.state)) void early.resume()
         await this.ensure()
         const ctx = this.ctx
         if (ctx == null) return
-        if (this.injection == null && this.mic == null) await this.attachMic()
+        if (this.injection == null && !this.micIsLive()) await this.ensureLiveMic()
         if (needsAudioResume(ctx.state)) {
             try { await ctx.resume() } catch (err) { /* needs a gesture */ }
         }
@@ -655,14 +674,16 @@ export class LoopEngine {
             throw new Error(this.failed)
         }
         if (this.recording != null && this.recording.id === id) {
-            if (this.recording.free && this.recording.phase === 'recording') this.finish(true)
-            else {
-                this.dropTake()
-                this.onUpdate()
-            }
+            const again = repeatTap(this.recording.phase, this.recording.free)
+            if (again === 'finish') this.finish(true)
+            else if (again === 'start-now') this.startTakeNow()
+            this.onUpdate()
             return
         }
-        if (this.recording != null) this.dropTake()
+        if (this.recording != null) {
+            if (this.recording.received > 0) this.finish(this.recording.free)
+            else this.dropTake('The previous take was cancelled before it could be saved.')
+        }
         this.setTune(settings)
         const node = this.track(id)
         if (node == null) return
@@ -694,7 +715,7 @@ export class LoopEngine {
             chunks: [],
             need,
             free,
-            phase: delaySamples > ctx.sampleRate * 0.03 ? 'count-in' : 'recording',
+            phase: delaySamples > ctx.sampleRate * 0.03 ? (this.countIn ? 'count-in' : 'waiting') : 'recording',
             recordAt: downbeat,
         }
         this.recordWall = typeof performance !== 'undefined' ? performance.now() : 0
@@ -702,7 +723,7 @@ export class LoopEngine {
             this.tuner.port.postMessage({ type: 'record', on: true, delaySamples })
         }
         if (this.injection != null) this.startInjection(ctx, downbeat)
-        else if (this.recording.phase === 'recording' || this.captureMode === 'file') this.startFileRecorder()
+        else if (captureDecision(this.captureMode).startFileRecorder) this.startFileRecorder()
         if (!free && seconds > 0) {
             const waitMs = Math.max(500, ((downbeat - ctx.currentTime) + seconds + 0.35) * 1000)
             const takeId = id
@@ -753,12 +774,24 @@ export class LoopEngine {
 
     private startFileRecorder(): void {
         if (this.fileRecorder != null || this.mic == null || typeof MediaRecorder === 'undefined') return
+        const decision = captureDecision(this.captureMode)
+        if (!decision.startFileRecorder) return
+        const cloned = decision.fileRecorderUsesClone && typeof this.mic.clone === 'function'
+        const stream = cloned ? this.mic.clone() : this.mic
         let recorder: MediaRecorder
         try {
-            recorder = new MediaRecorder(this.mic)
+            recorder = new MediaRecorder(stream)
         } catch (err) {
+            if (cloned) stream.getTracks().forEach((track) => { try { track.stop() } catch (stopErr) { /* the clone is unused */ } })
             this.failed = 'This browser could not open a recorder.'
             return
+        }
+        if (cloned) {
+            const live = this.mic
+            recorder.addEventListener('stop', () => {
+                if (stream === live) return
+                stream.getTracks().forEach((track) => { try { track.stop() } catch (stopErr) { /* clone already ended */ } })
+            })
         }
         this.fileParts = []
         recorder.ondataavailable = (event: BlobEvent) => {
@@ -822,7 +855,17 @@ export class LoopEngine {
         }
     }
 
-    private dropTake(): void {
+    /** Pull a waiting take onto this sample. A second tap must not cancel it. */
+    private startTakeNow(): void {
+        const take = this.recording
+        const ctx = this.ctx
+        if (take == null || ctx == null) return
+        take.recordAt = ctx.currentTime
+        take.phase = 'recording'
+        if (this.tuner != null) this.tuner.port.postMessage({ type: 'record', on: true, delaySamples: 0 })
+    }
+
+    private dropTake(reason?: string): void {
         if (this.tuner != null) this.tuner.port.postMessage({ type: 'record', on: false, delaySamples: 0 })
         if (this.fileRecorder != null && this.fileRecorder.state !== 'inactive') {
             try { this.fileRecorder.stop() } catch (err) { /* already stopped */ }
@@ -832,6 +875,7 @@ export class LoopEngine {
         this.recording = null
         this.monitorOff()
         this.releaseInjection()
+        if (reason) this.failed = reason
     }
 
     private monitorOff(): void {
@@ -847,7 +891,8 @@ export class LoopEngine {
         const ctx = this.ctx
         if (ctx == null || !this.playing) return
         const songNow = this.songElapsed()
-        if (songNow >= songSeconds(this.bpm, this.songBars)) {
+        if (!playbackContinues(songNow, this.bpm, this.songBars)) {
+            this.failed = 'The song ended before this take could be saved.'
             this.stop()
             this.playhead = 0
             return
@@ -883,7 +928,7 @@ export class LoopEngine {
         const horizon = songNow + 0.7
         this.tracks.forEach((track) => {
             if (track.buffer == null) return
-            const points = schedulePoints(songNow - 0.02, horizon, this.bpm, this.durationOf(track), track, track.startBar, Math.min(track.endBar, this.songBars))
+            const points = schedulePoints(songNow - 0.02, horizon, this.bpm, this.durationOf(track), track, track.startBar, track.endBar)
             points.forEach((point) => {
                 if (!(point.duration > 0.02)) return
                 const key = (point.cycle != null ? point.cycle : point.songTime).toFixed(3)
@@ -970,7 +1015,7 @@ export class LoopEngine {
             preGapMs: 0,
             postGapMs: 0,
             startBar: 0,
-            endBar: this.songBars,
+            endBar: 0,
             distortMix: 0,
             distortPoints: [{ x: 0, y: 0 }, { x: 1, y: 0 }],
             sections: [],
@@ -1116,12 +1161,12 @@ export class LoopEngine {
             }
             if (chosen.length < ctx.sampleRate * 0.15) {
                 this.failed = 'Hold the recording a little longer.'
-                this.stop()
+                this.onUpdate()
                 return
             }
             if (rms(chosen) < 0.002) {
                 this.failed = 'That take was silent. Allow the microphone and try again.'
-                this.stop()
+                this.onUpdate()
                 return
             }
             this.storeTake(take, chosen, ctx, via)
@@ -1143,7 +1188,13 @@ export class LoopEngine {
     private commitTake(take: Take, chosen: Float32Array, ctx: AudioContext): void {
         const track = this.track(take.id)
         if (track == null) return
-        const mixed = take.overdub && track.buffer != null ? mix(track.buffer, chosen) : chosen
+        const clock = ctx as AudioContext & { outputLatency?: number, baseLatency?: number }
+        const aligned = shiftEarlier(chosen, latencySamples({
+            sampleRate: ctx.sampleRate,
+            outputLatency: clock.outputLatency,
+            baseLatency: clock.baseLatency,
+        }))
+        const mixed = take.overdub && track.buffer != null ? mix(track.buffer, aligned) : aligned
         const buffer = ctx.createBuffer(1, mixed.length, ctx.sampleRate)
         buffer.getChannelData(0).set(mixed)
         track.buffer = buffer

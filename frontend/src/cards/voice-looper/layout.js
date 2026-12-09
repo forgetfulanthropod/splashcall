@@ -28,6 +28,13 @@ const Z_PLAY = 40
 
 const SONG_CLOSE_LABEL = 'Close song tools'
 const SONG_HANDLE_LABEL = 'Song tools handle'
+const TRACK_NAME_MAX = 40
+const TAP_MIN = 44
+
+function tuneChipLabel(track) {
+    if (!track || track.bypass || !(track.strength > 0)) return 'Tune: Off'
+    return 'Tune: On'
+}
 
 const PIE = 44
 const PENCIL = 32
@@ -57,6 +64,14 @@ function columnFrame(viewportWidth) {
     return { left: left, width: width, right: left + width, maxWidth: COLUMN_MAX }
 }
 
+/** Phones keep a full-width auto-tune sheet. Wider windows use the track list. */
+function tuneSheetFrame(viewportWidth) {
+    const width = Math.max(0, viewportWidth)
+    if (width <= COLUMN_MAX) return { left: 0, width: width, right: width }
+    const column = columnFrame(width)
+    return { left: column.left, width: column.width, right: column.right }
+}
+
 function headerInner(viewportWidth) {
     return columnFrame(viewportWidth).width - LIST_PAD_X * 2 - ROW_PAD_X * 2
 }
@@ -84,9 +99,13 @@ module.exports = {
     Z_PLAY,
     SONG_CLOSE_LABEL,
     SONG_HANDLE_LABEL,
+    TRACK_NAME_MAX,
+    TAP_MIN,
+    tuneChipLabel,
     switcherLeft,
     dockFrame,
     columnFrame,
+    tuneSheetFrame,
     headerInner,
     headerNeedsSecondRow,
     nameSlot,

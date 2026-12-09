@@ -4,7 +4,7 @@ import { MicLevel } from './engine'
 import { Song, SongTrack, formatClock, parseProgression, PRESETS, songSeconds } from './song'
 import { barSeconds } from './theory'
 import { drawLane } from './waveform'
-import { DOCK_LEFT, DOCK_MAX, SONG_HANDLE_LABEL, SWITCHER_INSET, Z_SONG } from './layout'
+import { DOCK_LEFT, DOCK_MAX, SONG_HANDLE_LABEL, SWITCHER_INSET, TAP_MIN, Z_SONG } from './layout'
 
 const TABS = ['Song', 'Mic', 'Chords', 'Distort', 'Revisions', 'Other'] as const
 export type SheetTab = typeof TABS[number]
@@ -57,8 +57,8 @@ export default function PlaySheet(props: Props): JSX.Element {
         {props.tab === 'Song' && track != null && <div>
             <Row>
                 <span>{formatClock(props.elapsed)} / {formatClock(length)}</span>
-                <button type="button" onClick={() => props.onBars(Math.max(4, song.songBars - 4))}>−</button>
-                <button type="button" onClick={() => props.onBars(Math.min(400, song.songBars + 4))}>+</button>
+                <Step type="button" onClick={() => props.onBars(Math.max(4, song.songBars - 4))}>−</Step>
+                <Step type="button" onClick={() => props.onBars(Math.min(400, song.songBars + 4))}>+</Step>
                 <button type="button" onClick={() => props.onBars(barsForEight(song.bpm))}>8 min</button>
             </Row>
             <Timeline
@@ -181,9 +181,9 @@ function Num(props: { value: number, max?: number, step?: number, onChange: (val
     const max = props.max == null ? 16 : props.max
     const step = props.step == null ? 1 : props.step
     return <span>
-        <button type="button" onClick={() => props.onChange(Math.max(0, props.value - step))}>−</button>
+        <Step type="button" onClick={() => props.onChange(Math.max(0, props.value - step))}>−</Step>
         {Math.round(props.value)}
-        <button type="button" onClick={() => props.onChange(Math.min(max, props.value + step))}>+</button>
+        <Step type="button" onClick={() => props.onChange(Math.min(max, props.value + step))}>+</Step>
     </span>
 }
 
@@ -199,7 +199,9 @@ function Timeline(props: {
     const scroller = useRef<HTMLDivElement | null>(null)
     const cell = 28
     const width = props.song.songBars * cell
-    const playX = props.song.songBars > 0 ? (props.elapsed / songSeconds(props.song.bpm, props.song.songBars)) * width : 0
+    const length = songSeconds(props.song.bpm, props.song.songBars)
+    const wrapped = length > 0 ? ((props.elapsed % length) + length) % length : 0
+    const playX = length > 0 ? (wrapped / length) * width : 0
     return <Scroller ref={scroller}>
         <Board style={{ width }}>
             <Playhead style={{ left: playX }} />
@@ -322,6 +324,18 @@ const Sheet = styled.section`
     background: #DFE5EC;
     box-shadow: 0 -12px 30px rgb(120 130 140 / 28%);
     color: #243038;
+`
+const Step = styled.button`
+    box-sizing: border-box;
+    min-width: ${TAP_MIN}px;
+    min-height: ${TAP_MIN}px;
+    border: 0;
+    border-radius: 12px;
+    background: #e0e5ec;
+    color: #243038;
+    font: inherit;
+    font-size: 18px;
+    font-weight: 700;
 `
 const Handle = styled.button`
     display: block;

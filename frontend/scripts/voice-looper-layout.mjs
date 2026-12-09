@@ -23,7 +23,7 @@ const VIEWPORTS = [
     { name: '412', width: 412, height: 915 },
     { name: '1280', width: 1280, height: 800 },
 ]
-const LONG_NAME = 'A very long vocal harmon'
+const LONG_NAME = 'A very long vocal harmony name here!!!!!'
 
 fs.mkdirSync(outDir, { recursive: true })
 
@@ -221,11 +221,21 @@ function longNameInfo() {
     if (!card) return null
     const el = nameEl(card, LONG)
     if (!el) return null
+    const style = getComputedStyle(el)
+    const nameBox = el.getBoundingClientRect()
+    const cardBox = card.getBoundingClientRect()
     return {
         title: el.getAttribute('title'),
         scrollWidth: el.scrollWidth,
         clientWidth: el.clientWidth,
         text: el.textContent,
+        textOverflow: style.textOverflow,
+        overflowX: style.overflowX,
+        whiteSpace: style.whiteSpace,
+        minWidth: style.minWidth,
+        display: style.display,
+        right: nameBox.right,
+        cardRight: cardBox.right,
     }
 }
 function scrollParent(el) {
@@ -432,6 +442,30 @@ function resultsText() {
     const node = document.getElementById('VoiceLooperTestResults')
     return node ? node.innerText : ''
 }
+function boxSize(el) {
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { w: r.width, h: r.height }
+}
+function tapReport() {
+    const card = document.querySelector('[id^="loop-track-"]')
+    const rename = document.querySelector('[aria-label^="Rename "]')
+    const headerTune = card ? [...card.querySelectorAll('button')].find((button) => (button.textContent || '').indexOf('Tune') === 0) : null
+    const dialog = tuneDialog()
+    const key = dialog ? [...dialog.querySelectorAll('button')].find((button) => (button.textContent || '').trim() === 'C') : null
+    const close = dialog ? [...dialog.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'Close') : null
+    const sheetTune = dialog ? [...dialog.querySelectorAll('button')].filter((button) => (button.textContent || '').indexOf('Tune') === 0).pop() : null
+    const song = document.querySelector('[aria-label="Song"]')
+    const steps = song ? [...song.querySelectorAll('button')].filter((button) => /^[+\\-\u2212]$/.test((button.textContent || '').trim())) : []
+    return {
+        rename: boxSize(rename),
+        headerTune: boxSize(headerTune),
+        key: boxSize(key),
+        close: boxSize(close),
+        sheetTune: boxSize(sheetTune),
+        steps: steps.map(boxSize),
+    }
+}
 function tuneHits() {
     const dialog = tuneDialog()
     if (!dialog) return { open: false }
@@ -458,6 +492,15 @@ async function go(viewport) {
         height: viewport.height,
         deviceScaleFactor: 1,
         mobile: viewport.width < 800,
+    })
+    const coarse = viewport.width < 800
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: coarse, maxTouchPoints: 5 })
+    await cdp.send('Emulation.setEmulatedMedia', {
+        media: 'screen',
+        features: [
+            { name: 'pointer', value: coarse ? 'coarse' : 'fine' },
+            { name: 'hover', value: coarse ? 'none' : 'hover' },
+        ],
     })
     await cdp.send('Page.navigate', { url: 'http://127.0.0.1:' + port + '/' })
     await sleep(400)
@@ -542,7 +585,7 @@ async function main() {
             await sleep(200)
             await run('const dialog = tuneDialog(); if (dialog) dialog.scrollTop = dialog.scrollHeight; return true')
             block.states.tune = await shot(viewport.name + '-tune')
-            const tune = await run('return tuneHits()')
+            const tune = await run('return Object.assign(tuneHits(), { taps: tapReport() })')
             block.tune = roundTree(tune)
             await run(`const opener = document.querySelector('[aria-label="Open song tools"]')
                 if (opener) opener.click()
@@ -561,7 +604,7 @@ async function main() {
                 return true`)
             await sleep(200)
             block.states.song = await shot(viewport.name + '-song')
-            const song = await run('return { sheet: songSheet(), switcher: switcher(), dock: dock(), lanes: laneInfo(), tabs: tabInfo(), labels: closeLabels() }')
+            const song = await run('return { sheet: songSheet(), switcher: switcher(), dock: dock(), lanes: laneInfo(), tabs: tabInfo(), labels: closeLabels(), taps: tapReport() }')
             block.song = roundTree(song)
             console.log('  song')
 
@@ -634,9 +677,14 @@ function judge(block, viewport, before, after, idle, tracks, tune, tuneWithSong,
     assertLine(checks, sw && bar && bar.right <= sw.left - 8, 'bar clears switcher by 8px (' + fmt(bar) + ' vs switcher ' + fmt(sw) + ')')
     assertLine(checks, sw && sheet && sheet.right <= sw.left - 8, 'sheet clears switcher by 8px (' + fmt(sheet) + ')')
     if (viewport.width === 1280) {
-        assertLine(checks, bar && bar.width <= 520, 'desktop bar width <= 520 (' + (bar && bar.width) + ')')
+        assertLine(checks, bar && bar.width <= 400, 'desktop bar hugs its buttons (' + (bar && bar.width) + ')')
+        assertLine(checks, bar && bar.width >= 240, 'desktop bar still holds the buttons (' + (bar && bar.width) + ')')
         assertLine(checks, play && play.left <= 40, 'Play left edge <= 40 (' + (play && play.left) + ')')
+        const dialog = tune && tune.dialog
         const list = tracks && tracks.column && tracks.column.list
+        assertLine(checks, dialog && list && dialog.width <= list.width + 1, 'tune sheet is no wider than the list (' + (dialog && dialog.width) + ' vs ' + (list && list.width) + ')')
+        assertLine(checks, dialog && sw && dialog.right <= sw.left - 8, 'tune sheet clears the switcher (' + fmt(dialog) + ')')
+        assertLine(checks, dialog && list && Math.abs((dialog.left + dialog.width / 2) - (list.left + list.width / 2)) <= 16, 'tune sheet is centered on the list')
         const header = tracks && tracks.column && tracks.column.header
         assertLine(checks, list && list.width <= 724, 'list width <= 720 (' + (list && list.width) + ')')
         assertLine(checks, header && header.width <= 724, 'header width <= 720 (' + (header && header.width) + ')')
@@ -658,10 +706,21 @@ function judge(block, viewport, before, after, idle, tracks, tune, tuneWithSong,
         })
     }
     const longName = tracks && tracks.longName
+    const ellipsisStyles = longName && longName.textOverflow === 'ellipsis' && longName.overflowX === 'hidden' && longName.whiteSpace === 'nowrap' && longName.minWidth === '0px'
+    assertLine(checks, ellipsisStyles, 'long name uses ellipsis styles (' + (longName && longName.textOverflow) + ')')
+    assertLine(checks, longName && longName.right <= longName.cardRight + 1, 'long name stays inside its card')
     if (viewport.width <= 412) {
         assertLine(checks, longName && longName.scrollWidth > longName.clientWidth, 'long name ellipsizes')
     }
+    if (viewport.width === 1280) {
+        const clipped = longName && longName.scrollWidth > longName.clientWidth + 1
+        assertLine(checks, ellipsisStyles && longName && longName.title === LONG_NAME && (clipped || longName.clientWidth + 1 >= longName.scrollWidth) && longName.right <= longName.cardRight + 1, 'desktop long name ellipsizes instead of hard-clipping (' + (longName && Math.round(longName.clientWidth)) + 'px box / ' + (longName && Math.round(longName.scrollWidth)) + 'px text)')
+    }
     assertLine(checks, longName && longName.title === LONG_NAME, 'long name title attribute')
+    if (viewport.width <= 412) {
+        const phoneDialog = tune && tune.dialog
+        assertLine(checks, phoneDialog && phoneDialog.width >= viewport.width - 2, 'tune sheet stays full width on a phone (' + (phoneDialog && phoneDialog.width) + ')')
+    }
     assertLine(checks, tune && tune.volume && tune.volume.ok, 'volume slider is the hit target (' + (tune && tune.volume && tune.volume.label) + ')')
     assertLine(checks, tune && tune.tune && tune.tune.ok, 'tune chip is the hit target (' + (tune && tune.tune && tune.tune.label) + ')')
     assertLine(checks, tuneWithSong && tuneWithSong.volume && tuneWithSong.volume.ok, 'volume slider stays hittable with song tools open')
@@ -671,10 +730,21 @@ function judge(block, viewport, before, after, idle, tracks, tune, tuneWithSong,
     assertLine(checks, labels && labels.handle === 1, 'song tools handle has its own label')
     const tabs = song && song.tabs
     assertLine(checks, tabs && tabs.count === 6 && tabs.lastInside && !tabs.lastClipped, 'song tabs fit or scroll (' + (tabs && tabs.count) + ')')
+    const taps = tune && tune.taps
+    const steps = song && song.taps && song.taps.steps ? song.taps.steps : []
+    const tall = (box, min) => box && box.h >= min - 0.5 && box.w >= min - 0.5
+    if (viewport.width <= 412) {
+        assertLine(checks, tall(taps && taps.rename, 44), 'rename tap is 44px (' + fmtTap(taps && taps.rename) + ')')
+        assertLine(checks, tall(taps && taps.close, 44), 'close tap is 44px (' + fmtTap(taps && taps.close) + ')')
+        assertLine(checks, taps && taps.headerTune && taps.headerTune.h >= 43.5, 'header tune chip is 44px tall (' + fmtTap(taps && taps.headerTune) + ')')
+        assertLine(checks, taps && taps.key && taps.key.h >= 43.5, 'key chip is 44px tall (' + fmtTap(taps && taps.key) + ')')
+        assertLine(checks, taps && taps.sheetTune && taps.sheetTune.h >= 43.5, 'sheet tune chip is 44px tall (' + fmtTap(taps && taps.sheetTune) + ')')
+    }
+    assertLine(checks, steps.length >= 4 && steps.every((step) => tall(step, 44)), 'song steppers are 44px (' + steps.map(fmtTap).join(', ') + ')')
     const lanes = song && song.lanes ? song.lanes : []
     const longLane = lanes.find((lane) => lane.text.indexOf('A very long') === 0)
     assertLine(checks, longLane && longLane.nowrap && longLane.height <= 22, 'long lane name is one line (' + (longLane && longLane.height) + ')')
-    assertLine(checks, before && before.tune === 'Tune 40%' && before.bars === '4 bars' && before.green > 0, 'pre-recorded Track 1 is loaded (' + (before && before.tune) + ' ' + (before && before.bars) + ' green ' + (before && before.green) + ')')
+    assertLine(checks, before && before.tune === 'Tune: On' && before.bars === '4 bars' && before.green > 0, 'pre-recorded Track 1 is loaded (' + (before && before.tune) + ' ' + (before && before.bars) + ' green ' + (before && before.green) + ')')
     const sameTune = after && before && after.tune === before.tune
     const sameBars = after && before && after.bars === before.bars
     const sameEnergy = after && before && after.sum === before.sum && after.green > 0
@@ -692,6 +762,11 @@ function assertLine(list, cond, message) {
 
 function near(a, b) {
     return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1
+}
+
+function fmtTap(box) {
+    if (!box) return 'missing'
+    return Math.round(box.w) + 'x' + Math.round(box.h)
 }
 
 function fmt(box) {

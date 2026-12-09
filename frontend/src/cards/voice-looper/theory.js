@@ -88,6 +88,22 @@ function recordDownbeat(now, playing, origin, barLength, countIn) {
     return next
 }
 
+/** Status line while the take is waiting for its downbeat. */
+function recordStatus(countIn) {
+    return countIn ? 'Count-in…' : 'Waiting for bar…'
+}
+
+/**
+ * A second tap during the wait starts the take now.
+ * A second tap on a free take that is already recording finishes it.
+ * Anything else keeps the take.
+ */
+function repeatTap(phase, free) {
+    if (phase === 'recording' && free) return 'finish'
+    if (phase === 'count-in' || phase === 'waiting') return 'start-now'
+    return 'keep'
+}
+
 function loopPosition(elapsed, seconds, bars) {
     const length = seconds > 0 ? seconds : 1
     const wrapped = ((elapsed % length) + length) % length
@@ -115,5 +131,7 @@ module.exports = {
     loopPosition,
     alignedOffset,
     recordDownbeat,
+    recordStatus,
+    repeatTap,
     keyLabel,
 }

@@ -7,6 +7,8 @@ const {
     loopPosition,
     loopSeconds,
     recordDownbeat,
+    recordStatus,
+    repeatTap,
     scalePitchClasses,
     targetFrequency,
 } = require('../src/cards/voice-looper/theory')
@@ -17,7 +19,7 @@ const { arrangementToTracks, centsBetween, estimatePitch, listenPlan, listenToVo
 const { makeup, peaksPerPixel, rmsOf, testVoice, waveformHasEnergy } = require('../src/cards/voice-looper/waveform')
 const { clampVolume, gainFromVolume, meterScale, pieEnd, pieWedge, volumeFromGesture, volumeFromPoint, volumeFromVerticalDrag } = require('../src/cards/voice-looper/pie')
 const { createArrangement } = require('../server/wand')
-const { defaultTrack, freshLibrary } = require('../src/cards/voice-looper/song')
+const { defaultSong, defaultTrack, freshLibrary } = require('../src/cards/voice-looper/song')
 const {
     COLUMN_MAX,
     DOCK_MAX,
@@ -34,8 +36,23 @@ const {
     headerNeedsSecondRow,
     nameSlot,
     switcherLeft,
+    TAP_MIN,
+    TRACK_NAME_MAX,
+    tuneChipLabel,
+    tuneSheetFrame,
 } = require('../src/cards/voice-looper/layout')
 const { probeId, recordingsHeld } = require('../src/cards/voice-looper/probe')
+const {
+    captureDecision,
+    freshLooper,
+    latencySamples,
+    loopLengthSamples,
+    mixdown,
+    reduceLooper,
+    rmsOf: layerRms,
+    shiftEarlier,
+    sine,
+} = require('../src/cards/voice-looper/looper')
 const {
     barsForMinutes,
     chordAt,
@@ -46,6 +63,7 @@ const {
     placement,
     pushRevision,
     restoreRevision,
+    playbackContinues,
     schedulePoints,
     songSeconds,
 } = require('../src/cards/voice-looper/song')
@@ -83,6 +101,12 @@ test('a count-in starts the take on a downbeat one bar later', function () {
     assert.equal(recordDownbeat(10, false, 0, bar, false), 10)
     assert.equal(recordDownbeat(10.2, true, 10, bar, false), 12)
     assert.equal(recordDownbeat(10.2, true, 10, bar, true), 14)
+    assert.equal(recordStatus(true), 'Count-in…')
+    assert.equal(recordStatus(false), 'Waiting for bar…')
+    assert.equal(repeatTap('waiting', false), 'start-now')
+    assert.equal(repeatTap('count-in', false), 'start-now')
+    assert.equal(repeatTap('recording', true), 'finish')
+    assert.equal(repeatTap('recording', false), 'keep')
 })
 
 test('the mic is recorded raw so speaker playback is not cancelled', function () {
@@ -101,7 +125,7 @@ test('the mic is recorded raw so speaker playback is not cancelled', function ()
     assert.equal(dbFromRms(0), -96)
 })
 
-test('a gap rests the loop and the end bar stops it', function () {
+test('a gap rests the loop and the track keeps going past its old end bar', function () {
     const bpm = 90
     const loop = 2
     const gaps = { preGapBeats: 2, preGapMs: 0, postGapBeats: 0, postGapMs: 0 }
@@ -112,8 +136,10 @@ test('a gap rests the loop and the end bar stops it', function () {
     assert.equal(during.sounding, true)
     assert.ok(Math.abs(during.offset - (1.5 - 4 / 3)) < 0.001)
     const oneBar = songSeconds(bpm, 1)
-    const stopped = placement(oneBar * 4 + 0.2, bpm, loop, gaps, 0, 4)
-    assert.equal(stopped.sounding, false)
+    const pastEnd = schedulePoints(oneBar * 8, oneBar * 9, bpm, loop, gaps, 0, 4)
+    assert.ok(pastEnd.length > 0)
+    const still = placement(pastEnd[0].songTime + 0.05, bpm, loop, gaps, 0, 4)
+    assert.equal(still.sounding, true)
     const points = schedulePoints(0, oneBar * 2, bpm, loop, gaps, 0, 8)
     assert.ok(points.length >= 1)
     assert.ok(points[0].songTime > 1)
@@ -425,6 +451,27 @@ test('the play bar and song sheet share one switcher clearance', function () {
     assert.equal(columnFrame(390).width, 390)
 })
 
+test('a tune chip says on or off and a track name can run to 40 characters', function () {
+    assert.equal(tuneChipLabel({ bypass: false, strength: 0 }), 'Tune: Off')
+    assert.equal(tuneChipLabel({ bypass: true, strength: 80 }), 'Tune: Off')
+    assert.equal(tuneChipLabel({ bypass: false, strength: 40 }), 'Tune: On')
+    assert.equal(TRACK_NAME_MAX, 40)
+    assert.ok(TAP_MIN >= 44)
+    assert.ok(nameSlot(390, 70, 80) < 40 * 7)
+})
+
+test('the auto-tune sheet matches the track list and stays off the card switcher', function () {
+    const desktop = tuneSheetFrame(1280)
+    const column = columnFrame(1280)
+    assert.ok(desktop.width <= column.width + 0.1, 'sheet ' + desktop.width + ' list ' + column.width)
+    assert.ok(desktop.right <= switcherLeft(1280) - 8)
+    assert.ok(Math.abs(desktop.left - column.left) < 1)
+    assert.equal(tuneSheetFrame(390).width, 390)
+    assert.equal(tuneSheetFrame(412).width, 412)
+    assert.equal(tuneSheetFrame(390).left, 0)
+    assert.equal(tuneSheetFrame(412).left, 0)
+})
+
 test('the auto-tune sheet clears the dock and sits above song tools', function () {
     assert.ok(TUNE_PAD >= DOCK_SCRIM + 8)
     assert.ok(Z_TUNE > Z_SONG)
@@ -457,6 +504,64 @@ test('the self-test probe never borrows a real recording', function () {
     assert.equal(recordingsHeld([track], [track, defaultTrack({ id: 'wand-1', name: 'Wand bass', wand: true })]), false)
 })
 
+test('later tracks record while earlier tracks keep playing, and the mix stays aligned', function () {
+    const rate = 8000
+    let state = freshLooper({ sampleRate: rate, bpm: 120 })
+    const first = sine(rate, 220, rate, 0.4)
+    state = reduceLooper(state, { type: 'record', id: 't1', bars: 'free', pcm: first })
+    assert.equal(state.masterSamples, first.length)
+    assert.equal(state.playing, true)
+    assert.ok(layerRms(state.tracks[0].buffer) > 0.1)
+    const second = sine(rate, 330, rate, 0.4)
+    second[100] = 1
+    state = reduceLooper(state, { type: 'record', id: 't2', bars: 'free', pcm: second })
+    const third = sine(rate, 440, rate, 0.35)
+    state = reduceLooper(state, { type: 'record', id: 't3', bars: 'free', pcm: third })
+    assert.equal(state.tracks.length, 3)
+    assert.equal(state.tracks[0].buffer[0], first[0])
+    assert.ok(layerRms(state.tracks[1].buffer) > 0.1)
+    assert.ok(layerRms(state.tracks[2].buffer) > 0.1)
+    const mix = mixdown(state, 0, rate)
+    assert.ok(Math.abs(mix[100] - (first[100] + 1 + third[100])) < 1e-4)
+    assert.ok(layerRms(mix) > layerRms(first))
+    const wrapped = mixdown(state, rate - 2, 4)
+    assert.equal(wrapped[2], mix[0])
+    state = reduceLooper(state, { type: 'mute', id: 't2' })
+    const muted = mixdown(state, 0, rate)
+    assert.ok(Math.abs(muted[100] - (first[100] + third[100])) < 1e-4)
+    state = reduceLooper(state, { type: 'clear', id: 't3' })
+    const cleared = mixdown(state, 0, rate)
+    assert.equal(cleared[50], first[50])
+    state = reduceLooper(state, { type: 'stop' })
+    assert.equal(state.playing, false)
+    state = reduceLooper(state, { type: 'play' })
+    state = reduceLooper(state, { type: 'record', id: 't4', bars: 'free', pcm: sine(rate, 550, rate, 0.3) })
+    assert.equal(state.tracks.length, 4)
+    assert.ok(layerRms(state.tracks[3].buffer) > 0.05)
+    assert.equal(state.tracks[0].buffer[10], first[10])
+    ;['worklet', 'script', 'file'].forEach(function (mode) {
+        const before = state.micStops
+        state = reduceLooper(state, { type: 'capture', mode: mode })
+        assert.equal(state.micStops, before)
+        assert.equal(state.contextClosed, false)
+        assert.equal(state.workletRecreated, 0)
+    })
+    const worklet = captureDecision('worklet')
+    assert.equal(worklet.stopMicTracks, false)
+    assert.equal(worklet.closeContext, false)
+    assert.equal(worklet.recreateWorklet, false)
+    assert.equal(worklet.reuseMic, true)
+    assert.equal(worklet.resumeContext, true)
+    assert.equal(worklet.startFileRecorder, false)
+    assert.equal(worklet.fileRecorderUsesClone, true)
+    assert.equal(captureDecision('file').startFileRecorder, true)
+    const bars = loopLengthSamples({ samples: 10, sampleRate: rate, bpm: 120, bars: 1 })
+    assert.equal(bars, rate * 2)
+    const shifted = shiftEarlier(first, latencySamples({ sampleRate: rate, outputLatency: 0.01, baseLatency: 0 }))
+    assert.equal(shifted[0], first[80])
+    assert.equal(latencySamples({ sampleRate: rate, outputLatency: 2, baseLatency: 2 }), rate / 4)
+})
+
 test('the volume pie maps drag, angle, and track gain', function () {
     assert.equal(clampVolume(140), 100)
     assert.equal(clampVolume(-4), 0)
@@ -485,4 +590,38 @@ test('the volume pie maps drag, angle, and track gain', function () {
     assert.ok(pieWedge(50, 22, 22, 16).indexOf('38') >= 0)
     assert.ok(meterScale(0, 0) < meterScale(0.08, 0))
     assert.ok(Math.abs(meterScale(0, 0) - meterScale(0, 3)) < 0.001)
+})
+
+test('track 1 is still scheduled past 16 bars and past the old song end', function () {
+    const song = defaultSong()
+    const bpm = song.bpm
+    const loop = barSeconds(bpm)
+    assert.equal(song.tracks[0].endBar, 0)
+    assert.equal(playbackContinues(42.7, song.bpm, song.songBars), true)
+    assert.equal(playbackContinues(85.3, song.bpm, song.songBars), true)
+    for (const elapsed of [42.7, 85.3]) {
+        const points = schedulePoints(elapsed, elapsed + loop, bpm, loop, {}, 0, song.tracks[0].endBar)
+        assert.ok(points.length > 0, 'track 1 was not scheduled at ' + elapsed)
+        const place = placement(elapsed + 0.05, bpm, loop, {}, 0, song.tracks[0].endBar)
+        assert.equal(place.sounding, true, 'track 1 was silent at ' + elapsed)
+    }
+})
+
+test('takes at 45s and 76s stay in the mix with track 1', function () {
+    const rate = 1000
+    const bar = loopLengthSamples({ samples: 1, sampleRate: rate, bpm: 90, bars: 1 })
+    let state = freshLooper({ sampleRate: rate })
+    state = reduceLooper(state, { type: 'record', id: 't1', bars: 1, pcm: sine(rate, 220, bar), at: 0 })
+    state = reduceLooper(state, { type: 'tick', time: 45 })
+    state = reduceLooper(state, { type: 'record', id: 't2', bars: 1, pcm: sine(rate, 440, bar), at: 45 })
+    state = reduceLooper(state, { type: 'tick', time: 76 })
+    state = reduceLooper(state, { type: 'record', id: 't3', bars: 1, pcm: sine(rate, 880, bar), at: 76 })
+    state = reduceLooper(state, { type: 'tick', time: 85.3 })
+    assert.equal(state.playing, true)
+    assert.equal(state.tracks.length, 3)
+    state.tracks.forEach((track) => assert.ok(layerRms(track.buffer) > 0.2))
+    const mix = mixdown(state, 0, bar)
+    assert.ok(layerRms(mix) > 0.2)
+    assert.equal(state.micStops, 0)
+    assert.equal(state.contextClosed, false)
 })
