@@ -361,8 +361,8 @@ function practicePersonas(worldName, landmarks) {
             questHooks: [],
             barks: ['I stand with Bram.'],
             affinity: 5,
-            x: nia.x,
-            z: nia.z,
+            x: round3(bram.x + 3.4),
+            z: round3(bram.z + 0.6),
         },
         {
             id: 'npc-pip',

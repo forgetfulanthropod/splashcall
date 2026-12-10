@@ -1,5 +1,6 @@
 const assert = require('assert')
 const test = require('node:test')
+const { mulberry32 } = require('../src/cards/open-world/rng')
 const {
     addItem,
     calmAll,
@@ -24,6 +25,7 @@ const {
     baseStats,
 } = require('../src/cards/open-world/game')
 const { collectGem, emptyWallet } = require('../src/cards/open-world/gems')
+const { applyEvent, initRelations } = require('../src/cards/open-world/relations')
 const {
     acceptGenerated,
     practiceWorlds,
@@ -457,4 +459,52 @@ test('the meadow blade adds 4 attack and the sword shows only while that slot is
     assert.equal(statTotals(baseStats(meadow.weapon.damage), worn, catalog).attack, 16)
     assert.equal(weaponEquipped(emptyLoadout()), false)
     assert.equal(weaponEquipped(worn), true)
+})
+
+test('no NPC turns provoked or aggro without a hit across 200 seeds', function () {
+    const tempers = ['calm', 'wary', 'loyal', 'pack']
+    for (let seed = 1; seed <= 200; seed++) {
+        const rand = mulberry32(seed)
+        const people = []
+        for (let i = 0; i < 4; i++) {
+            people.push(spawnNpc({
+                id: 'n' + i,
+                temperament: tempers[i],
+                group: 'grove',
+                x: rand() * 16 - 8,
+                z: rand() * 16 - 8,
+            }))
+        }
+        let player = { x: 0, z: 0 }
+        for (let second = 0; second < 600; second++) {
+            player = {
+                x: Math.max(-20, Math.min(20, player.x + (rand() - 0.5) * 4)),
+                z: Math.max(-20, Math.min(20, player.z + (rand() - 0.5) * 4)),
+            }
+            for (let i = 0; i < people.length; i++) {
+                const step = stepNpc(people[i], 1, player)
+                people[i] = step.npc
+                assert.notEqual(people[i].mood, 'provoked', 'seed ' + seed)
+                assert.notEqual(people[i].mood, 'aggro', 'seed ' + seed)
+            }
+        }
+    }
+})
+
+test('a respawn calms the fight and leaves affinity where it was', function () {
+    const people = [
+        spawnNpc({ id: 'npc-bram', temperament: 'loyal', group: 'grove', x: 0, z: 1 }),
+        spawnNpc({ id: 'npc-nia', temperament: 'loyal', group: 'grove', x: 2, z: 1 }),
+    ]
+    const specs = people.map(function (npc) {
+        return { id: npc.id, archetype: 'guard', affinity: 0, relationships: [] }
+    })
+    const memory = applyEvent(initRelations(specs), specs, { type: 'hit', npcId: 'npc-bram', allyIds: [], now: 1 })
+    const fought = hitNpc(people, 'npc-bram')
+    assert.equal(fought[0].mood, 'provoked')
+    const calmed = calmAll(fought)
+    assert.equal(calmed[0].mood, 'peaceful')
+    assert.equal(calmed[1].mood, 'peaceful')
+    assert.equal(memory['npc-bram'].affinity, -40)
+    assert.equal(memory['npc-bram'].grudge, true)
 })

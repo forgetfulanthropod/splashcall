@@ -3,6 +3,12 @@ import ReactDOM from 'react-dom'
 import App from './App'
 // import reportWebVitals from './reportWebVitals'
 
+// The connector replaces the address bar on startup. Remember a test clock
+// request before that happens, so a later card can still see it.
+if (typeof window !== 'undefined' && /(?:\?|&)owtest=1(?:&|$)/.test(window.location.search)) {
+    (window as Window & { __owtest?: boolean }).__owtest = true
+}
+
 ReactDOM.render(
     <React.StrictMode>
         <App />

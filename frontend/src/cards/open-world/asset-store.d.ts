@@ -14,6 +14,7 @@ export type WorldProgress = {
         lifetime: number
     }
     collectedGems: string[]
+    relations?: import('./relations').RelationMap | null
 }
 
 export type WorldSave = {

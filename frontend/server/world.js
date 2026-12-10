@@ -13,6 +13,14 @@ const {
 
 const MODEL = 'grok-4.7'
 
+function artEnabled(env) {
+    const source = env || process.env
+    const value = source.OW_ART_ENABLED
+    if (value == null || value === '') return true
+    const text = String(value).toLowerCase()
+    return text !== '0' && text !== 'false' && text !== 'off'
+}
+
 function scrub(message, apiKey) {
     const text = String(message || '')
     if (!apiKey) return text
@@ -43,7 +51,7 @@ async function createWorldFromIdea(idea, options) {
             : practiceWorldFor(trimmed)
         const world = sanitizeWorld(raw)
         let art = null
-        if (apiKey) {
+        if (apiKey && artEnabled(settings.env)) {
             try {
                 art = await generateWorldArt(trimmed, world, apiKey, settings.fetchImpl)
             } catch (err) {
@@ -63,6 +71,7 @@ async function createWorldFromIdea(idea, options) {
 
 module.exports = {
     MODEL,
+    artEnabled,
     createRateLimiter,
     createWorldFromIdea,
 }

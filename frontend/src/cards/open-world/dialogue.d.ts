@@ -9,7 +9,7 @@ export type DialogueChoice = { label: string, kind: string, ref: string }
 export type DialogueTurn = {
     line: string
     choices: DialogueChoice[]
-    effects: { type?: string }[]
+    effects: { type?: string, npcId?: string }[]
     topic: string
     turn: number
     closed: boolean
@@ -23,6 +23,7 @@ export type DialogueContext = {
     landmark?: string
     place?: string
     name?: string
+    disposition?: string
     friend?: string
     timeOfDay?: string
     item?: string

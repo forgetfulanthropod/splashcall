@@ -15,6 +15,7 @@ type NpcPin = {
     traits: string[]
     home: string
     relationships: { npcId: string, kind: string, strength: number }[]
+    facing: number
 }
 type DialogueChoice = { label: string, kind: string }
 type ScreenPoint = { x: number, y: number }
@@ -288,6 +289,11 @@ for (const size of viewports) {
                 : Math.hypot(bramNow.x - bramHeld.pose.x, bramNow.z - bramHeld.pose.z)
             expect(bramDist).toBeLessThanOrEqual(2.3)
             expect(bramNow.mood === 'peaceful' || bramNow.mood === 'neutral').toBe(true)
+            const toward = bramHeld.pose == null
+                ? bramNow.facing
+                : Math.atan2(bramHeld.pose.x - bramNow.x, bramHeld.pose.z - bramNow.z)
+            const turn = Math.atan2(Math.sin(bramNow.facing - toward), Math.cos(bramNow.facing - toward))
+            expect(Math.abs(turn)).toBeLessThan(0.45)
             await page.locator('[data-control="attack"]').click({ force: true })
             await paint(page)
             await paint(page)
