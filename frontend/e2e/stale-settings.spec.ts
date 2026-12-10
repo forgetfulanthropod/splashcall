@@ -1,4 +1,5 @@
-import { expect, test, Page } from '@playwright/test'
+import { Page } from '@playwright/test'
+import { expect, test } from './test-base'
 
 // Visible built-in cards. Voice is hidden in the switcher, so this is the 14 a saved session can open.
 const CARD_IDS = [

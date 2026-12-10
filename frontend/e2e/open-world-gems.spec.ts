@@ -1,4 +1,5 @@
-import { devices, expect, test, Page } from '@playwright/test'
+import { devices, Page } from '@playwright/test'
+import { expect, test } from './test-base'
 
 // A tap on the meadow used to swing, even while the prompt said "Take".
 // The gem stayed in the world and the count stayed at 0.

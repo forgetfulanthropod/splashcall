@@ -1,4 +1,5 @@
-import { devices, expect, test, Page } from '@playwright/test'
+import { devices, Page } from '@playwright/test'
+import { expect, test } from './test-base'
 
 // Opens every built-in card in the switcher and fails on any uncaught error,
 // unexpected console.error, or "Card has crashed" boundary. Regression for the

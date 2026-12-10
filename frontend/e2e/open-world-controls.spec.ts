@@ -1,4 +1,5 @@
-import { expect, test, Page } from '@playwright/test'
+import { Page } from '@playwright/test'
+import { expect, test } from './test-base'
 
 function watchConsole(page: Page): string[] {
     const errors: string[] = []
