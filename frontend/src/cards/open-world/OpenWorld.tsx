@@ -845,11 +845,11 @@ export default function OpenWorld(): JSX.Element {
                 {!touch && <Chip type="button" data-control="place" data-place={session.spec.name} onPointerDown={stopHud}>
                     {session.spec.name}
                 </Chip>}
-                {(!touch || biomesOpen) && practiceWorlds().map(world =>
-                    <Chip key={world.name} type="button" onPointerDown={stopHud} onClick={() => { setBiomesOpen(false); openPractice(world) }}>
+                {(!touch || biomesOpen) && practiceWorlds().map(world => (
+                    world.name === session.spec.name ? null : <Chip key={world.name} type="button" onPointerDown={stopHud} onClick={() => { setBiomesOpen(false); openPractice(world) }}>
                         {world.name}
                     </Chip>
-                )}
+                ))}
                 {touch ? <Chip
                     type="button"
                     data-control="world"

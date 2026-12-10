@@ -332,7 +332,7 @@ export function mountWorld(
     const talkLook = new THREE.Vector3()
     let talkEnemy: Enemy | null = null
     let watchDown: Enemy | null = null
-    let watchSide = 0
+    let watchSide = 0.4
     let talkBlend = 0
     let talkFrom = 0
     let talkGoal = 0
@@ -606,20 +606,18 @@ export function mountWorld(
 
     function placeCamera(dt: number): void {
         if (watchDown != null && watchDown.dying > 0) {
-            const y = heightAt(watchDown.x, watchDown.z) + 0.45
+            const y = heightAt(watchDown.x, watchDown.z) + 0.7
             desiredCam.set(
-                watchDown.x + Math.sin(watchSide) * 5.2,
-                y + 1.8,
-                watchDown.z + Math.cos(watchSide) * 5.2
+                watchDown.x + Math.sin(watchSide) * CAM_DIST,
+                y + 2.2,
+                watchDown.z + Math.cos(watchSide) * CAM_DIST
             )
-            camLook.set(watchDown.x, y + 0.7, watchDown.z)
-            localRoot.visible = false
+            camLook.set(watchDown.x, y, watchDown.z)
             camera.position.copy(desiredCam)
             camera.lookAt(camLook.x, camLook.y, camLook.z)
             return
         }
         if (watchDown != null) watchDown = null
-        localRoot.visible = true
         const lookY = pos.y + CAM_LOOK_Y * spec.player.scale
         let dist = CAM_DIST
         const cp = Math.cos(camPitch)
@@ -1121,20 +1119,15 @@ export function mountWorld(
             if (enemy.dying > 0) {
                 enemy.dying -= dt
                 const fall = 1 - Math.max(0, enemy.dying / 2.6)
-                const lean = Math.min(1.35, fall * 2.1)
-                const squash = Math.sin(lean)
                 enemy.root.visible = true
-                enemy.root.rotation.x = Math.sin(fall * Math.PI) * 0.55
-                enemy.root.rotation.z = lean * 0.35 + Math.sin(fall * 10) * (1 - fall) * 0.9
-                enemy.root.scale.set(
-                    enemy.scale * (1 + squash * 0.45),
-                    enemy.scale * (1 - squash * 0.55),
-                    enemy.scale * (1 + squash * 0.2)
-                )
-                enemy.root.position.y = heightAt(enemy.x, enemy.z) + Math.sin(lean) * 0.35
+                enemy.root.scale.setScalar(enemy.scale)
+                enemy.root.rotation.x = Math.min(1.25, fall * 2.6)
+                enemy.root.rotation.z = Math.sin(fall * 9) * (1 - fall) * 1.1
+                enemy.root.position.y = heightAt(enemy.x, enemy.z) + Math.sin(Math.min(1, fall) * Math.PI) * 0.18
                 if (enemy.stars != null) {
                     enemy.stars.visible = true
-                    enemy.stars.rotation.y += dt * 6
+                    enemy.stars.position.set(enemy.x, heightAt(enemy.x, enemy.z) + 1.05, enemy.z)
+                    enemy.stars.rotation.y += dt * 5
                 }
                 enemy.bar.visible = false
                 if (enemy.dying <= 0) standBackUp(enemy)
@@ -1459,8 +1452,8 @@ export function mountWorld(
         return true
     }
 
-    function clearance(x: number, z: number): number {
-        let nearest = 12
+    function colliderClearance(x: number, z: number): number {
+        let nearest = 16
         for (let i = 0; i < colliders.length; i++) {
             const c = colliders[i]
             nearest = Math.min(nearest, Math.hypot(x - c.x, z - c.z) - c.r)
@@ -1468,34 +1461,16 @@ export function mountWorld(
         return nearest
     }
 
-    function openPatch(): { x: number, z: number } {
-        let best = { x: 3, z: 6 }
-        let bestScore = -1
-        for (let ring = 3; ring <= 14; ring += 2) {
-            for (let i = 0; i < 16; i++) {
-                const ang = i / 16 * Math.PI * 2
-                const x = Math.cos(ang) * ring
-                const z = Math.sin(ang) * ring
-                if (!enemyCanStand(x, z)) continue
-                const score = clearance(x, z)
-                if (score > bestScore) {
-                    bestScore = score
-                    best = { x, z }
-                }
-            }
-        }
-        return best
-    }
-
-    function clearSide(x: number, z: number, y: number): number {
-        let best = 0.4
-        let bestScore = -1
+    function tumbleView(x: number, z: number): { ang: number, clear: boolean } {
+        const y = heightAt(x, z) + 0.8
+        let best = 0.6
+        let bestClear = false
         for (let i = 0; i < 8; i++) {
-            const ang = i / 8 * Math.PI * 2 + 0.3
-            const cx = x + Math.sin(ang) * 5.2
-            const cz = z + Math.cos(ang) * 5.2
+            const ang = i / 8 * Math.PI * 2 + 0.4
+            const cx = x + Math.sin(ang) * CAM_DIST
+            const cz = z + Math.cos(ang) * CAM_DIST
             const dx = cx - x
-            const dy = 1.25
+            const dy = 2.2
             const dz = cz - z
             const full = Math.hypot(dx, dy, dz)
             rayDir.set(dx / full, dy / full, dz / full)
@@ -1506,15 +1481,12 @@ export function mountWorld(
             const hits = occluderMeshes.length === 0 ? [] : raycaster.intersectObjects(occluderMeshes, false)
             let blocked = false
             for (let h = 0; h < hits.length; h++) {
-                if (hits[h].distance < full - 0.4) blocked = true
+                if (hits[h].distance < full - 0.6) blocked = true
             }
-            const score = (blocked ? -2 : 4) + clearance(cx, cz)
-            if (score > bestScore) {
-                bestScore = score
-                best = ang
-            }
+            if (!blocked) return { ang, clear: true }
+            if (!bestClear) best = ang
         }
-        return best
+        return { ang: best, clear: bestClear }
     }
 
     function spawnEnemies(): void {
@@ -1558,17 +1530,16 @@ export function mountWorld(
                 scene.add(root)
                 const stars = new THREE.Group()
                 stars.visible = false
-                stars.position.y = 1.05
                 for (let s = 0; s < 3; s++) {
                     const star = new THREE.Mesh(
-                        new THREE.OctahedronGeometry(0.22, 0),
+                        new THREE.OctahedronGeometry(0.16, 0),
                         new THREE.MeshBasicMaterial({ color: '#ffcc33' })
                     )
                     const ang = s / 3 * Math.PI * 2
-                    star.position.set(Math.cos(ang) * 0.42, 0.16 * s, Math.sin(ang) * 0.42)
+                    star.position.set(Math.cos(ang) * 0.28, 0.05 * s, Math.sin(ang) * 0.28)
                     stars.add(star)
                 }
-                root.add(stars)
+                scene.add(stars)
                 const bar = makeHealthBar()
                 scene.add(bar.group)
                 const temperament = kind.temperament == null ? 'calm' : kind.temperament
@@ -2254,38 +2225,45 @@ export function mountWorld(
                 break
             }
             if (npc == null) return false
-            const spot = openPatch()
-            npc.x = spot.x
-            npc.z = spot.z
-            const ground = heightAt(spot.x, spot.z)
-            npc.root.position.set(spot.x, ground, spot.z)
-            watchSide = clearSide(spot.x, spot.z, ground + 0.5)
-            npc.yaw = watchSide
-            npc.root.rotation.y = watchSide
-            for (let i = 0; i < enemies.length; i++) {
-                const other = enemies[i]
-                if (other === npc || !other.alive) continue
-                const dx = other.x - spot.x
-                const dz = other.z - spot.z
-                const dist = Math.hypot(dx, dz)
-                if (dist > 4.5) continue
-                const ang = dist < 0.05 ? watchSide + Math.PI : Math.atan2(dx, dz)
-                other.x = spot.x + Math.sin(ang) * 6
-                other.z = spot.z + Math.cos(ang) * 6
-                other.root.position.x = other.x
-                other.root.position.z = other.z
-            }
-            watchDown = npc
             talkEnemy = null
             talkGoal = 0
             talkFrom = 0
             talkBlend = 0
             talkStamp = 0
-            pos.x = spot.x - Math.sin(watchSide) * 8
-            pos.z = spot.z - Math.cos(watchSide) * 8
+            let view = tumbleView(npc.x, npc.z)
+            let bestClear = colliderClearance(npc.x, npc.z)
+            if (!view.clear || bestClear < 3) {
+                let found = false
+                for (let ring = 2; ring <= 10 && !found; ring += 2) {
+                    for (let i = 0; i < 8; i++) {
+                        const ang = i / 8 * Math.PI * 2 + ring
+                        const x = npc.x + Math.sin(ang) * ring
+                        const z = npc.z + Math.cos(ang) * ring
+                        if (Math.hypot(x, z) > PLAY_RADIUS - 2 || !enemyCanStand(x, z)) continue
+                        const room = colliderClearance(x, z)
+                        if (room < 3) continue
+                        const next = tumbleView(x, z)
+                        if (!next.clear) continue
+                        npc.x = x
+                        npc.z = z
+                        npc.root.position.x = x
+                        npc.root.position.z = z
+                        view = next
+                        found = true
+                        break
+                    }
+                }
+            }
+            watchSide = view.ang
+            watchDown = npc
+            const stand = watchSide + 2.1
+            pos.x = npc.x + Math.sin(stand) * 3.2
+            pos.z = npc.z + Math.cos(stand) * 3.2
             pos.y = heightAt(pos.x, pos.z)
             localRoot.position.set(pos.x, pos.y, pos.z)
-            localRoot.visible = false
+            localRoot.visible = true
+            facing = Math.atan2(npc.x - pos.x, npc.z - pos.z)
+            localRoot.rotation.y = facing
             snapCam = true
             return true
         },
@@ -2925,20 +2903,15 @@ function disposeOnce(seen: Set<unknown>, resource: { dispose?: () => void }): vo
 function padMaterial(hex: string, water: boolean): THREE.Material {
     const color = new THREE.Color(hex)
     color.convertSRGBToLinear()
-    if (water) {
-        return new THREE.MeshBasicMaterial({
-            color,
-            transparent: true,
-            opacity: 0.92,
-        })
-    }
-    // Same lit, linear color path as the grass. An unlit hex is treated as
-    // radiance and the tone map washes a dark pad out lighter than the ground.
-    return new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshBasicMaterial({
         color,
-        roughness: 1,
-        metalness: 0,
+        transparent: water,
+        opacity: water ? 0.92 : 1,
     })
+    // The hex is the color we want on screen. Tone mapping treats an unlit
+    // dark fill as bright radiance and lifts it above the grass.
+    mat.toneMapped = false
+    return mat
 }
 
 function readCanvas(renderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement, x: number, y: number): { r: number, g: number, b: number, luma: number } {

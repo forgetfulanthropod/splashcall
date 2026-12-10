@@ -137,7 +137,8 @@ for (const size of viewports) {
                 return false
             })
             expect(tumbling).toBe(true)
-            await page.waitForTimeout(1500)
+            await expect(page.locator('[data-dialogue-panel]')).toHaveCount(0)
+            await page.waitForTimeout(900)
             await page.screenshot({ path: '/opt/cursor/artifacts/relations-tumble-' + size.slug + '.png' })
             expect(errors, errors.join('\n')).toEqual([])
         })
