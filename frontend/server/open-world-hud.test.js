@@ -22,7 +22,9 @@ const {
     anyOverlap,
     bagRect,
     box,
+    dialogueMs,
     showTalkCue,
+    speakerFar,
     chromeButtons,
     desktopActions,
     hintRect,
@@ -88,6 +90,19 @@ test('the desktop hint is centred between the controls and the switcher', functi
     assert.ok(Math.abs((hint.left + hint.right) / 2 - areaCenter) < 1)
     assert.ok(hint.left > 16 + BUTTON)
     assert.ok(hint.right <= 1280 - 140)
+})
+
+test('dialogue stays readable and closes once the speaker is out of reach', function () {
+    assert.equal(dialogueMs('Hi'), 4000)
+    assert.equal(dialogueMs('x'.repeat(49)), 4050)
+    const lina = 'The meadow is quiet. Nobody here swings first.'
+    assert.ok(dialogueMs(lina) >= 4000 && dialogueMs(lina) <= 6000)
+    assert.equal(dialogueMs('x'.repeat(200)), 6000)
+    assert.equal(speakerFar('', 'Lina'), false)
+    assert.equal(speakerFar('Lina:peaceful:1', 'Lina'), false)
+    assert.equal(speakerFar('Lina:peaceful:2 Bram:peaceful:9', 'Lina'), false)
+    assert.equal(speakerFar('Lina:peaceful:4 Bram:peaceful:1', 'Lina'), true)
+    assert.equal(speakerFar('Lina:peaceful:5 Lina:peaceful:2', 'Lina'), false)
 })
 
 test('the talk pill hides while a dialogue line is open and returns when it closes', function () {
