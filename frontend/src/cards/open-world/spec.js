@@ -589,7 +589,7 @@ function meadow() {
             { item: 'leaf-cap', x: 3.2, z: 2.4 },
             { item: 'berry', x: 3.5, z: -2.2 },
             { item: 'berry', x: 4.1, z: -1.6 },
-            { item: 'runner-band', x: 5.5, z: 1.2 },
+            { item: 'runner-band', x: 7.1, z: 0.9 },
         ],
     }
 }

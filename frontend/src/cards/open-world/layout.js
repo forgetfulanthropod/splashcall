@@ -128,6 +128,31 @@ function showTalkCue(dialogueOpen, label) {
     return true
 }
 
+// Long enough to read, and never a flash. Short lines stay 4s; long lines scale up to 6s.
+function dialogueMs(line) {
+    const text = typeof line === 'string' ? line : ''
+    const ms = 1600 + text.length * 50
+    if (ms < DIALOGUE_MS) return DIALOGUE_MS
+    if (ms > 6000) return 6000
+    return ms
+}
+
+// True when this speaker is on the radar and every copy is at least 4m away.
+function speakerFar(radar, name) {
+    if (typeof radar !== 'string' || typeof name !== 'string' || name.length === 0) return false
+    const bits = radar.split(' ')
+    let seen = false
+    for (let i = 0; i < bits.length; i++) {
+        if (bits[i].length === 0) continue
+        const parts = bits[i].split(':')
+        if (parts[0] !== name) continue
+        seen = true
+        const dist = Number(parts[2])
+        if (!(dist >= 4)) return false
+    }
+    return seen
+}
+
 function hintRect(viewportWidth) {
     const room = Math.max(0, viewportWidth - HINT_LEFT - HINT_RIGHT)
     const width = Math.min(HINT_MAX, room)
@@ -194,4 +219,6 @@ module.exports = {
     hintRect,
     anyOverlap,
     showTalkCue,
+    dialogueMs,
+    speakerFar,
 }

@@ -28,7 +28,7 @@ import {
     DESKTOP_BAG_MAX_WIDTH,
     DESKTOP_STACK_BOTTOM,
     DESKTOP_STACK_LEFT,
-    DIALOGUE_MS,
+    dialogueMs,
     HINT_BOTTOM,
     HINT_LEFT,
     HINT_MAX,
@@ -39,6 +39,7 @@ import {
     PHONE_BAG_LEFT,
     PHONE_BAG_MAX_VH,
     showTalkCue,
+    speakerFar,
     PHONE_CHROME_BOTTOM,
     PHONE_COL_A,
     PHONE_COL_GAP,
@@ -98,6 +99,9 @@ export default function OpenWorld(): JSX.Element {
     const bagRef = useRef<Bag>(emptyBag())
     const kitRef = useRef<CombatKit>({ attack: practiceWorlds()[0].weapon.damage, defense: 0, speed: 0, maxHp: 100 })
     const pressOrigin = useRef({ x: 0, y: 0, t: 0 })
+    const nearbyRef = useRef('')
+    const dismissTap = useRef(false)
+    const radarAtTalk = useRef<string | null>(null)
     const [idea, setIdea] = useState('')
     const [imagining, setImagining] = useState(false)
     const [notice, setNotice] = useState<string | null>(null)
@@ -270,9 +274,23 @@ export default function OpenWorld(): JSX.Element {
 
     useEffect(() => {
         if (dialogue == null) return undefined
-        const timer = window.setTimeout(() => setDialogue(null), DIALOGUE_MS)
+        const timer = window.setTimeout(() => setDialogue(null), dialogueMs(dialogue.line))
         return () => window.clearTimeout(timer)
     }, [dialogue])
+
+    useEffect(() => {
+        if (dialogue == null) {
+            radarAtTalk.current = null
+            return
+        }
+        // The radar from before the talk can still say the speaker is far away.
+        if (radarAtTalk.current == null) {
+            radarAtTalk.current = field.radar
+            return
+        }
+        if (field.radar === radarAtTalk.current) return
+        if (speakerFar(field.radar, dialogue.name)) setDialogue(null)
+    }, [dialogue, field.radar])
 
     useEffect(() => {
         worldRef.current?.setWeaponEquipped(weaponEquipped(loadout))
@@ -282,6 +300,10 @@ export default function OpenWorld(): JSX.Element {
         const hook = {
             frameTree: (): boolean => worldRef.current != null && worldRef.current.frameTree(),
             frameTalk: (): boolean => worldRef.current != null && worldRef.current.frameTalk(),
+            frameGem: (id?: string): boolean => worldRef.current != null && worldRef.current.frameGem(id),
+            livingGems: (): { id: string, item: string, alive: boolean, visible: boolean }[] => (
+                worldRef.current == null ? [] : worldRef.current.livingGems()
+            ),
             interact: (): void => { inputRef.current.interact = true },
         }
         const host = window as Window & { __openWorld?: typeof hook }
@@ -309,7 +331,13 @@ export default function OpenWorld(): JSX.Element {
     function onPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
         if (event.button !== 0) return
         if (isControl(event.target)) return
+        if (dialogue != null) {
+            setDialogue(null)
+            dismissTap.current = true
+            return
+        }
         if (camPointer.current != null) return
+        dismissTap.current = false
         camPointer.current = event.pointerId
         lastPointer.current = { x: event.clientX, y: event.clientY }
         pressOrigin.current = { x: event.clientX, y: event.clientY, t: Date.now() }
@@ -327,9 +355,18 @@ export default function OpenWorld(): JSX.Element {
     }
 
     function onPointerUp(event: React.PointerEvent<HTMLDivElement>): void {
+        if (dismissTap.current) {
+            dismissTap.current = false
+            camPointer.current = null
+            return
+        }
         if (event.pointerId !== camPointer.current) return
         const moved = Math.hypot(event.clientX - pressOrigin.current.x, event.clientY - pressOrigin.current.y)
-        if (moved < 14 && Date.now() - pressOrigin.current.t < 450) inputRef.current.attack = true
+        if (moved < 14 && Date.now() - pressOrigin.current.t < 450) {
+            // A tap on a gem in reach used to swing. Take it instead.
+            if (nearbyRef.current.indexOf('Take ') === 0) inputRef.current.interact = true
+            else inputRef.current.attack = true
+        }
         camPointer.current = null
     }
 
@@ -491,11 +528,13 @@ export default function OpenWorld(): JSX.Element {
         await refreshSaves()
     }
 
+    nearbyRef.current = field.nearby
+    const gems = gemCount(bag)
     const interactLabel = field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'
     const showTalkButton = showTalkCue(dialogue != null, interactLabel)
     const showNearby = field.nearby !== '' && showTalkCue(dialogue != null, field.nearby)
 
-    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks}
+    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={gems}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -570,6 +609,7 @@ export default function OpenWorld(): JSX.Element {
             >
                 {field.hostile === 0 ? 'Peaceful' : 'Hostile ' + field.hostile}
                 {' · ATK ' + totals.attack + ' · DEF ' + totals.defense + ' · SPD ' + totals.speed}
+                {' · Gems ' + gems}
             </Stats>
             {playingLocal && <Note>You can still play this local world.</Note>}
             {notice != null && <Note data-game-note>{notice}</Note>}
@@ -597,7 +637,7 @@ export default function OpenWorld(): JSX.Element {
             onUse={onUse}
             onClose={() => setBagOpen(false)}
         />}
-        {!touch && hint && <Hint data-game-ui data-game-hint>WASD or arrows · Shift run · Space jump · F or click to attack · E to talk or take · I for the bag</Hint>}
+        {!touch && hint && <Hint data-game-ui data-game-hint>WASD or arrows · Shift run · Space jump · F to attack · click a gem to take it · E to talk or take · I for the bag</Hint>}
         {touch && <Joystick input={inputRef.current} />}
         <ActionStack $touch={touch} data-control="actions" data-game-ui>
             {touch ? <>
@@ -627,6 +667,12 @@ type Session = {
 
 function stopHud(event: React.PointerEvent): void {
     event.stopPropagation()
+}
+
+function gemCount(bag: Bag): number {
+    let total = 0
+    for (let i = 0; i < bag.stacks.length; i++) total += bag.stacks[i].qty
+    return total
 }
 
 function Joystick({ input }: { input: WorldInput }): JSX.Element {

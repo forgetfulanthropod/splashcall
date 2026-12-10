@@ -18,6 +18,8 @@ export const PHONE_BAG_BOTTOM: number
 export const PHONE_BAG_MAX_VH: number
 
 export function showTalkCue(dialogueOpen: boolean, label: string): boolean
+export function dialogueMs(line: string): number
+export function speakerFar(radar: string, name: string): boolean
 export const HINT_LEFT: number
 export const HINT_RIGHT: number
 export const HINT_MAX: number

@@ -111,6 +111,8 @@ export type WorldHandle = {
     setWeaponEquipped: (equipped: boolean) => void
     frameTree: () => boolean
     frameTalk: () => boolean
+    frameGem: (id?: string) => boolean
+    livingGems: () => { id: string, item: string, alive: boolean, visible: boolean }[]
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -261,6 +263,8 @@ export function mountWorld(
     const occluderMeshes: THREE.InstancedMesh[] = []
     const canopies: Canopy[] = []
     const fadedKeys = new Map<string, { mesh: THREE.InstancedMesh, index: number }>()
+    const fadeGroups = new Map<string, { mesh: THREE.InstancedMesh, index: number }[]>()
+    const fadeGroupOf = new Map<string, string>()
     const loader = new GLTFLoader()
     let characterTemplate: { scene: THREE.Group, animations: THREE.AnimationClip[] } | null = null
     let rockTemplate: THREE.Object3D | null = null
@@ -275,7 +279,7 @@ export function mountWorld(
     loader.load(assetUrl('props.glb'), (gltf) => {
         if (disposed) return
         rockTemplate = cloneProp(gltf.scene, 'Rock_Medium_1')
-        addProps(scene, gltf.scene, colliders, placements, spec.hills, occluderMeshes, canopies)
+        addProps(scene, gltf.scene, colliders, placements, spec.hills, occluderMeshes, canopies, fadeGroups, fadeGroupOf)
         finishLoad()
     }, undefined, (err) => {
         console.error('Open World props failed to load', err)
@@ -559,7 +563,7 @@ export function mountWorld(
             if (mesh.userData.fadeable !== true) continue
             if (!betweenCamera(hit.distance + 0.42, pulled.distance)) continue
             const index = typeof hit.instanceId === 'number' ? hit.instanceId : 0
-            markFade(mesh, index, next)
+            markLinked(mesh, index, next)
         }
         for (let i = 0; i < canopies.length; i++) {
             const canopy = canopies[i]
@@ -569,7 +573,7 @@ export function mountWorld(
                 { x: canopy.x, y: canopy.y, z: canopy.z },
                 canopy.radius
             )) continue
-            markFade(canopy.mesh, canopy.index, next)
+            markLinked(canopy.mesh, canopy.index, next)
         }
         restoreFades(next)
         publishOcclusion(look, fadedKeys.size)
@@ -578,6 +582,16 @@ export function mountWorld(
     function publishOcclusion(look: THREE.Vector3, faded: number): void {
         canvas.dataset.occluded = faded > 0 ? '1' : '0'
         canvas.dataset.camDist = String(Math.round(desiredCam.distanceTo(look) * 100) / 100)
+    }
+
+    function markLinked(mesh: THREE.InstancedMesh, index: number, next: Set<string>): void {
+        const id = fadeGroupOf.get(mesh.uuid + ':' + index)
+        const group = id == null ? null : fadeGroups.get(id)
+        if (group == null) {
+            markFade(mesh, index, next)
+            return
+        }
+        for (let i = 0; i < group.length; i++) markFade(group[i].mesh, group[i].index, next)
     }
 
     function markFade(mesh: THREE.InstancedMesh, index: number, next: Set<string>): void {
@@ -610,9 +624,13 @@ export function mountWorld(
         mesh.userData.fadeCount = nextCount
         const mat = mesh.material as THREE.MeshStandardMaterial
         const faded = nextCount > 0
-        if (mat.transparent !== faded) {
+        if (mat.userData.baseAlphaTest == null) mat.userData.baseAlphaTest = mat.alphaTest
+        const alphaTest = faded ? 0 : mat.userData.baseAlphaTest as number
+        if (mat.transparent !== faded || mat.depthWrite === faded || mat.alphaTest !== alphaTest || mat.opacity !== 1) {
             mat.transparent = faded
             mat.depthWrite = !faded
+            mat.alphaTest = alphaTest
+            mat.opacity = 1
             mat.needsUpdate = true
         }
     }
@@ -1354,6 +1372,45 @@ export function mountWorld(
             snapCam = true
             return true
         },
+        frameGem(id?: string): boolean {
+            let index = -1
+            if (typeof id === 'string' && id.charAt(0) === 'p') {
+                const parsed = Number(id.slice(1))
+                if (Number.isInteger(parsed)) index = parsed
+            }
+            if (index < 0 || pickups[index] == null || !pickups[index].alive) {
+                index = -1
+                for (let i = 0; i < pickups.length; i++) {
+                    if (!pickups[i].alive) continue
+                    index = i
+                    break
+                }
+            }
+            if (index < 0) return false
+            const pickup = pickups[index]
+            pos.x = pickup.x
+            pos.z = pickup.z + 0.35
+            pos.y = heightAt(pos.x, pos.z)
+            localRoot.position.set(pos.x, pos.y, pos.z)
+            facing = Math.atan2(pickup.x - pos.x, pickup.z - pos.z)
+            localRoot.rotation.y = facing
+            camYaw = facing + Math.PI
+            camPitch = 0.5
+            snapCam = true
+            return true
+        },
+        livingGems(): { id: string, item: string, alive: boolean, visible: boolean }[] {
+            const out: { id: string, item: string, alive: boolean, visible: boolean }[] = []
+            for (let i = 0; i < pickups.length; i++) {
+                out.push({
+                    id: 'p' + i,
+                    item: pickups[i].item,
+                    alive: pickups[i].alive,
+                    visible: pickups[i].mesh.visible,
+                })
+            }
+            return out
+        },
         frameTalk(): boolean {
             let npc: Enemy | null = null
             for (let i = 0; i < enemies.length; i++) {
@@ -1610,7 +1667,9 @@ function addProps(
     placements: Placement[],
     hills: number,
     occluders: THREE.InstancedMesh[],
-    canopies: Canopy[]
+    canopies: Canopy[],
+    fadeGroups: Map<string, { mesh: THREE.InstancedMesh, index: number }[]>,
+    fadeGroupOf: Map<string, string>
 ): void {
     root.updateMatrixWorld(true)
     const counts = new Map<string, number>()
@@ -1632,7 +1691,7 @@ function addProps(
         const proto = protos.get(spot.asset)
         if (info == null || proto == null) continue
         const scale = (info.targetHeight / proto.height) * spot.scale
-        placeOne(proto, info, spot.x, spot.z, spot.yaw, scale, hills, dummy, colliders, canopies)
+        placeOne(proto, info, spot.x, spot.z, spot.yaw, scale, hills, dummy, colliders, canopies, fadeGroups, fadeGroupOf)
     }
     protos.forEach((proto) => {
         for (let p = 0; p < proto.parts.length; p++) {
@@ -1691,12 +1750,14 @@ function prepareProto(node: THREE.Object3D, capacity: number): PropProto {
         const mesh = new THREE.InstancedMesh(geoms[i], mats[i], capacity)
         mesh.count = 0
         const cutout = isCutoutName(mats[i].name) || isCutoutName(node.name)
-        const tree = cutout && /tree/i.test(node.name)
+        const isTree = /tree/i.test(node.name)
+        const tree = cutout && isTree
         const fadeKind = tree ? 'tree' : cutout ? 'cover' : 'solid'
         attachInstanceFade(mesh)
         mesh.userData.occluder = cutout ? 'canopy' : 'solid'
         mesh.userData.fadeKind = fadeKind
         mesh.userData.fadeable = shouldFadeKind(fadeKind)
+        mesh.userData.treeName = isTree ? node.name : ''
         parts.push({ mesh, cutout, canopy: tree })
     }
     return { height, parts, cursor: 0, capacity, castShadow: info == null ? true : info.castShadow }
@@ -1712,7 +1773,9 @@ function placeOne(
     hills: number,
     dummy: THREE.Object3D,
     colliders: Circle[],
-    canopies: Canopy[]
+    canopies: Canopy[],
+    fadeGroups: Map<string, { mesh: THREE.InstancedMesh, index: number }[]>,
+    fadeGroupOf: Map<string, string>
 ): void {
     if (proto.cursor >= proto.capacity) return
     const y = terrainHeight(x, z, hills)
@@ -1721,10 +1784,21 @@ function placeOne(
     dummy.scale.setScalar(scale)
     dummy.updateMatrix()
     const index = proto.cursor
+    const linked: { mesh: THREE.InstancedMesh, index: number }[] = []
     for (let p = 0; p < proto.parts.length; p++) {
         const mesh = proto.parts[p].mesh
         mesh.setMatrixAt(index, dummy.matrix)
         mesh.count = index + 1
+        if (typeof mesh.userData.treeName === 'string' && mesh.userData.treeName.length > 0) {
+            linked.push({ mesh: mesh, index: index })
+        }
+    }
+    if (linked.length > 0) {
+        const id = String(linked[0].mesh.userData.treeName) + '#' + index
+        fadeGroups.set(id, linked)
+        for (let i = 0; i < linked.length; i++) {
+            fadeGroupOf.set(linked[i].mesh.uuid + ':' + index, id)
+        }
     }
     proto.cursor += 1
     const worldHeight = proto.height * scale
@@ -1760,7 +1834,10 @@ function attachInstanceFade(mesh: THREE.InstancedMesh): void {
             .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInstanceOpacity = instanceOpacity;')
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', '#include <common>\nvarying float vInstanceOpacity;')
-            .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\ndiffuseColor.a *= vInstanceOpacity;')
+            .replace(
+                'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
+                'gl_FragColor = vec4( outgoingLight, diffuseColor.a * vInstanceOpacity );'
+            )
     }
 }
 
