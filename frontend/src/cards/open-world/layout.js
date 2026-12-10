@@ -44,6 +44,7 @@ const HINT_BOTTOM = 22
 
 const NOTICE_MS = 3000
 const DIALOGUE_MS = 4000
+const DIALOGUE_PER_CHAR_MS = 60
 const TOUCH_MIN = 44
 const IMAGINE_DISABLED_OPACITY = 0.5
 const PHONE_PLACEHOLDER = 'Imagine a world…'
@@ -128,13 +129,24 @@ function showTalkCue(dialogueOpen, label) {
     return true
 }
 
-// Long enough to read, and never a flash. Short lines stay 4s; long lines scale up to 6s.
+// Reading time before a tap or a walk-away may close the bubble.
+// 4s plus 60ms per character, with no upper cap.
 function dialogueMs(line) {
     const text = typeof line === 'string' ? line : ''
-    const ms = 1600 + text.length * 50
-    if (ms < DIALOGUE_MS) return DIALOGUE_MS
-    if (ms > 6000) return 6000
-    return ms
+    return DIALOGUE_MS + text.length * DIALOGUE_PER_CHAR_MS
+}
+
+function dialogueCanClose(elapsedMs, line) {
+    const elapsed = typeof elapsedMs === 'number' && Number.isFinite(elapsedMs) ? elapsedMs : 0
+    return elapsed >= dialogueMs(line)
+}
+
+// The player has walked about 4m from where the line opened.
+function movedAway(x0, z0, x1, z1) {
+    const x = Number(x1) - Number(x0)
+    const z = Number(z1) - Number(z0)
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return false
+    return Math.hypot(x, z) >= 4
 }
 
 // True when this speaker is on the radar and every copy is at least 4m away.
@@ -206,6 +218,7 @@ module.exports = {
     HINT_BOTTOM,
     NOTICE_MS,
     DIALOGUE_MS,
+    DIALOGUE_PER_CHAR_MS,
     TOUCH_MIN,
     IMAGINE_DISABLED_OPACITY,
     PHONE_PLACEHOLDER,
@@ -220,5 +233,7 @@ module.exports = {
     anyOverlap,
     showTalkCue,
     dialogueMs,
+    dialogueCanClose,
+    movedAway,
     speakerFar,
 }

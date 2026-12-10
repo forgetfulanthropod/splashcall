@@ -1,5 +1,6 @@
 export const CAM_MIN: number
 export const CAM_GAP: number
+export const CAM_PULL_MIN: number
 export const FADE_OPACITY: number
 
 export function pullCamera(

@@ -19,6 +19,8 @@ export const PHONE_BAG_MAX_VH: number
 
 export function showTalkCue(dialogueOpen: boolean, label: string): boolean
 export function dialogueMs(line: string): number
+export function dialogueCanClose(elapsedMs: number, line: string): boolean
+export function movedAway(x0: number, z0: number, x1: number, z1: number): boolean
 export function speakerFar(radar: string, name: string): boolean
 export const HINT_LEFT: number
 export const HINT_RIGHT: number
@@ -26,6 +28,7 @@ export const HINT_MAX: number
 export const HINT_BOTTOM: number
 export const NOTICE_MS: number
 export const DIALOGUE_MS: number
+export const DIALOGUE_PER_CHAR_MS: number
 export const TOUCH_MIN: number
 export const IMAGINE_DISABLED_OPACITY: number
 export const PHONE_PLACEHOLDER: string
