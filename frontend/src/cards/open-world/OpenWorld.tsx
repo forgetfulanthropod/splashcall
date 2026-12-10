@@ -193,6 +193,7 @@ export default function OpenWorld(): JSX.Element {
                     const npc = resolveNpc(specRef.current, event.npcId, event.name)
                     const opened = startTurn(npc, talkContext(specRef.current, npc, 0, 'greeting'))
                     setHint(false)
+                    worldRef.current?.focusSpeaker(npc.id)
                     setDialogue({
                         panel: true,
                         npcId: npc.id,
@@ -357,8 +358,7 @@ export default function OpenWorld(): JSX.Element {
         const npc = resolveNpc(specRef.current, current.npcId, current.name)
         const next = chooseLine(npc, talkContext(specRef.current, npc, current.turn, current.topic), index)
         if (next.closed) {
-            clearCloseTimer()
-            setDialogue(null)
+            closeDialogue()
             return
         }
         setDialogue({
@@ -379,6 +379,12 @@ export default function OpenWorld(): JSX.Element {
         closeTimer.current = 0
     }
 
+    function closeDialogue(): void {
+        clearCloseTimer()
+        worldRef.current?.focusSpeaker(null)
+        setDialogue(null)
+    }
+
     function tryCloseDialogue(): void {
         const current = dialogueRef.current
         if (current == null) return
@@ -393,8 +399,7 @@ export default function OpenWorld(): JSX.Element {
             }, Math.max(0, remain))
             return
         }
-        clearCloseTimer()
-        setDialogue(null)
+        closeDialogue()
     }
 
     useEffect(() => {
@@ -422,8 +427,7 @@ export default function OpenWorld(): JSX.Element {
             currentName(dialogueRef.current),
         )
         if (left && dialogue.panel === true) {
-            clearCloseTimer()
-            setDialogue(null)
+            closeDialogue()
             return
         }
         closeForFar.current = left
@@ -438,7 +442,8 @@ export default function OpenWorld(): JSX.Element {
     useEffect(() => {
         const hook = {
             frameTree: (): boolean => worldRef.current != null && worldRef.current.frameTree(),
-            frameTalk: (): boolean => worldRef.current != null && worldRef.current.frameTalk(),
+            frameTalk: (id?: string): boolean => worldRef.current != null && worldRef.current.frameTalk(id),
+            pose: () => (worldRef.current == null ? null : worldRef.current.pose()),
             frameGem: (id?: string): boolean => worldRef.current != null && worldRef.current.frameGem(id),
             frameReport: () => worldRef.current == null ? null : worldRef.current.frameReport(),
             livingGems: (): { id: string, item: string, alive: boolean, visible: boolean }[] => (
@@ -461,9 +466,9 @@ export default function OpenWorld(): JSX.Element {
                 const value = Number(node.getAttribute('data-dialogue-min'))
                 return Number.isFinite(value) ? value : null
             },
-            npcs: (): { id: string, name: string, archetype: string, mood: string, x: number, z: number }[] => (
-                worldRef.current == null ? [] : worldRef.current.npcs()
-            ),
+            npcs: () => (worldRef.current == null ? [] : worldRef.current.npcs()),
+            speakerScreen: () => (worldRef.current == null ? null : worldRef.current.speakerScreen()),
+            frameLandmark: (id?: string): boolean => worldRef.current != null && worldRef.current.frameLandmark(id),
             talkTo: (id: string): boolean => {
                 const world = worldRef.current
                 if (world == null || world.frameTalk(id) !== true) return false
@@ -553,6 +558,7 @@ export default function OpenWorld(): JSX.Element {
         setBag(fresh)
         setLoadout(emptyLoadout())
         setBagOpen(false)
+        worldRef.current?.focusSpeaker(null)
         setDialogue(null)
         setBiomesOpen(false)
         setWorldOpen(false)
@@ -867,29 +873,31 @@ export default function OpenWorld(): JSX.Element {
             data-speaker={dialogue.name}
             data-dialogue-min={dialogueMs(dialogue.line)}
             data-dialogue-opened={dialogue.opened}
-            style={panelStyle(dialogueRect(viewport.width, viewport.height, touch))}
+            style={panelStyle(dialogueRect(viewport.width, viewport.height, touch), viewport.height)}
             role="dialog"
             aria-label={'Talking with ' + dialogue.name}
         >
             <SpeechName>{dialogue.name}</SpeechName>
             <SpeechLine data-dialogue-line>{dialogue.line}</SpeechLine>
-            {dialogue.choices.map((choice, index) =>
-                <ChoiceButton
-                    key={choice.kind + '-' + index}
-                    type="button"
-                    data-control="dialogue-choice"
-                    data-dialogue-choice={index}
-                    data-choice-kind={choice.kind}
-                    $bye={choice.kind === 'bye'}
-                    onPointerDown={(event) => {
-                        event.stopPropagation()
-                        event.preventDefault()
-                        chooseRef.current(index)
-                    }}
-                >
-                    {choice.label}
-                </ChoiceButton>
-            )}
+            <ChoiceGrid>
+                {dialogue.choices.map((choice, index) =>
+                    <ChoiceButton
+                        key={choice.kind + '-' + index}
+                        type="button"
+                        data-control="dialogue-choice"
+                        data-dialogue-choice={index}
+                        data-choice-kind={choice.kind}
+                        $bye={choice.kind === 'bye'}
+                        onPointerDown={(event) => {
+                            event.stopPropagation()
+                            event.preventDefault()
+                            chooseRef.current(index)
+                        }}
+                    >
+                        {choice.label}
+                    </ChoiceButton>
+                )}
+            </ChoiceGrid>
         </DialoguePanel>}
         {!touch && hint && dialogue == null && <Hint data-game-ui data-game-hint>WASD or arrows · Shift run · Space jump · F to attack · click a gem to take it · E to talk or take · I for the bag</Hint>}
         {touch && <Joystick input={inputRef.current} />}
@@ -945,8 +953,18 @@ function useViewport(): { width: number, height: number } {
     return size
 }
 
-function panelStyle(rect: { left: number, bottom: number, width: number, height: number }): { left: number, bottom: number, width: number } {
-    return { left: rect.left, bottom: rect.bottom, width: rect.width }
+function panelStyle(rect: { left: number, bottom: number, width: number, height: number }, viewportHeight: number): {
+    left: number
+    bottom: number
+    width: number
+    maxHeight: number
+} {
+    return {
+        left: rect.left,
+        bottom: rect.bottom,
+        width: rect.width,
+        maxHeight: Math.min(rect.height, Math.round(viewportHeight * 0.38)),
+    }
 }
 
 function currentName(dialogue: Dialogue | null): string {
@@ -1679,7 +1697,7 @@ const DialoguePanel = styled.div`
     flex-direction: column;
     gap: 8px;
     padding: 12px;
-    overflow: visible;
+    overflow: auto;
     pointer-events: auto;
     background: rgba(255, 255, 255, 0.96);
     color: #1d2430;
@@ -1687,22 +1705,28 @@ const DialoguePanel = styled.div`
     box-shadow: 0 10px 22px rgba(28, 58, 32, 0.2);
 `
 
+const ChoiceGrid = styled.div`
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+`
+
 const ChoiceButton = styled.button<{ $bye: boolean }>`
     box-sizing: border-box;
     width: 100%;
+    min-width: ${TOUCH_MIN}px;
     min-height: ${TOUCH_MIN}px;
     margin: 0;
-    padding: 10px 14px;
+    padding: 8px 10px;
     border-radius: 12px;
     border: 1px solid rgba(22, 53, 36, 0.12);
     background: ${p => p.$bye ? 'rgba(198, 72, 48, 0.92)' : 'rgba(255, 255, 255, 0.88)'};
     color: ${p => p.$bye ? 'white' : '#24533a'};
     font: inherit;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 700;
-    line-height: 1.25;
+    line-height: 1.2;
     text-align: left;
-    flex: 0 0 auto;
     touch-action: manipulation;
 `
 

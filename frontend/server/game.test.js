@@ -376,6 +376,29 @@ test('one swing hits only the nearest person in front, and loyal friends may sti
     assert.equal(after[2].mood, 'provoked')
 })
 
+test('a swing hits the faced person inside 2 m and leaves someone 3 m away alone', function () {
+    const { STRIKE_REACH, STRIKE_COS } = require('../src/cards/open-world/game')
+    assert.ok(Math.abs(STRIKE_REACH - 2) < 1e-6)
+    assert.ok(Math.abs(STRIKE_COS - Math.cos(Math.PI / 6)) < 1e-6)
+    const origin = { x: 0, z: 0 }
+    const bram = { id: 'npc-bram', x: 0, z: 1.6, alive: true }
+    const lina = { id: 'npc-lina', x: 0, z: 3, alive: true }
+    assert.equal(nearestStrike(origin, 0, STRIKE_REACH, [lina, bram]), 'npc-bram')
+    const side = Math.PI / 180 * 40
+    const wide = { id: 'wide', x: Math.sin(side) * 1.5, z: Math.cos(side) * 1.5, alive: true }
+    assert.equal(nearestStrike(origin, 0, STRIKE_REACH, [wide]), null)
+    assert.equal(nearestStrike(origin, 0, STRIKE_REACH, [wide, bram]), 'npc-bram')
+    const before = spawnNpc({ id: 'npc-lina', temperament: 'calm', group: 'lina', x: 0, z: 3 })
+    const hit = nearestStrike(origin, 0, STRIKE_REACH, [
+        { id: before.id, x: before.x, z: before.z, alive: true },
+        bram,
+    ])
+    assert.equal(hit, 'npc-bram')
+    const after = hitNpc([before, spawnNpc({ id: 'npc-bram', temperament: 'loyal', group: 'grove', x: 0, z: 1.6 })], hit)
+    assert.equal(after[0].mood, 'peaceful')
+    assert.equal(after[0].id, 'npc-lina')
+})
+
 test('aggro cools off only after the player stays farther than 12 m', function () {
     let npc = spawnNpc({ id: 'lina', temperament: 'calm', x: 0, z: 0 })
     npc = hitNpc([npc], 'lina')[0]

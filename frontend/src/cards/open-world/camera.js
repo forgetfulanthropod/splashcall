@@ -10,6 +10,9 @@ const CAM_GAP = 0.32
 // 35% of the viewport. The faded canopy, not a closer zoom, clears the trunk.
 const CAM_PULL_MIN = 5.5
 const FADE_OPACITY = 0.25
+// A canopy sitting on the lens reads as a dark blur at 0.25. Drop it further.
+const NEAR_FADE_M = 1.5
+const NEAR_FADE_OPACITY = 0.1
 
 function length3(dx, dy, dz) {
     return Math.hypot(dx, dy, dz)
@@ -68,8 +71,10 @@ function segmentHitsSphere(a, b, center, radius) {
     return dx * dx + dy * dy + dz * dz <= radius * radius
 }
 
-function fadeOpacity(blocking) {
-    return blocking === true ? FADE_OPACITY : 1
+function fadeOpacity(blocking, distance) {
+    if (blocking !== true) return 1
+    if (typeof distance === 'number' && Number.isFinite(distance) && distance < NEAR_FADE_M) return NEAR_FADE_OPACITY
+    return FADE_OPACITY
 }
 
 // Ground cover (grass, flowers) becomes a screen-sized sheet when faded near the lens.
@@ -83,6 +88,8 @@ module.exports = {
     CAM_GAP,
     CAM_PULL_MIN,
     FADE_OPACITY,
+    NEAR_FADE_M,
+    NEAR_FADE_OPACITY,
     pullCamera,
     betweenCamera,
     segmentHitsSphere,

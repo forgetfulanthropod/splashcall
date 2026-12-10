@@ -14,6 +14,9 @@ const LEASH_METERS = 12
 const MELEE_REACH = 2.15
 const CHASE_NEAR = 1.9
 const CHASE_FAR = 14
+// A player swing reaches about 2 m inside a 60° cone (30° each side of facing).
+const STRIKE_REACH = 2
+const STRIKE_COS = Math.cos(Math.PI / 6)
 
 const NAMES = ['Lina', 'Bram', 'Nia', 'Pip', 'Sora', 'Wren', 'Otto', 'Mira', 'Cal', 'June', 'Ned', 'Ada']
 const TITLES = ['Quiet Glen', 'Kind Road', 'Stillwater', 'Open Pasture', 'Little Ridge', 'Sun Hollow']
@@ -204,7 +207,9 @@ function nearestStrike(origin, yaw, reach, bodies) {
         const dist = Math.hypot(dx, dz)
         if (dist > limit) continue
         const dot = dist < 0.05 ? 1 : (dx / dist) * fx + (dz / dist) * fz
-        if (dot < 0.2) continue
+        // Outside the forward 60° cone. The old 0.2 cutoff was about 156° across,
+        // so a nearer neighbor beside the person you faced could take the hit.
+        if (dot < STRIKE_COS) continue
         if (dist < bestDist) {
             best = String(body.id)
             bestDist = dist
@@ -601,6 +606,8 @@ module.exports = {
     stepNpc,
     hitNpc,
     calmAll,
+    STRIKE_REACH,
+    STRIKE_COS,
     nearestStrike,
     gearBonus,
     weaponEquipped,

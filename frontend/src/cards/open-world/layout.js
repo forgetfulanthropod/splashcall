@@ -165,24 +165,22 @@ function speakerFar(radar, name) {
     return seen
 }
 
-// Phone sheet sits above the Mic row and clear of the 112px gutter.
-// Desktop sits in the hint band, at most 640 wide.
+// Phone: a short sheet above the Mic row, never taller than 38% of the screen.
+// Desktop: the lower-left third, beside the play stack, so the speaker stays clear.
 function dialogueRect(viewportWidth, viewportHeight, touch) {
     const vw = Number(viewportWidth) || 0
     const vh = Number(viewportHeight) || 0
     if (touch === true) {
         const left = PHONE_BAG_LEFT
         const width = Math.max(0, vw - BAG_GUTTER - left)
-        const room = vh - PHONE_BAG_BOTTOM - 64
-        const height = Math.min(320, Math.max(TOUCH_MIN * 4, room))
+        const cap = Math.max(TOUCH_MIN, Math.round(vh * 0.38))
+        const height = Math.min(210, cap)
         return box(left, PHONE_BAG_BOTTOM, width, Math.max(TOUCH_MIN, height))
     }
-    const band = hintRect(vw)
-    const width = Math.min(HINT_MAX, band.width)
-    const left = band.left + Math.max(0, band.width - width) / 2
-    const room = vh - DESKTOP_BAG_BOTTOM - 80
-    const height = Math.min(320, Math.max(TOUCH_MIN * 4, room))
-    return box(left, DESKTOP_BAG_BOTTOM, width, Math.max(TOUCH_MIN, height))
+    const left = DESKTOP_BAG_LEFT
+    const width = Math.min(340, Math.max(0, vw * 0.33 - 80))
+    const height = Math.min(220, Math.max(TOUCH_MIN * 3, Math.round(vh * 0.28)))
+    return box(left, DESKTOP_STACK_BOTTOM, width, height)
 }
 
 // The panel closes once the player has walked 4m, or the speaker is that far on the radar.
