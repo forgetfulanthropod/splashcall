@@ -1490,6 +1490,8 @@ export function mountWorld(
     }
 
     function spawnEnemies(): void {
+        const starGeo = new THREE.OctahedronGeometry(0.16, 0)
+        const starMat = new THREE.MeshBasicMaterial({ color: '#ffcc33' })
         let index = 0
         for (let k = 0; k < spec.enemies.length; k++) {
             const kind = spec.enemies[k]
@@ -1531,10 +1533,7 @@ export function mountWorld(
                 const stars = new THREE.Group()
                 stars.visible = false
                 for (let s = 0; s < 3; s++) {
-                    const star = new THREE.Mesh(
-                        new THREE.OctahedronGeometry(0.16, 0),
-                        new THREE.MeshBasicMaterial({ color: '#ffcc33' })
-                    )
+                    const star = new THREE.Mesh(starGeo, starMat)
                     const ang = s / 3 * Math.PI * 2
                     star.position.set(Math.cos(ang) * 0.28, 0.05 * s, Math.sin(ang) * 0.28)
                     stars.add(star)

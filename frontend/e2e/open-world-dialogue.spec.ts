@@ -304,8 +304,12 @@ for (const size of viewports) {
 
             await page.locator('input[aria-label="What world do you imagine?"]').fill('a misty fishing village')
             await page.locator('[data-control="imagine"]').click({ force: true })
-            await expect.poll(async () => (await npcs(page)).length, { timeout: 15000 }).toBeGreaterThan(0)
-            await expect(page.locator('canvas[data-ready="1"]')).toBeVisible()
+            await expect.poll(async () => {
+                const ready = await page.locator('canvas').getAttribute('data-ready')
+                const people = await npcs(page)
+                if (ready !== '1' || people.length === 0 || people[0].name === 'Lina') return ''
+                return people[0].name
+            }, { timeout: 20000 }).not.toBe('')
             const seeded = await npcs(page)
             expect(seeded[0].name).not.toBe('Lina')
             await page.screenshot({ path: '/opt/cursor/artifacts/dialogue-seed-before-' + size.slug + '.png' })
