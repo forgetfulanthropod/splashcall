@@ -3,7 +3,7 @@
  * Quests and gear stay on later forks so this one does not reshuffle them.
  */
 
-const { dressWorld } = require('./biome')
+const { dressWorld, placeName } = require('./biome')
 const { generateContent } = require('./game')
 const { placeGems } = require('./gems')
 const { generateCast, practicePersonas, toEnemySpec } = require('./npc')
@@ -180,12 +180,17 @@ function generateWorld(idea) {
 
 function applyDressing(world, idea) {
     const clean = sanitizeWorld(world)
-    if (clean.dressing != null) return clean
+    const name = placeName(idea)
+    if (clean.dressing != null) {
+        if (clean.name === name) return clean
+        return sanitizeWorld(Object.assign({}, clean, { name: name }))
+    }
     const dressed = dressWorld(idea, clean)
     const fog = dressed.dressing.fog
     const palette = dressed.dressing.palette
     const sky = dressed.dressing.sky
     const next = Object.assign({}, clean, {
+        name: name,
         dressing: dressed.dressing,
         palette: {
             low: palette.ground,

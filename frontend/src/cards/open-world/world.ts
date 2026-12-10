@@ -156,6 +156,7 @@ export type WorldHandle = {
         kits: string[]
         props: { id: string, kind: string, x: number, z: number, yaw: number, scale: number, collide: number, color: string, accent: string }[]
     } | null
+    project: (x: number, z: number, lift?: number) => { x: number, y: number, inView: boolean }
     presented: () => number
     seed: () => number
 }
@@ -1951,6 +1952,18 @@ export function mountWorld(
                 },
                 kits: dressing.kits.slice(),
                 props,
+            }
+        },
+        project(x: number, z: number, lift = 1.1): { x: number, y: number, inView: boolean } {
+            const point = new THREE.Vector3(x, heightAt(x, z) + lift, z)
+            camera.updateMatrixWorld()
+            const ndc = point.project(camera)
+            const rect = canvas.getBoundingClientRect()
+            const inView = ndc.z >= -1 && ndc.z <= 1 && ndc.x >= -1 && ndc.x <= 1 && ndc.y >= -1 && ndc.y <= 1
+            return {
+                x: round2((ndc.x * 0.5 + 0.5) * rect.width + rect.left),
+                y: round2((-ndc.y * 0.5 + 0.5) * rect.height + rect.top),
+                inView,
             }
         },
         presented(): number {

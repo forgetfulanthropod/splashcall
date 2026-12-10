@@ -459,6 +459,11 @@ export default function OpenWorld(): JSX.Element {
                 worldRef.current == null ? [] : worldRef.current.landmarks()
             ),
             biome: () => (worldRef.current == null ? null : worldRef.current.biome()),
+            project: (x: number, z: number, lift?: number) => (
+                worldRef.current == null
+                    ? { x: 0, y: 0, inView: false }
+                    : worldRef.current.project(x, z, lift)
+            ),
             presented: (): number => (worldRef.current == null ? 0 : worldRef.current.presented()),
             seed: (): number => (worldRef.current == null ? 0 : worldRef.current.seed()),
             dialogueMin: (): number | null => {
@@ -785,10 +790,14 @@ export default function OpenWorld(): JSX.Element {
                 {touch && <Chip
                     type="button"
                     data-control="biomes"
+                    data-place={session.spec.name}
                     aria-expanded={biomesOpen}
                     onPointerDown={stopHud}
                     onClick={() => setBiomesOpen(open => !open)}
                 >
+                    {session.spec.name}
+                </Chip>}
+                {!touch && <Chip type="button" data-control="place" data-place={session.spec.name} onPointerDown={stopHud}>
                     {session.spec.name}
                 </Chip>}
                 {(!touch || biomesOpen) && practiceWorlds().map(world =>

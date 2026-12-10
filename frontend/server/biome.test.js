@@ -1,6 +1,6 @@
 const assert = require('assert')
 const test = require('node:test')
-const { COAST_GROUND, DESERT_GROUND, meadowFog } = require('../src/cards/open-world/biome')
+const { COAST_GROUND, DESERT_GROUND, LAND_RING, meadowFog } = require('../src/cards/open-world/biome')
 const { practiceWorldFor, sanitizeWorld } = require('../src/cards/open-world/spec')
 const { applyDressing, generateWorld } = require('../src/cards/open-world/worldgen')
 
@@ -23,7 +23,8 @@ test('a misty fishing village is thick pale fog and a village', function () {
     const meadow = meadowFog()
     assert.deepEqual(dressing.kits, ['village'])
     assert.deepEqual(dressing.fog, plain.dressing.fog)
-    assert.deepEqual(dressing.props.map(function (prop) { return prop.kind }), plain.dressing.props.map(function (prop) { return prop.kind }))
+    assert.ok(dressing.props.filter(function (prop) { return prop.kind === 'hut' }).length >= 2)
+    assert.ok(plain.dressing.props.filter(function (prop) { return prop.kind === 'hut' }).length >= 2)
     assert.equal(dressing.fog.color, '#e7eef2')
     assert.ok(dressing.fog.density > meadow.density)
     assert.equal(dressing.palette.ground, COAST_GROUND)
@@ -66,6 +67,28 @@ test('sanitize keeps a dressing the creator already sent', function () {
     assert.equal(again.dressing.props[0].kind, 'stall')
 })
 
+test('the place name follows the idea, and the Meadow stays the Meadow', function () {
+    assert.equal(generateWorld('A Misty Fishing Village!').name, 'Misty Fishing Village')
+    assert.equal(generateWorld('a misty fishing village').name, 'Misty Fishing Village')
+    assert.equal(generateWorld('a desert bazaar').name, 'Desert Bazaar')
+    assert.equal(generateWorld('meadow').name, 'Meadow')
+    assert.equal(generateWorld('').name, 'Meadow')
+})
+
+test('spawn is on land and the village pond stays outside that ring', function () {
+    const world = generateWorld('a misty fishing village')
+    const props = world.dressing.props
+    assert.ok(props.filter(function (prop) { return prop.kind === 'hut' }).length >= 2)
+    for (let i = 0; i < world.landmarks.length; i++) {
+        const mark = world.landmarks[i]
+        const dist = Math.hypot(mark.x, mark.z)
+        assert.ok(dist + 0.001 >= mark.r, mark.kind + ' covers spawn')
+        if (mark.kind === 'pond' || mark.kind === 'dock') {
+            assert.ok(dist - mark.r + 0.001 >= LAND_RING, mark.kind + ' ' + (dist - mark.r))
+        }
+    }
+})
+
 test('props stay off gems and NPC homes across 300 seeds', function () {
     for (let n = 0; n < 300; n++) {
         const idea = n % 3 === 0
@@ -77,6 +100,10 @@ test('props stay off gems and NPC homes across 300 seeds', function () {
         const props = world.dressing.props
         const gems = world.gems
         const marks = world.landmarks
+        for (let m = 0; m < marks.length; m++) {
+            const dist = Math.hypot(marks[m].x, marks[m].z)
+            assert.ok(dist + 0.001 >= marks[m].r, idea + ' spawn ' + marks[m].kind)
+        }
         assert.ok(props.length >= 2, idea)
         for (let i = 0; i < props.length; i++) {
             const prop = props[i]

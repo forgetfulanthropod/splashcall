@@ -151,12 +151,29 @@ for (const size of viewports) {
             expect(village!.fog.density).toBeGreaterThan(meadow.density)
             expect(village!.props.some(prop => prop.kind === 'hut')).toBe(true)
             expect(village!.props.some(prop => prop.kind === 'dock')).toBe(true)
+            await expect(page.locator('[data-place]')).toHaveText('Misty Fishing Village')
             const villageKey = propKey(village!)
-            await page.evaluate(() => {
-                const hook = (window as unknown as { __openWorld?: { frameLandmark: () => boolean } }).__openWorld
-                if (hook != null) hook.frameLandmark()
+            await page.waitForTimeout(500)
+            const hutsInView = await page.evaluate(() => {
+                const hook = (window as unknown as {
+                    __openWorld?: {
+                        biome: () => { props: { kind: string, x: number, z: number }[] }
+                        project: (x: number, z: number, lift?: number) => { inView: boolean }
+                        pose: () => { x: number, z: number }
+                    }
+                }).__openWorld
+                if (hook == null) return -1
+                const pose = hook.pose()
+                if (Math.hypot(pose.x, pose.z) > 1.5) return -1
+                const props = hook.biome().props
+                let seen = 0
+                for (let i = 0; i < props.length; i++) {
+                    if (props[i].kind !== 'hut') continue
+                    if (hook.project(props[i].x, props[i].z, 1.2).inView) seen += 1
+                }
+                return seen
             })
-            await page.waitForTimeout(700)
+            expect(hutsInView).toBeGreaterThanOrEqual(2)
             await page.screenshot({ path: '/opt/cursor/artifacts/biome-village-after-' + size.slug + '.png' })
 
             await page.reload()
@@ -176,11 +193,8 @@ for (const size of viewports) {
             expect(bazaar).not.toBeNull()
             expect(bazaar!.palette.ground).toBe('#c4a15a')
             expect(bazaar!.props.some(prop => prop.kind === 'stall')).toBe(true)
-            await page.evaluate(() => {
-                const hook = (window as unknown as { __openWorld?: { frameLandmark: () => boolean } }).__openWorld
-                if (hook != null) hook.frameLandmark()
-            })
-            await page.waitForTimeout(700)
+            await expect(page.locator('[data-place]')).toHaveText('Desert Bazaar')
+            await page.waitForTimeout(500)
             await page.screenshot({ path: '/opt/cursor/artifacts/biome-bazaar-after-' + size.slug + '.png' })
             expect(errors, errors.join('\n')).toEqual([])
         })

@@ -26,8 +26,10 @@ export type Dressing = {
 
 export const DESERT_GROUND: string
 export const COAST_GROUND: string
+export const LAND_RING: number
 
 export function meadowFog(): FogDress
+export function placeName(idea: string): string
 
 export function dressWorld(idea: string, world: object): {
     landmarks: { id: string, name: string, kind: string, x: number, z: number, r: number }[]

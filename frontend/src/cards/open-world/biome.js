@@ -50,8 +50,28 @@ const KIND = {
 
 const AWNINGS = ['#d24b3a', '#3d7eb5', '#e2b13c', '#5c8f45']
 
+// Matches the camera at spawn: yaw 0.62, so the view looks the other way.
+const LOOK_X = -Math.sin(0.62)
+const LOOK_Z = -Math.cos(0.62)
+const PERP_X = -LOOK_Z
+const PERP_Z = LOOK_X
+const LAND_RING = 4
+const FOCUS_R = 2.2
+
 function round3(value) {
     return Math.round(value * 1000) / 1000
+}
+
+function placeName(idea) {
+    const text = normalizeIdea(idea)
+    if (text.length === 0 || text === 'meadow' || text === 'the meadow' || text === 'a meadow') return 'Meadow'
+    let words = text.split(' ').filter(function (word) { return word.length > 0 })
+    if (words.length > 0 && (words[0] === 'a' || words[0] === 'an' || words[0] === 'the')) words = words.slice(1)
+    if (words.length === 0) return 'Meadow'
+    const titled = words.map(function (word) {
+        return word.charAt(0).toUpperCase() + word.slice(1)
+    }).join(' ')
+    return titled.slice(0, 28).trim()
 }
 
 function meadowFog() {
@@ -169,43 +189,78 @@ function pondId(marks) {
     return 'lm-pond-' + n
 }
 
-function pondOk(x, z, marks, spots, gems, npcs) {
+function spotClear(x, z, marks, skip, world, pad) {
     const origin = Math.hypot(x, z)
-    if (origin < 5 || origin > 14) return false
-    if (Math.abs(x) > 16 || Math.abs(z) > 16) return false
+    if (origin < 5 || origin > 16) return false
+    const need = pad == null ? 7.2 : pad
     for (let i = 0; i < marks.length; i++) {
-        if (Math.hypot(x - marks[i].x, z - marks[i].z) < 7.2) return false
+        if (i === skip) continue
+        if (Math.hypot(x - marks[i].x, z - marks[i].z) < need) return false
     }
+    const spots = buildPlacements(world)
     for (let i = 0; i < spots.length; i++) {
         if (Math.hypot(x - spots[i].x, z - spots[i].z) < 2.15) return false
     }
+    const gems = world != null && Array.isArray(world.gems) ? world.gems : []
     for (let i = 0; i < gems.length; i++) {
         if (Math.hypot(x - gems[i].x, z - gems[i].z) < 4.2) return false
-    }
-    for (let i = 0; i < npcs.length; i++) {
-        const npc = npcs[i]
-        if (npc == null || !Number.isFinite(npc.x) || !Number.isFinite(npc.z)) continue
-        if (Math.hypot(x - npc.x, z - npc.z) < 3.2) return false
     }
     return true
 }
 
-function findPond(world, marks, rand) {
-    const spots = buildPlacements(world)
-    const gems = world != null && Array.isArray(world.gems) ? world.gems : []
-    const npcs = world != null && Array.isArray(world.npcs) ? world.npcs : []
-    for (let n = 0; n < 80; n++) {
-        const ang = rand() * Math.PI * 2
-        const radius = 6 + Math.sqrt(rand()) * 8
-        const x = round3(Math.cos(ang) * radius)
-        const z = round3(Math.sin(ang) * radius)
-        if (!pondOk(x, z, marks, spots, gems, npcs)) continue
-        return { x: x, z: z }
+function pushWaterOut(marks, world) {
+    for (let i = 0; i < marks.length; i++) {
+        const mark = marks[i]
+        if (mark.kind !== 'pond' && mark.kind !== 'dock') continue
+        const origin = Math.hypot(mark.x, mark.z)
+        if (origin - mark.r >= LAND_RING) continue
+        const nx = origin < 0.001 ? LOOK_X : mark.x / origin
+        const nz = origin < 0.001 ? LOOK_Z : mark.z / origin
+        const want = mark.r + LAND_RING + 0.2
+        for (let extra = 0; extra <= 8; extra += 0.7) {
+            const dist = Math.min(16, want + extra)
+            const x = round3(nx * dist)
+            const z = round3(nz * dist)
+            if (!spotClear(x, z, marks, i, world, 7.2)) continue
+            mark.x = x
+            mark.z = z
+            break
+        }
     }
-    for (let ix = -12; ix <= 12; ix += 3) {
-        for (let iz = -12; iz <= 12; iz += 3) {
-            if (!pondOk(ix, iz, marks, spots, gems, npcs)) continue
-            return { x: ix, z: iz }
+}
+
+function makeRoom(marks, world, x, z) {
+    for (let i = 0; i < marks.length; i++) {
+        if (Math.hypot(marks[i].x - x, marks[i].z - z) >= 7.2) continue
+        const dx = marks[i].x - x
+        const dz = marks[i].z - z
+        const len = Math.hypot(dx, dz) || 1
+        for (let extra = 0; extra <= 8; extra += 0.6) {
+            const reach = 7.4 + extra
+            const nx = round3(x + (dx / len) * reach)
+            const nz = round3(z + (dz / len) * reach)
+            const origin = Math.hypot(nx, nz)
+            if (origin < 3 || origin > 18) continue
+            if (!spotClear(nx, nz, marks, i, world, 7.2)) continue
+            marks[i].x = nx
+            marks[i].z = nz
+            break
+        }
+    }
+}
+
+function focusPondSpot(marks, world) {
+    const aheads = [0, 0.8, 1.6, 2.4]
+    const lats = [0, 0.7, -0.7, 1.3, -1.3]
+    for (let a = 0; a < aheads.length; a++) {
+        for (let s = 0; s < lats.length; s++) {
+            const dist = LAND_RING + FOCUS_R + 0.35 + aheads[a]
+            const x = round3(LOOK_X * dist + PERP_X * lats[s])
+            const z = round3(LOOK_Z * dist + PERP_Z * lats[s])
+            if (Math.hypot(x, z) - FOCUS_R < LAND_RING) continue
+            makeRoom(marks, world, x, z)
+            if (!spotClear(x, z, marks, -1, world, 7.2)) continue
+            return { x: x, z: z }
         }
     }
     return null
@@ -264,7 +319,9 @@ function placeProps(kits, world, marks, pond, rand) {
                 if (Math.hypot(x - mark.x, z - mark.z) < radius + 0.45) return true
                 continue
             }
-            const clear = Math.max(mark.r, radius + 2.4)
+            const clear = mark.kind === 'pond' || mark.kind === 'dock'
+                ? mark.r + 0.35
+                : Math.max(mark.r, radius + 2.4)
             if (Math.hypot(x - mark.x, z - mark.z) < clear) return true
         }
         for (let i = 0; i < gems.length; i++) {
@@ -281,7 +338,7 @@ function placeProps(kits, world, marks, pond, rand) {
         }
         for (let i = 0; i < props.length; i++) {
             const other = props[i]
-            if (Math.hypot(x - other.x, z - other.z) < radius + other.collide + 0.45) return true
+            if (Math.hypot(x - other.x, z - other.z) < radius + other.collide + 0.15) return true
         }
         return false
     }
@@ -313,61 +370,57 @@ function placeProps(kits, world, marks, pond, rand) {
         }
     }
 
+    function faceSpawn(x, z) {
+        let yaw = Math.atan2(x, z) + Math.PI
+        if (yaw > Math.PI) yaw -= Math.PI * 2
+        if (yaw < -Math.PI) yaw += Math.PI * 2
+        return yaw
+    }
+
+    function placeAlongView(kind, count, accentAt) {
+        const info = KIND[kind]
+        const aheads = [3.3, 5.7, 4.8, 3.6, 6.2]
+        const lats = [2.25, -2.25, 1.8, -1.8, 2.6, -2.6]
+        let placed = 0
+        for (let a = 0; a < aheads.length && placed < count; a++) {
+            for (let s = 0; s < lats.length && placed < count; s++) {
+                const x = round3(LOOK_X * aheads[a] + PERP_X * lats[s])
+                const z = round3(LOOK_Z * aheads[a] + PERP_Z * lats[s])
+                if (blocked(x, z, info.collide, null)) continue
+                pushProp(props, kind, x, z, faceSpawn(x, z), 1, accentAt == null ? null : accentAt(placed))
+                placed += 1
+            }
+        }
+        return placed
+    }
+
     function placeDock() {
         const info = KIND.dock
         if (pond != null) {
-            const face = Math.atan2(pond.x, pond.z)
-            const dist = round3(Math.max(pond.r * 0.92, info.collide + 0.5))
-            for (let i = 0; i < 12; i++) {
-                const ang = face + (i === 0 ? 0 : (i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 0.35)
-                const x = round3(pond.x + Math.sin(ang) * dist)
-                const z = round3(pond.z + Math.cos(ang) * dist)
+            const origin = Math.hypot(pond.x, pond.z) || 1
+            const near = round3(Math.max(pond.r * 0.92, info.collide + 0.45))
+            for (let i = 0; i < 10; i++) {
+                const side = (i === 0 ? 0 : (i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 0.28)
+                const along = (origin - near) / origin
+                const x = round3(pond.x * along + PERP_X * side)
+                const z = round3(pond.z * along + PERP_Z * side)
+                if (Math.hypot(x, z) < LAND_RING) continue
                 if (blocked(x, z, info.collide, pond.id)) continue
-                pushProp(props, 'dock', x, z, ang, 1, null)
+                pushProp(props, 'dock', x, z, faceSpawn(pond.x, pond.z), 1, null)
                 return
             }
         }
         scatter('dock', 1, null)
     }
 
-    function placeHutBeside() {
-        if (pond == null) return
-        const info = KIND.hut
-        const face = Math.atan2(pond.x, pond.z)
-            const dist = round3(pond.r + 0.45)
-        for (let side = 0; side < 2; side++) {
-            const sign = side === 0 ? 1 : -1
-            for (let i = 0; i < 6; i++) {
-                const ang = face + sign * (1.35 + i * 0.16)
-                const x = round3(pond.x + Math.sin(ang) * dist)
-                const z = round3(pond.z + Math.cos(ang) * dist)
-                if (blocked(x, z, info.collide, null)) continue
-                pushProp(props, 'hut', x, z, ang + Math.PI, 1, null)
-                break
-            }
-        }
-    }
-
     if (kits.indexOf('village') >= 0) {
+        placeAlongView('hut', 2, null)
         placeDock()
-        placeHutBeside()
-        scatter('hut', 2, null)
+        scatter('hut', 1, null)
     }
     if (kits.indexOf('bazaar') >= 0) {
-        const mark = marks.length > 0 ? marks[0] : null
-        if (mark != null) {
-            const face = Math.atan2(mark.x, mark.z)
-            const dist = round3(mark.r + KIND.stall.collide + 0.7)
-            for (let i = 0; i < 8; i++) {
-                const ang = face + 0.35 + i * 0.3
-                const x = round3(mark.x + Math.sin(ang) * dist)
-                const z = round3(mark.z + Math.cos(ang) * dist)
-                if (blocked(x, z, KIND.stall.collide, null)) continue
-                pushProp(props, 'stall', x, z, ang, 1, AWNINGS[0])
-                break
-            }
-        }
-        scatter('stall', 4, function (index) { return AWNINGS[index % AWNINGS.length] })
+        placeAlongView('stall', 2, function (index) { return AWNINGS[index % AWNINGS.length] })
+        scatter('stall', 3, function (index) { return AWNINGS[index % AWNINGS.length] })
     }
     if (kits.indexOf('meadow') >= 0) scatter('tuft', 4, null)
     return props
@@ -380,15 +433,16 @@ function dressWorld(idea, world) {
     const seed = (Number.isFinite(numeric) ? numeric : 1) >>> 0 || 1
     const rand = fork(seed, 'dressing')
     const marks = copyMarks(world)
+    if (kits.indexOf('village') >= 0) pushWaterOut(marks, world)
     let pond = null
     for (let i = 0; i < marks.length; i++) {
-        if (marks[i].kind === 'pond') {
-            pond = marks[i]
-            break
-        }
+        if (marks[i].kind !== 'pond') continue
+        const edge = Math.hypot(marks[i].x, marks[i].z) - marks[i].r
+        const along = marks[i].x * LOOK_X + marks[i].z * LOOK_Z
+        if (edge >= LAND_RING && along > 0 && pond == null) pond = marks[i]
     }
     if (kits.indexOf('village') >= 0 && pond == null && marks.length < 5) {
-        const spot = findPond(world, marks, rand)
+        const spot = focusPondSpot(marks, world)
         if (spot != null) {
             pond = {
                 id: pondId(marks),
@@ -396,7 +450,7 @@ function dressWorld(idea, world) {
                 kind: 'pond',
                 x: spot.x,
                 z: spot.z,
-                r: 3.5,
+                r: FOCUS_R,
             }
             marks.push(pond)
         }
@@ -422,6 +476,8 @@ function dressWorld(idea, world) {
 module.exports = {
     DESERT_GROUND,
     COAST_GROUND,
+    LAND_RING,
     meadowFog,
+    placeName,
     dressWorld,
 }
