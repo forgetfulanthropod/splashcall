@@ -370,6 +370,11 @@ export default function OpenWorld(): JSX.Element {
     chooseRef.current = (index: number): void => {
         const current = dialogueRef.current
         if (current == null) return
+        const shown = current.choices[index]
+        if (shown != null && shown.kind === 'bye') {
+            closeDialogue()
+            return
+        }
         const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, current.npcId, current.name))
         const mood = worldRef.current == null ? null : worldRef.current.relations()[npc.id]
         const next = chooseLine(npc, Object.assign({}, talkContext(specRef.current, npc, current.turn, current.topic), {
