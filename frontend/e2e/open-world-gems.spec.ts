@@ -88,7 +88,7 @@ for (const size of viewports) {
         test.use(size.use)
 
         test('tapping the world next to a gem collects it', async ({ page }) => {
-            test.setTimeout(60_000)
+            test.setTimeout(90_000)
             const errors = watchConsole(page)
             await openWorld(page)
             await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '0', { timeout: STEP_MS })

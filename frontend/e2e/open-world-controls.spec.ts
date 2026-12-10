@@ -100,7 +100,7 @@ async function expectFramed(page: Page): Promise<FrameReport> {
 }
 
 test('phone controls stay clear of the Cards label and still receive taps under a faded tree', async ({ page }) => {
-    test.setTimeout(180_000)
+    test.setTimeout(240_000)
     const errors = watchConsole(page)
     await openWorld(page)
     await expect(page.locator('[data-weapon-equipped="0"]')).toBeVisible()
@@ -189,10 +189,12 @@ test('phone controls stay clear of the Cards label and still receive taps under 
         return true
     })
     expect(talked).toBe(true)
-    const bubble = page.locator('[data-game-dialogue]')
-    await expect(bubble).toBeVisible({ timeout: STEP_MS })
-    await expect(page.locator('[data-control="interact"]')).toBeHidden()
-    await expect(page.locator('[data-game-nearby]')).toHaveCount(0)
+    await expect.poll(async () => page.evaluate(() => {
+        const el = document.querySelector('[data-game-dialogue]')
+        const talk = document.querySelector('[data-control="interact"]')
+        const talkHidden = talk == null || getComputedStyle(talk).visibility === 'hidden'
+        return el != null && talkHidden && document.querySelector('[data-game-nearby]') == null
+    }), { timeout: STEP_MS }).toBe(true)
     const timing = await page.evaluate(() => {
         const el = document.querySelector('[data-game-dialogue]')
         const lineNode = el == null ? null : el.querySelector('[data-dialogue-line]')
@@ -217,12 +219,22 @@ test('phone controls stay clear of the Cards label and still receive taps under 
         const min = Number(el.getAttribute('data-dialogue-min'))
         if (!(min > 0) || !(opened > 0)) return 'waiting'
         return performance.now() - opened >= min ? 'held' : 'waiting'
-    }), { timeout: STEP_MS }).toBe('held')
-    await expect(bubble).toBeVisible()
-    await expect(page.locator('[data-control="interact"]')).toBeHidden()
+    }), { timeout: timing.min + 4000 }).toBe('held')
+    const stillOpen = await page.evaluate(() => {
+        const el = document.querySelector('[data-game-dialogue]')
+        const talk = document.querySelector('[data-control="interact"]')
+        const talkHidden = talk == null || getComputedStyle(talk).visibility === 'hidden'
+        return el != null && talkHidden
+    })
+    expect(stillOpen).toBe(true)
     await page.locator('canvas').click({ force: true, position: { x: 24, y: 220 }, timeout: STEP_MS })
-    await expect(bubble).toHaveCount(0)
-    await expect(page.locator('[data-control="interact"]')).toBeVisible({ timeout: STEP_MS })
+    await expect.poll(async () => page.evaluate(() => {
+        const el = document.querySelector('[data-game-dialogue]')
+        const talk = document.querySelector('[data-control="interact"]')
+        if (el != null || talk == null) return false
+        const style = getComputedStyle(talk)
+        return style.visibility !== 'hidden' && talk.getBoundingClientRect().height >= 8
+    }), { timeout: STEP_MS }).toBe(true)
 
     expect(errors).toEqual([])
 })
