@@ -7,6 +7,8 @@
 // Shared with the phone bundle. This file stays plain CommonJS.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { decorateNpc, generateContent, sanitizeGoods } = require('./game')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { hashString, mulberry32 } = require('./rng')
 
 const TEXTURE_SIZE = 256
 const MAX_PROP_GROUPS = 6
@@ -27,6 +29,7 @@ const PROP_ASSETS = [
 ]
 
 const BIOMES = ['meadow', 'desert', 'snow', 'swamp', 'volcanic', 'beach']
+const LANDMARK_KINDS = ['grove', 'pond', 'rock', 'ruin', 'well', 'camp', 'shrine', 'dock', 'bridge']
 const ACCESSORIES = ['none', 'hat', 'cape', 'horns', 'halo']
 const WEAPONS = ['sword', 'staff', 'bow', 'blaster']
 const BEHAVIORS = ['wander', 'chase', 'ranged']
@@ -230,27 +233,6 @@ function colorGroup(keys) {
     }
 }
 
-function hashString(text) {
-    let hash = 2166136261
-    const value = String(text)
-    for (let i = 0; i < value.length; i++) {
-        hash ^= value.charCodeAt(i)
-        hash = Math.imul(hash, 16777619)
-    }
-    return hash >>> 0
-}
-
-function mulberry32(seed) {
-    let state = seed >>> 0
-    return function rand() {
-        state |= 0
-        state = state + 0x6D2B79F5 | 0
-        let t = Math.imul(state ^ state >>> 15, 1 | state)
-        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
-        return ((t ^ t >>> 14) >>> 0) / 4294967296
-    }
-}
-
 function clamp(value, min, max, fallback) {
     const number = typeof value === 'number' ? value : Number(value)
     if (!Number.isFinite(number)) return fallback
@@ -426,13 +408,70 @@ function sanitizePlayer(value) {
     }
 }
 
+function sanitizeSlug(value, max, fallback) {
+    const raw = typeof value === 'string' ? value.toLowerCase() : ''
+    const text = raw.replace(/[^a-z0-9-]/g, '').slice(0, max)
+    return text.length > 0 ? text : fallback
+}
+
+function sanitizeGemValue(value) {
+    const number = Math.round(Number(value))
+    if (!Number.isFinite(number) || number < 3) return 1
+    if (number < 5) return 3
+    return 5
+}
+
+function sanitizeGems(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const gems = []
+    const seen = {}
+    for (let i = 0; i < value.length && gems.length < 14; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        const id = sanitizeSlug(item.id, 12, 'g' + gems.length)
+        if (seen[id] === true) continue
+        seen[id] = true
+        gems.push({
+            id,
+            x: round3(clamp(item.x, -22.5, 22.5, 0)),
+            z: round3(clamp(item.z, -22.5, 22.5, 0)),
+            value: sanitizeGemValue(item.value),
+        })
+    }
+    return gems.length > 0 ? gems : null
+}
+
+function sanitizeLandmarks(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const marks = []
+    const seen = {}
+    for (let i = 0; i < value.length && marks.length < 5; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        const kind = oneOf(LANDMARK_KINDS, item.kind, 'grove')
+        const id = sanitizeSlug(item.id, 16, 'lm-' + kind)
+        if (seen[id] === true) continue
+        seen[id] = true
+        const name = cleanName(item.name, kind).slice(0, 20)
+        marks.push({
+            id,
+            name: name.length > 0 ? name : kind,
+            kind,
+            x: round3(clamp(item.x, -18, 18, 0)),
+            z: round3(clamp(item.z, -18, 18, 0)),
+            r: round3(clamp(item.r, 1.5, 5, 2)),
+        })
+    }
+    return marks.length > 0 ? marks : null
+}
+
 function sanitizeWorld(raw) {
     const source = raw && typeof raw === 'object' ? raw : {}
     const biome = oneOf(BIOMES, source.biome, 'meadow')
     const fallback = practiceTemplate(biome)
     const goods = sanitizeGoods(source)
     const cast = Array.isArray(source.enemies) ? source.enemies : source.npcs
-    return {
+    const world = {
         name: cleanName(source.name, fallback.name),
         biome,
         palette: paletteOf(source.palette, fallback.palette),
@@ -446,12 +485,18 @@ function sanitizeWorld(raw) {
         equipables: goods.equipables,
         pickups: goods.pickups,
     }
+    const landmarks = sanitizeLandmarks(source.landmarks)
+    const gems = sanitizeGems(source.gems)
+    if (landmarks != null) world.landmarks = landmarks
+    if (gems != null) world.gems = gems
+    if (typeof source.seed === 'number' && Number.isFinite(source.seed)) world.seed = source.seed >>> 0
+    return world
 }
 
 function seededWorld(idea) {
-    const base = practiceWorldFor(idea)
-    const extra = generateContent(String(idea || 'meadow'))
-    return sanitizeWorld(Object.assign({}, base, extra))
+    // Loaded lazily so this file and worldgen.js can share sanitizeWorld.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('./worldgen').generateWorld(idea)
 }
 
 function acceptGenerated(raw, seed) {
@@ -781,10 +826,25 @@ function tooClose(circles, x, z, gap) {
     return false
 }
 
+function nearLandmark(x, z, landmarks) {
+    if (!Array.isArray(landmarks)) return false
+    for (let i = 0; i < landmarks.length; i++) {
+        const dx = x - landmarks[i].x
+        const dz = z - landmarks[i].z
+        if (dx * dx + dz * dz < 4) return true
+    }
+    return false
+}
+
 function buildPlacements(spec) {
     const world = sanitizeWorld(spec)
     const rand = mulberry32(placementSeed(world) || 1)
     const occupied = [{ x: 0, z: 0, r: 2.6 }]
+    const landmarks = Array.isArray(world.landmarks) ? world.landmarks : []
+    for (let i = 0; i < landmarks.length; i++) {
+        // tooClose reach is gap + r * 0.35, so this circle keeps every prop at least 2 m out.
+        occupied.push({ x: landmarks[i].x, z: landmarks[i].z, r: 2 / 0.35 })
+    }
     const out = []
     const groups = world.props.map(function (item) {
         return { asset: item.asset, scale: item.scale, left: item.count }
@@ -799,6 +859,7 @@ function buildPlacements(spec) {
             }
         }
         if (group == null) continue
+        if (nearLandmark(hero.x, hero.z, landmarks)) continue
         group.left -= 1
         out.push({ asset: group.asset, x: round3(hero.x), z: round3(hero.z), yaw: round3(hero.yaw), scale: group.scale })
         occupied.push({ x: hero.x, z: hero.z, r: ASSET_INFO[group.asset].gap })

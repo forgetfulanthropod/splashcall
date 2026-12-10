@@ -77,6 +77,7 @@ export type CombatKit = {
 
 export type WorldEvent =
     | { type: 'pickup', id: string }
+    | { type: 'gem', id: string, value: number }
     | { type: 'talk', name: string, line: string }
     | { type: 'mood', name: string, line: string }
 
@@ -102,6 +103,7 @@ export type MountOptions = {
     onEvent?: (event: WorldEvent) => boolean | void
     kit?: CombatKit
     art?: { enemy?: string, weapon?: string } | null
+    collectedGems?: string[]
 }
 
 export type OccluderFade = {
@@ -129,6 +131,11 @@ export type WorldHandle = {
     frameGem: (id?: string) => boolean
     frameReport: () => FrameReport
     livingGems: () => { id: string, item: string, alive: boolean, visible: boolean }[]
+    pickups: () => { id: string, item: string, alive: boolean, visible: boolean }[]
+    gems: () => { total: number, spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] }
+    landmarks: () => { id: string, kind: string, x: number, z: number }[]
+    presented: () => number
+    seed: () => number
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -162,6 +169,7 @@ export function mountWorld(
         ? { onReady: onReadyOrOptions }
         : (onReadyOrOptions == null ? {} : onReadyOrOptions)
     const spec: WorldSpec = options.spec == null ? practiceWorlds()[0] : options.spec
+    const mountedSeed = typeof spec.seed === 'number' ? spec.seed : 0
     const onReady = options.onReady == null ? (): void => undefined : options.onReady
     const placements = options.placements == null
         ? buildPlacements(spec)
@@ -300,6 +308,15 @@ export function mountWorld(
     for (let i = 0; i < pickupList.length; i++) {
         spawnPickup(pickupList[i].item, pickupList[i].x, pickupList[i].z)
     }
+    const gems: Gem[] = []
+    const gemList = Array.isArray(spec.gems) ? spec.gems : []
+    const collectedGems = Array.isArray(options.collectedGems) ? options.collectedGems : []
+    for (let i = 0; i < gemList.length; i++) {
+        spawnGem(gemList[i], collectedGems.indexOf(gemList[i].id) >= 0)
+    }
+    const landmarkList = Array.isArray(spec.landmarks) ? spec.landmarks : []
+    const landmarks: { id: string, kind: string, x: number, z: number }[] = []
+    for (let i = 0; i < landmarkList.length; i++) spawnLandmark(landmarkList[i])
 
     loader.load(assetUrl('props.glb'), (gltf) => {
         if (disposed) return
@@ -364,12 +381,14 @@ export function mountWorld(
     const observer = new ResizeObserver(resize)
     observer.observe(canvas)
 
+    let presented = 0
     function frame(): void {
         raf = requestAnimationFrame(frame)
         if (document.hidden) return
         const dt = Math.min(0.05, clock.getDelta())
         step(dt)
         renderer.render(scene, camera)
+        presented += 1
     }
     raf = requestAnimationFrame(frame)
 
@@ -482,6 +501,7 @@ export function mountWorld(
         }
         localMixer?.update(dt)
         bobPickups(dt)
+        collectGemsUnderfoot()
         stepCombat(dt)
         placeCamera(dt)
         sun.position.set(pos.x + 14, pos.y + 22, pos.z + 8)
@@ -1352,6 +1372,97 @@ export function mountWorld(
         return '#3ddc6a'
     }
 
+    function listPickups(): { id: string, item: string, alive: boolean, visible: boolean }[] {
+        const out: { id: string, item: string, alive: boolean, visible: boolean }[] = []
+        for (let i = 0; i < pickups.length; i++) {
+            out.push({
+                id: 'p' + i,
+                item: pickups[i].item,
+                alive: pickups[i].alive,
+                visible: pickups[i].mesh.visible,
+            })
+        }
+        return out
+    }
+
+    function standBeside(x: number, z: number, dist: number): void {
+        let px = x
+        let pz = z + dist
+        for (let i = 0; i < 8; i++) {
+            const ang = Math.PI * 2 * i / 8
+            const tx = x + Math.sin(ang) * dist
+            const tz = z + Math.cos(ang) * dist
+            const mx = (tx + x) / 2
+            const mz = (tz + z) / 2
+            if (canStand(tx, tz) && canStand(mx, mz)) {
+                px = tx
+                pz = tz
+                break
+            }
+        }
+        pos.x = px
+        pos.z = pz
+        pos.y = heightAt(px, pz)
+        localRoot.position.set(pos.x, pos.y, pos.z)
+        facing = Math.atan2(x - pos.x, z - pos.z)
+        localRoot.rotation.y = facing
+        camYaw = facing + Math.PI
+        camPitch = 0.5
+        snapCam = true
+    }
+
+    function gemRadius(value: number): number {
+        if (value >= 5) return 0.3
+        if (value >= 3) return 0.24
+        return 0.18
+    }
+
+    function spawnGem(gem: { id: string, x: number, z: number, value: number }, collected: boolean): void {
+        const mesh = new THREE.Mesh(
+            new THREE.OctahedronGeometry(gemRadius(gem.value), 0),
+            new THREE.MeshStandardMaterial({
+                color: '#2fc6d6',
+                emissive: '#2fc6d6',
+                emissiveIntensity: 0.35,
+                roughness: 0.3,
+                metalness: 0.04,
+            })
+        )
+        mesh.castShadow = true
+        mesh.visible = !collected
+        mesh.position.set(gem.x, heightAt(gem.x, gem.z) + 0.55, gem.z)
+        scene.add(mesh)
+        const value = gem.value >= 5 ? 5 : gem.value >= 3 ? 3 : 1
+        gems.push({
+            id: gem.id,
+            x: gem.x,
+            z: gem.z,
+            value,
+            phase: gems.length * 0.7,
+            alive: !collected,
+            mesh,
+        })
+    }
+
+    function spawnLandmark(mark: { id: string, kind: string, x: number, z: number, r: number }): void {
+        const color = landmarkColor(mark.kind)
+        const pad = new THREE.Mesh(
+            new THREE.CylinderGeometry(Math.max(1.5, mark.r), Math.max(1.5, mark.r), 0.08, 6),
+            new THREE.MeshStandardMaterial({ color, roughness: 0.86, metalness: 0 })
+        )
+        pad.position.set(mark.x, heightAt(mark.x, mark.z) + 0.04, mark.z)
+        pad.receiveShadow = true
+        scene.add(pad)
+        const post = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.16, 0.28, 2.6, 5),
+            new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0 })
+        )
+        post.position.set(mark.x, heightAt(mark.x, mark.z) + 1.3, mark.z)
+        post.castShadow = true
+        scene.add(post)
+        landmarks.push({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z })
+    }
+
     function spawnPickup(itemId: string, x: number, z: number): void {
         const mesh = new THREE.Mesh(
             new THREE.OctahedronGeometry(0.22, 0),
@@ -1371,9 +1482,34 @@ export function mountWorld(
             pickup.mesh.position.set(pickup.x, y, pickup.z)
             pickup.mesh.rotation.y += dt * 1.4
         }
+        for (let i = 0; i < gems.length; i++) {
+            const gem = gems[i]
+            if (!gem.alive) continue
+            const y = heightAt(gem.x, gem.z) + 0.55 + Math.sin(clock.elapsedTime * 3 + gem.phase) * 0.08
+            gem.mesh.position.set(gem.x, y, gem.z)
+            gem.mesh.rotation.y += dt * 1.6
+        }
     }
 
-    function nearest(): { pickup: Pickup | null, pickupDist: number, npc: Enemy | null, npcDist: number } {
+    function nearest(): {
+        gem: Gem | null
+        gemDist: number
+        pickup: Pickup | null
+        pickupDist: number
+        npc: Enemy | null
+        npcDist: number
+    } {
+        let gem: Gem | null = null
+        let gemDist = 1.75
+        for (let i = 0; i < gems.length; i++) {
+            const candidate = gems[i]
+            if (!candidate.alive) continue
+            const dist = Math.hypot(candidate.x - pos.x, candidate.z - pos.z)
+            if (dist < gemDist) {
+                gemDist = dist
+                gem = candidate
+            }
+        }
         let pickup: Pickup | null = null
         let pickupDist = 1.75
         for (let i = 0; i < pickups.length; i++) {
@@ -1397,11 +1533,34 @@ export function mountWorld(
                 npc = enemy
             }
         }
-        return { pickup, pickupDist, npc, npcDist }
+        return { gem, gemDist, pickup, pickupDist, npc, npcDist }
+    }
+
+    function takeGem(gem: Gem): boolean {
+        const accepted = options.onEvent == null
+            ? true
+            : options.onEvent({ type: 'gem', id: gem.id, value: gem.value }) !== false
+        if (!accepted) return false
+        gem.alive = false
+        gem.mesh.visible = false
+        return true
+    }
+
+    function collectGemsUnderfoot(): void {
+        for (let i = 0; i < gems.length; i++) {
+            const gem = gems[i]
+            if (!gem.alive) continue
+            if (Math.hypot(gem.x - pos.x, gem.z - pos.z) > 0.6) continue
+            takeGem(gem)
+        }
     }
 
     function tryInteract(): void {
         const near = nearest()
+        if (near.gem != null) {
+            takeGem(near.gem)
+            return
+        }
         if (near.pickup != null && (near.npc == null || near.pickupDist <= near.npcDist)) {
             const accepted = options.onEvent == null
                 ? true
@@ -1432,7 +1591,9 @@ export function mountWorld(
         }
         const near = nearest()
         let nearby = ''
-        if (near.pickup != null && (near.npc == null || near.pickupDist <= near.npcDist)) {
+        if (near.gem != null) {
+            nearby = 'Take ◆ Gem'
+        } else if (near.pickup != null && (near.npc == null || near.pickupDist <= near.npcDist)) {
             nearby = 'Take ' + itemLabel(near.pickup.item)
         } else if (near.npc != null) {
             nearby = 'Talk to ' + near.npc.name
@@ -1492,6 +1653,18 @@ export function mountWorld(
             return readFrameReport()
         },
         frameGem(id?: string): boolean {
+            if (typeof id === 'string' && id.charAt(0) === 'g') {
+                let gem: Gem | null = null
+                for (let i = 0; i < gems.length; i++) {
+                    if (gems[i].id === id && gems[i].alive) {
+                        gem = gems[i]
+                        break
+                    }
+                }
+                if (gem == null) return false
+                standBeside(gem.x, gem.z, 1.05)
+                return true
+            }
             let index = -1
             if (typeof id === 'string' && id.charAt(0) === 'p') {
                 const parsed = Number(id.slice(1))
@@ -1518,17 +1691,33 @@ export function mountWorld(
             snapCam = true
             return true
         },
+        pickups(): { id: string, item: string, alive: boolean, visible: boolean }[] {
+            return listPickups()
+        },
         livingGems(): { id: string, item: string, alive: boolean, visible: boolean }[] {
-            const out: { id: string, item: string, alive: boolean, visible: boolean }[] = []
-            for (let i = 0; i < pickups.length; i++) {
-                out.push({
-                    id: 'p' + i,
-                    item: pickups[i].item,
-                    alive: pickups[i].alive,
-                    visible: pickups[i].mesh.visible,
+            return listPickups()
+        },
+        gems(): { total: number, spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] } {
+            const spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] = []
+            for (let i = 0; i < gems.length; i++) {
+                spawns.push({
+                    id: gems[i].id,
+                    x: gems[i].x,
+                    z: gems[i].z,
+                    value: gems[i].value,
+                    alive: gems[i].alive,
                 })
             }
-            return out
+            return { total: spawns.length, spawns }
+        },
+        landmarks(): { id: string, kind: string, x: number, z: number }[] {
+            return landmarks.map(mark => ({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z }))
+        },
+        presented(): number {
+            return presented
+        },
+        seed(): number {
+            return mountedSeed
         },
         frameTalk(): boolean {
             let npc: Enemy | null = null
@@ -1560,6 +1749,16 @@ export function mountWorld(
             if (remoteRoot.children.length > 0) remoteRoot.visible = true
         },
     }
+}
+
+type Gem = {
+    id: string
+    x: number
+    z: number
+    value: number
+    phase: number
+    alive: boolean
+    mesh: THREE.Mesh
 }
 
 type Pickup = {
@@ -2045,6 +2244,16 @@ function disposeOnce(seen: Set<unknown>, resource: { dispose?: () => void }): vo
     if (resource == null || resource.dispose == null || seen.has(resource)) return
     seen.add(resource)
     resource.dispose()
+}
+
+function landmarkColor(kind: string): string {
+    if (kind === 'pond' || kind === 'dock') return '#3a78e0'
+    if (kind === 'grove') return '#2f7a45'
+    if (kind === 'well' || kind === 'shrine') return '#e2a92e'
+    if (kind === 'ruin' || kind === 'rock') return '#8d9a94'
+    if (kind === 'camp') return '#c44830'
+    if (kind === 'bridge') return '#8a5a32'
+    return '#d7dde6'
 }
 
 function assetUrl(file: string): string {

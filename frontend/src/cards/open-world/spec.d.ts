@@ -82,6 +82,19 @@ export type EquipSpec = {
 
 export type PickupSpec = { item: string, x: number, z: number }
 
+export type LandmarkKind = 'grove' | 'pond' | 'rock' | 'ruin' | 'well' | 'camp' | 'shrine' | 'dock' | 'bridge'
+
+export type Landmark = {
+    id: string
+    name: string
+    kind: LandmarkKind
+    x: number
+    z: number
+    r: number
+}
+
+export type GemSpawn = { id: string, x: number, z: number, value: 1 | 3 | 5 }
+
 export type WorldSpec = {
     name: string
     biome: Biome
@@ -95,6 +108,9 @@ export type WorldSpec = {
     items: ItemSpec[]
     equipables: EquipSpec[]
     pickups: PickupSpec[]
+    landmarks?: Landmark[]
+    gems?: GemSpawn[]
+    seed?: number
 }
 
 export type Placement = {
