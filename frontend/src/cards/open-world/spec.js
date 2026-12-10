@@ -499,7 +499,98 @@ function sanitizeWorld(raw) {
     if (gems != null) world.gems = gems
     if (npcs != null) world.npcs = npcs
     if (typeof source.seed === 'number' && Number.isFinite(source.seed)) world.seed = source.seed >>> 0
+    const dressing = sanitizeDressing(source.dressing)
+    if (dressing != null) world.dressing = dressing
     return world
+}
+
+const DRESS_KITS = ['meadow', 'village', 'bazaar']
+const DRESS_KINDS = ['hut', 'dock', 'stall', 'tuft']
+
+function sanitizeDressing(raw) {
+    if (raw == null || typeof raw !== 'object') return null
+    const kits = []
+    const sourceKits = Array.isArray(raw.kits) ? raw.kits : []
+    for (let i = 0; i < sourceKits.length && kits.length < 3; i++) {
+        if (DRESS_KITS.indexOf(sourceKits[i]) < 0) continue
+        if (kits.indexOf(sourceKits[i]) >= 0) continue
+        kits.push(sourceKits[i])
+    }
+    if (kits.length === 0) return null
+    const fog = sanitizeDressFog(raw.fog)
+    const palette = sanitizeDressPalette(raw.palette)
+    const sky = sanitizeDressSky(raw.sky)
+    if (fog == null || palette == null || sky == null) return null
+    return {
+        kits: kits,
+        fog: fog,
+        palette: palette,
+        sky: sky,
+        props: sanitizeDressProps(raw.props),
+    }
+}
+
+function sanitizeDressFog(raw) {
+    if (raw == null || typeof raw !== 'object') return null
+    const color = cssColor(raw.color, '')
+    if (color.length === 0) return null
+    const near = round3(clamp(raw.near, 1, 80, 36))
+    const far = round3(clamp(raw.far, near + 4, 160, 92))
+    return {
+        color: color,
+        near: near,
+        far: far,
+        density: round3(clamp(raw.density, 0.2, 12, 1)),
+    }
+}
+
+function sanitizeDressPalette(raw) {
+    if (raw == null || typeof raw !== 'object') return null
+    const ground = cssColor(raw.ground, '')
+    const foliage = cssColor(raw.foliage, '')
+    const sky = cssColor(raw.sky, '')
+    const rock = cssColor(raw.rock, '')
+    const fog = cssColor(raw.fog, '')
+    if (ground.length === 0 || foliage.length === 0 || sky.length === 0 || rock.length === 0 || fog.length === 0) return null
+    return { ground: ground, foliage: foliage, sky: sky, rock: rock, fog: fog }
+}
+
+function sanitizeDressSky(raw) {
+    if (raw == null || typeof raw !== 'object') return null
+    const top = cssColor(raw.top, '')
+    const horizon = cssColor(raw.horizon, '')
+    const ground = cssColor(raw.ground, '')
+    if (top.length === 0 || horizon.length === 0 || ground.length === 0) return null
+    return { top: top, horizon: horizon, ground: ground }
+}
+
+function sanitizeDressProps(raw) {
+    const source = Array.isArray(raw) ? raw : []
+    const props = []
+    const seen = {}
+    for (let i = 0; i < source.length && props.length < 16; i++) {
+        const item = source[i]
+        if (item == null || typeof item !== 'object') continue
+        if (DRESS_KINDS.indexOf(item.kind) < 0) continue
+        const id = String(item.id == null ? '' : item.id).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 16)
+        if (id.length === 0 || seen[id] === true) continue
+        const color = cssColor(item.color, '')
+        const accent = cssColor(item.accent, '')
+        if (color.length === 0 || accent.length === 0) continue
+        seen[id] = true
+        props.push({
+            id: id,
+            kind: item.kind,
+            x: round3(clamp(item.x, -22, 22, 0)),
+            z: round3(clamp(item.z, -22, 22, 0)),
+            yaw: round3(clamp(item.yaw, -6.3, 6.3, 0)),
+            scale: round3(clamp(item.scale, 0.6, 1.8, 1)),
+            collide: round3(clamp(item.collide, 0.2, 3, 0.8)),
+            color: color,
+            accent: accent,
+        })
+    }
+    return props
 }
 
 function seededWorld(idea) {

@@ -1,3 +1,4 @@
+import { Dressing } from './biome'
 import { NpcSpec } from './npc'
 
 export const TEXTURE_SIZE: number
@@ -115,6 +116,7 @@ export type WorldSpec = {
     gems?: GemSpawn[]
     npcs?: NpcSpec[]
     seed?: number
+    dressing?: Dressing
 }
 
 export type Placement = {

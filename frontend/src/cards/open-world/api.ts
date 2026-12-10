@@ -2,7 +2,7 @@ import { imagineWorldApiUrl } from '../../environment'
 import { offlineNotice } from './game'
 import { acceptArt, WorldArt } from './paint'
 import { acceptGenerated, WorldSpec } from './spec'
-import { generateWorld } from './worldgen'
+import { applyDressing, generateWorld } from './worldgen'
 
 export type ImagineWorldResult = {
     world: WorldSpec
@@ -79,5 +79,5 @@ export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
             notice: offlineNotice(200, ''),
         }
     }
-    return { world: accepted.world, mock, offline: false, art }
+    return { world: applyDressing(accepted.world, idea), mock, offline: false, art }
 }

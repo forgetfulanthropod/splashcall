@@ -458,6 +458,7 @@ export default function OpenWorld(): JSX.Element {
             landmarks: (): { id: string, kind: string, x: number, z: number }[] => (
                 worldRef.current == null ? [] : worldRef.current.landmarks()
             ),
+            biome: () => (worldRef.current == null ? null : worldRef.current.biome()),
             presented: (): number => (worldRef.current == null ? 0 : worldRef.current.presented()),
             seed: (): number => (worldRef.current == null ? 0 : worldRef.current.seed()),
             dialogueMin: (): number | null => {
