@@ -9,6 +9,7 @@ const {
     speakLine,
     startTurn,
 } = require('../src/cards/open-world/dialogue')
+const { generateWorld } = require('../src/cards/open-world/worldgen')
 
 const SLOTS = {
     landmark: 'Willow grove',
@@ -114,4 +115,22 @@ test('a turn offers two or three replies plus Bye, and Bye closes', function () 
     assert.equal(next.turn, 1)
     assert.equal(lintLine(next.line, 'keeper'), '')
     assert.equal(next.line, speakLine(npc, turn.choices[0].ref, ctx.seed, 1, Object.assign({}, ctx, { turn: 1, topic: turn.choices[0].ref })))
+})
+
+test('opening lines do not repeat inside one world across 300 seeds', function () {
+    for (let n = 0; n < 300; n++) {
+        const world = generateWorld('greeting walk ' + n)
+        const seen = {}
+        const people = world.npcs
+        for (let i = 0; i < people.length; i++) {
+            const npc = Object.assign({}, people[i], { index: i })
+            const line = speakLine(npc, 'greeting', world.seed, 0, {
+                landmark: 'Willow grove',
+                place: 'Willow grove',
+                name: npc.name,
+            })
+            assert.equal(seen[line], undefined, world.name + ' ' + line)
+            seen[line] = npc.id
+        }
+    }
 })

@@ -601,7 +601,10 @@ export function mountWorld(
             camLook.lerp(talkLook, blend)
         }
         resolveOcclusion(camLook)
-        if (snapCam) {
+        // The talk pose already eases over 300 ms. The follow glide would
+        // keep chasing that pose for another second, so snap while it runs.
+        const easingTalk = talkStamp > 0 && performance.now() - talkStamp < 400
+        if (snapCam || easingTalk) {
             camera.position.copy(desiredCam)
             snapCam = false
         } else {
@@ -1042,6 +1045,18 @@ export function mountWorld(
         })
     }
 
+    // A peaceful person you are facing, or the one framed for talk, waits
+    // instead of wandering out of a swing.
+    function heldForPlayer(enemy: Enemy, dist: number): boolean {
+        if (enemy.mood === 'aggro' || enemy.mood === 'provoked') return false
+        if (!(dist <= 3) || dist < 0.05) return false
+        const dx = enemy.x - pos.x
+        const dz = enemy.z - pos.z
+        const fx = Math.sin(facing)
+        const fz = Math.cos(facing)
+        return (dx / dist) * fx + (dz / dist) * fz >= Math.cos(Math.PI / 6)
+    }
+
     function stepEnemy(enemy: Enemy, dt: number, index: number): void {
         if (!enemy.alive) {
             if (enemy.dying > 0) {
@@ -1103,10 +1118,11 @@ export function mountWorld(
         } else if (enemy.mood === 'provoked') {
             enemy.yaw = Math.atan2(dx, dz)
             enemy.windup = Math.max(enemy.windup, 0.16)
-        } else if (enemy === talkEnemy) {
+        } else if (enemy === talkEnemy || heldForPlayer(enemy, dist)) {
             enemy.goalX = enemy.x
             enemy.goalZ = enemy.z
             enemy.goalT = 30
+            enemy.yaw = Math.atan2(dx, dz)
         } else {
             if (enemy.goalT <= 0) {
                 const ang = Math.random() * Math.PI * 2
@@ -2622,11 +2638,11 @@ function disposeOnce(seen: Set<unknown>, resource: { dispose?: () => void }): vo
 
 function landmarkStyle(kind: string): { fill: string, rim: string, water: boolean } {
     if (kind === 'pond' || kind === 'dock') return { fill: '#0b3e52', rim: '#041820', water: true }
-    if (kind === 'grove') return { fill: '#314a36', rim: '#1b2820', water: false }
-    if (kind === 'well' || kind === 'shrine') return { fill: '#5c4e34', rim: '#2e2818', water: false }
-    if (kind === 'camp') return { fill: '#5a382e', rim: '#2c1c18', water: false }
-    if (kind === 'bridge') return { fill: '#4e3c2e', rim: '#261910', water: false }
-    return { fill: '#4a453c', rim: '#241f1a', water: false }
+    if (kind === 'grove') return { fill: '#1e2822', rim: '#101612', water: false }
+    if (kind === 'well' || kind === 'shrine') return { fill: '#26221c', rim: '#12100c', water: false }
+    if (kind === 'camp') return { fill: '#241c18', rim: '#100c0a', water: false }
+    if (kind === 'bridge') return { fill: '#221c16', rim: '#100c08', water: false }
+    return { fill: '#201e1a', rim: '#0e0c0a', water: false }
 }
 
 function assetUrl(file: string): string {

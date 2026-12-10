@@ -190,7 +190,7 @@ export default function OpenWorld(): JSX.Element {
                     return true
                 }
                 if (event.type === 'talk') {
-                    const npc = resolveNpc(specRef.current, event.npcId, event.name)
+                    const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, event.npcId, event.name))
                     const opened = startTurn(npc, talkContext(specRef.current, npc, 0, 'greeting'))
                     setHint(false)
                     worldRef.current?.focusSpeaker(npc.id)
@@ -355,7 +355,7 @@ export default function OpenWorld(): JSX.Element {
     chooseRef.current = (index: number): void => {
         const current = dialogueRef.current
         if (current == null) return
-        const npc = resolveNpc(specRef.current, current.npcId, current.name)
+        const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, current.npcId, current.name))
         const next = chooseLine(npc, talkContext(specRef.current, npc, current.turn, current.topic), index)
         if (next.closed) {
             closeDialogue()
@@ -979,6 +979,18 @@ function panelStyle(rect: { left: number, bottom: number, width: number, height:
 
 function currentName(dialogue: Dialogue | null): string {
     return dialogue == null ? '' : dialogue.name
+}
+
+function withCastIndex(spec: WorldSpec, npc: NpcSpec): NpcSpec {
+    const list = spec.npcs == null ? [] : spec.npcs
+    let index = 0
+    for (let i = 0; i < list.length; i++) {
+        if (list[i].id === npc.id) {
+            index = i
+            break
+        }
+    }
+    return Object.assign({}, npc, { index: index })
 }
 
 function resolveNpc(spec: WorldSpec, npcId: string, name: string): NpcSpec {
