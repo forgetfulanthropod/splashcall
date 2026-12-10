@@ -1,3 +1,5 @@
+import { NpcSpec } from './npc'
+
 export const TEXTURE_SIZE: number
 export const MAX_ENEMIES: number
 export const PROP_ASSETS: readonly string[]
@@ -64,6 +66,7 @@ export type EnemySpec = {
     group: string
     dialogue: string[]
     loot: string
+    npcId?: string
     x?: number
     z?: number
 }
@@ -110,6 +113,7 @@ export type WorldSpec = {
     pickups: PickupSpec[]
     landmarks?: Landmark[]
     gems?: GemSpawn[]
+    npcs?: NpcSpec[]
     seed?: number
 }
 

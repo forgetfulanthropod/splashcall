@@ -165,6 +165,32 @@ function speakerFar(radar, name) {
     return seen
 }
 
+// Phone sheet sits above the Mic row and clear of the 112px gutter.
+// Desktop sits in the hint band, at most 640 wide.
+function dialogueRect(viewportWidth, viewportHeight, touch) {
+    const vw = Number(viewportWidth) || 0
+    const vh = Number(viewportHeight) || 0
+    if (touch === true) {
+        const left = PHONE_BAG_LEFT
+        const width = Math.max(0, vw - BAG_GUTTER - left)
+        const room = vh - PHONE_BAG_BOTTOM - 64
+        const height = Math.min(320, Math.max(TOUCH_MIN * 4, room))
+        return box(left, PHONE_BAG_BOTTOM, width, Math.max(TOUCH_MIN, height))
+    }
+    const band = hintRect(vw)
+    const width = Math.min(HINT_MAX, band.width)
+    const left = band.left + Math.max(0, band.width - width) / 2
+    const room = vh - DESKTOP_BAG_BOTTOM - 80
+    const height = Math.min(320, Math.max(TOUCH_MIN * 4, room))
+    return box(left, DESKTOP_BAG_BOTTOM, width, Math.max(TOUCH_MIN, height))
+}
+
+// The panel closes once the player has walked 4m, or the speaker is that far on the radar.
+function panelOutOfReach(x0, z0, x1, z1, radar, name) {
+    if (movedAway(x0, z0, x1, z1)) return true
+    return speakerFar(radar, name)
+}
+
 function hintRect(viewportWidth) {
     const room = Math.max(0, viewportWidth - HINT_LEFT - HINT_RIGHT)
     const width = Math.min(HINT_MAX, room)
@@ -230,6 +256,8 @@ module.exports = {
     joystickRect,
     bagRect,
     hintRect,
+    dialogueRect,
+    panelOutOfReach,
     anyOverlap,
     showTalkCue,
     dialogueMs,

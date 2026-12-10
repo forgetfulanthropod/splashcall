@@ -22,6 +22,15 @@ export function dialogueMs(line: string): number
 export function dialogueCanClose(elapsedMs: number, line: string): boolean
 export function movedAway(x0: number, z0: number, x1: number, z1: number): boolean
 export function speakerFar(radar: string, name: string): boolean
+export function dialogueRect(viewportWidth: number, viewportHeight: number, touch: boolean): {
+    left: number
+    bottom: number
+    width: number
+    height: number
+    right: number
+    top: number
+}
+export function panelOutOfReach(x0: number, z0: number, x1: number, z1: number, radar: string, name: string): boolean
 export const HINT_LEFT: number
 export const HINT_RIGHT: number
 export const HINT_MAX: number

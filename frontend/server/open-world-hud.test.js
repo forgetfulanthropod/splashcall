@@ -32,8 +32,10 @@ const {
     speakerFar,
     chromeButtons,
     desktopActions,
+    dialogueRect,
     hintRect,
     joystickRect,
+    panelOutOfReach,
     phoneActions,
 } = require('../src/cards/open-world/layout')
 
@@ -120,6 +122,33 @@ test('dialogue stays readable and closes once the speaker is out of reach', func
     assert.equal(movedAway(0, 0, 3.9, 0), false)
     assert.equal(movedAway(1, 2, 1, 6), true)
     assert.equal(movedAway(0, 0, 2.9, 2.9), true)
+})
+
+test('dialogueRect clears the gutter, the Mic row, and the action grid', function () {
+    for (const width of [360, 390, 430]) {
+        const rect = dialogueRect(width, 844, true)
+        assert.equal(rect.left, 12)
+        assert.ok(rect.width > 0)
+        assert.ok(rect.right <= width - BAG_GUTTER)
+        assert.equal(rect.bottom, 240)
+        assert.ok(rect.height >= TOUCH_MIN)
+        assert.equal(anyOverlap([rect], phoneActions()), false)
+        assert.equal(anyOverlap([rect], chromeButtons(true, WIDE_CHROME)), false)
+    }
+    const desk = dialogueRect(1280, 800, false)
+    assert.ok(desk.width <= 640)
+    assert.ok(desk.width > 0)
+    assert.ok(desk.right <= 1280 - BAG_GUTTER)
+    assert.equal(anyOverlap([desk], desktopActions()), false)
+    assert.equal(anyOverlap([desk], chromeButtons(false, WIDE_CHROME)), false)
+})
+
+test('walking more than 4 m, or a far speaker, closes the dialogue panel', function () {
+    assert.equal(panelOutOfReach(0, 0, 3.9, 0, 'Lina:peaceful:2', 'Lina'), false)
+    assert.equal(panelOutOfReach(0, 0, 4, 0, 'Lina:peaceful:1', 'Lina'), true)
+    assert.equal(panelOutOfReach(1, 2, 1, 2, 'Lina:peaceful:4 Bram:peaceful:1', 'Lina'), true)
+    assert.equal(panelOutOfReach(1, 2, 1, 2, 'Lina:peaceful:5 Lina:peaceful:2', 'Lina'), false)
+    assert.equal(panelOutOfReach(0, 0, 0, 0, '', 'Lina'), false)
 })
 
 test('the talk pill hides while a dialogue line is open and returns when it closes', function () {

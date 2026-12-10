@@ -1,10 +1,11 @@
 /**
- * Offline world, version 0: the seeded practice world, plus landmarks and gems.
- * Later phases add the cast, quests, and gear on the same forks.
+ * Offline world: the seeded practice world, plus landmarks, gems, and a cast.
+ * Quests and gear stay on later forks so this one does not reshuffle them.
  */
 
 const { generateContent } = require('./game')
 const { placeGems } = require('./gems')
+const { generateCast, practicePersonas, toEnemySpec } = require('./npc')
 const { fork, worldSeed } = require('./rng')
 const { buildPlacements, practiceWorldFor, sanitizeWorld } = require('./spec')
 
@@ -120,20 +121,56 @@ function offlineBase(idea) {
     return sanitizeWorld(Object.assign({}, base, extra))
 }
 
+function castReady(spec) {
+    return Array.isArray(spec.npcs) && spec.npcs.length >= 4
+}
+
+function stampNpcIds(enemies, npcs) {
+    return enemies.map(function (enemy, index) {
+        const copy = Object.assign({}, enemy)
+        let persona = null
+        for (let i = 0; i < npcs.length; i++) {
+            if (npcs[i].name === enemy.name) {
+                persona = npcs[i]
+                break
+            }
+        }
+        if (persona == null) persona = npcs[index]
+        if (persona != null) copy.npcId = persona.id
+        return copy
+    })
+}
+
 function decorateWorld(spec, seed) {
     const clean = sanitizeWorld(spec)
     const numeric = Number(seed)
     const stable = (Number.isFinite(numeric) ? numeric : 1) >>> 0 || 1
     if (Array.isArray(clean.gems) && clean.gems.length >= 8
         && Array.isArray(clean.landmarks) && clean.landmarks.length >= 2
-        && clean.seed === stable) {
+        && clean.seed === stable
+        && castReady(clean)) {
         return clean
     }
-    const landmarks = placeLandmarks(clean, fork(stable, 'landmarks'))
+    const landmarks = Array.isArray(clean.landmarks) && clean.landmarks.length >= 2
+        ? clean.landmarks
+        : placeLandmarks(clean, fork(stable, 'landmarks'))
     const marked = sanitizeWorld(Object.assign({}, clean, { landmarks: landmarks, seed: stable }))
     const placements = buildPlacements(marked)
-    const gems = placeGems(marked, fork(stable, 'gems'), placements)
-    return sanitizeWorld(Object.assign({}, marked, { gems: gems, seed: stable }))
+    const gems = Array.isArray(clean.gems) && clean.gems.length >= 8 && clean.seed === stable
+        ? clean.gems
+        : placeGems(marked, fork(stable, 'gems'), placements)
+    const personas = practicePersonas(marked.name, landmarks)
+    const npcs = personas != null ? personas : generateCast(stable, marked.biome, landmarks)
+    const enemies = personas != null
+        ? stampNpcIds(marked.enemies, npcs)
+        : npcs.map(function (npc) { return toEnemySpec(npc, npcs) })
+    return sanitizeWorld(Object.assign({}, marked, {
+        landmarks: landmarks,
+        gems: gems,
+        npcs: npcs,
+        enemies: enemies,
+        seed: stable,
+    }))
 }
 
 function generateWorld(idea) {

@@ -9,11 +9,15 @@
 const { decorateNpc, generateContent, sanitizeGoods } = require('./game')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { hashString, mulberry32 } = require('./rng')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { sanitizeCast } = require('./npc')
 
 const TEXTURE_SIZE = 256
 const MAX_PROP_GROUPS = 6
 const MAX_PROP_INSTANCES = 110
 const MAX_ENEMY_KINDS = 4
+// The model schema still asks for at most 4 kinds. An offline cast may have 6 people.
+const OFFLINE_CAST = 6
 const MAX_ENEMIES = 8
 const MAX_NAME = 28
 
@@ -343,7 +347,7 @@ function sanitizeEnemies(value, ids) {
     const enemies = []
     let bodies = 0
     let characters = 0
-    for (let i = 0; i < source.length && enemies.length < MAX_ENEMY_KINDS; i++) {
+    for (let i = 0; i < source.length && enemies.length < OFFLINE_CAST; i++) {
         const item = source[i]
         if (item == null || typeof item !== 'object') continue
         let model = oneOf(ENEMY_MODELS, item.model, 'procedural')
@@ -358,7 +362,7 @@ function sanitizeEnemies(value, ids) {
         if (count > room) count = room
         bodies += count
         const behavior = oneOf(BEHAVIORS, item.behavior, 'chase')
-        enemies.push(decorateNpc({
+        const enemy = decorateNpc({
             name: cleanName(item.name, model === 'rock' ? 'Golem' : 'Critter'),
             count,
             health: clampInt(item.health, 8, 60, 20),
@@ -368,7 +372,10 @@ function sanitizeEnemies(value, ids) {
             tint: cssColor(item.tint, '#c4523a'),
             scale: round3(clamp(item.scale, 0.65, 1.7, 1)),
             damage: clampInt(item.damage, 3, 14, 6),
-        }, item, ids))
+        }, item, ids)
+        const npcId = sanitizeSlug(item.npcId, 24, '')
+        if (npcId.length > 0) enemy.npcId = npcId
+        enemies.push(enemy)
     }
     if (enemies.length === 0) {
         enemies.push(decorateNpc({
@@ -487,8 +494,10 @@ function sanitizeWorld(raw) {
     }
     const landmarks = sanitizeLandmarks(source.landmarks)
     const gems = sanitizeGems(source.gems)
+    const npcs = sanitizeCast(source.npcs, landmarks)
     if (landmarks != null) world.landmarks = landmarks
     if (gems != null) world.gems = gems
+    if (npcs != null) world.npcs = npcs
     if (typeof source.seed === 'number' && Number.isFinite(source.seed)) world.seed = source.seed >>> 0
     return world
 }
