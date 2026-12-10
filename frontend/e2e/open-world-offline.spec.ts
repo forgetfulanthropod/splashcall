@@ -141,32 +141,51 @@ for (const size of viewports) {
             const expected = generateWorld(IDEA)
             const expectedKey = (expected.gems == null ? [] : expected.gems).map(gem => gem.id + ':' + gem.x + ':' + gem.z + ':' + gem.value).join('|')
             await page.evaluate((seed) => {
-                const host = window as unknown as { __owElapsed?: number, __openWorld?: { gems: () => GemReport, seed: () => number } }
+                const host = window as unknown as {
+                    __owElapsed?: number
+                    __owNotice?: string
+                    __openWorld?: {
+                        gems: () => GemReport
+                        landmarks: () => { id: string }[]
+                        presented: () => number
+                        seed: () => number
+                    }
+                }
                 host.__owElapsed = 0
                 const started = performance.now()
+                const button = document.querySelector('[data-control="imagine"]')
+                if (button instanceof HTMLButtonElement) button.click()
                 const tick = (): void => {
                     const hook = host.__openWorld
-                    if (hook != null && hook.seed() === seed && hook.gems().total >= 8) {
+                    const note = document.querySelector('[data-game-note]')
+                    const text = note == null ? '' : (note.textContent || '').trim()
+                    const box = note instanceof HTMLElement ? note.getBoundingClientRect() : null
+                    const notice = box != null && box.width > 0 && box.height > 0
+                        && (text.indexOf('offline') >= 0 || text.indexOf('credits') >= 0)
+                    const gemsOk = hook != null && hook.seed() === seed && hook.gems().total >= 8
+                    const marksOk = hook != null && hook.landmarks().length >= 2
+                    const painted = hook != null && hook.presented() >= 1
+                    if (notice && gemsOk && marksOk && painted) {
                         host.__owElapsed = performance.now() - started
+                        host.__owNotice = text
                         return
                     }
                     if (performance.now() - started < 8000) requestAnimationFrame(tick)
                 }
-                // Queue ahead of the world's own frame so the clock stops when the
-                // gems exist, before the first full desktop render.
                 requestAnimationFrame(tick)
-                const button = document.querySelector('[data-control="imagine"]')
-                if (button instanceof HTMLButtonElement) button.click()
             }, expected.seed)
             await expect.poll(async () => page.evaluate(() => {
                 const host = window as unknown as { __owElapsed?: number }
                 return host.__owElapsed || 0
             }), { timeout: 8000 }).toBeGreaterThan(0)
             const elapsed = await page.evaluate(() => {
-                const host = window as unknown as { __owElapsed?: number }
-                return host.__owElapsed || 0
+                const host = window as unknown as { __owElapsed?: number, __owNotice?: string }
+                return { ms: host.__owElapsed || 0, notice: host.__owNotice || '' }
             })
-            expect(elapsed).toBeLessThan(1000)
+            console.log('offline-load-ms', size.name, elapsed.ms, elapsed.notice)
+            expect(elapsed.ms).toBeGreaterThan(0)
+            expect(elapsed.notice.length).toBeGreaterThan(0)
+            expect(elapsed.ms).toBeLessThan(1000)
             await expect.poll(async () => page.evaluate((seed) => {
                 const hook = (window as unknown as {
                     __openWorld?: { gems: () => GemReport, seed: () => number }

@@ -373,7 +373,11 @@ export default function OpenWorld(): JSX.Element {
             gems: (): { total: number, spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] } => (
                 worldRef.current == null ? { total: 0, spawns: [] } : worldRef.current.gems()
             ),
-            seed: (): number => (typeof specRef.current.seed === 'number' ? specRef.current.seed : 0),
+            landmarks: (): { id: string, kind: string, x: number, z: number }[] => (
+                worldRef.current == null ? [] : worldRef.current.landmarks()
+            ),
+            presented: (): number => (worldRef.current == null ? 0 : worldRef.current.presented()),
+            seed: (): number => (worldRef.current == null ? 0 : worldRef.current.seed()),
             dialogueMin: (): number | null => {
                 const node = document.querySelector('[data-game-dialogue]')
                 if (node == null) return null

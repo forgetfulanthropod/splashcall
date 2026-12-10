@@ -133,6 +133,9 @@ export type WorldHandle = {
     livingGems: () => { id: string, item: string, alive: boolean, visible: boolean }[]
     pickups: () => { id: string, item: string, alive: boolean, visible: boolean }[]
     gems: () => { total: number, spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] }
+    landmarks: () => { id: string, kind: string, x: number, z: number }[]
+    presented: () => number
+    seed: () => number
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -166,6 +169,7 @@ export function mountWorld(
         ? { onReady: onReadyOrOptions }
         : (onReadyOrOptions == null ? {} : onReadyOrOptions)
     const spec: WorldSpec = options.spec == null ? practiceWorlds()[0] : options.spec
+    const mountedSeed = typeof spec.seed === 'number' ? spec.seed : 0
     const onReady = options.onReady == null ? (): void => undefined : options.onReady
     const placements = options.placements == null
         ? buildPlacements(spec)
@@ -311,6 +315,7 @@ export function mountWorld(
         spawnGem(gemList[i], collectedGems.indexOf(gemList[i].id) >= 0)
     }
     const landmarkList = Array.isArray(spec.landmarks) ? spec.landmarks : []
+    const landmarks: { id: string, kind: string, x: number, z: number }[] = []
     for (let i = 0; i < landmarkList.length; i++) spawnLandmark(landmarkList[i])
 
     loader.load(assetUrl('props.glb'), (gltf) => {
@@ -376,12 +381,14 @@ export function mountWorld(
     const observer = new ResizeObserver(resize)
     observer.observe(canvas)
 
+    let presented = 0
     function frame(): void {
         raf = requestAnimationFrame(frame)
         if (document.hidden) return
         const dt = Math.min(0.05, clock.getDelta())
         step(dt)
         renderer.render(scene, camera)
+        presented += 1
     }
     raf = requestAnimationFrame(frame)
 
@@ -1437,7 +1444,7 @@ export function mountWorld(
         })
     }
 
-    function spawnLandmark(mark: { kind: string, x: number, z: number, r: number }): void {
+    function spawnLandmark(mark: { id: string, kind: string, x: number, z: number, r: number }): void {
         const color = landmarkColor(mark.kind)
         const pad = new THREE.Mesh(
             new THREE.CylinderGeometry(Math.max(1.5, mark.r), Math.max(1.5, mark.r), 0.08, 6),
@@ -1453,6 +1460,7 @@ export function mountWorld(
         post.position.set(mark.x, heightAt(mark.x, mark.z) + 1.3, mark.z)
         post.castShadow = true
         scene.add(post)
+        landmarks.push({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z })
     }
 
     function spawnPickup(itemId: string, x: number, z: number): void {
@@ -1701,6 +1709,15 @@ export function mountWorld(
                 })
             }
             return { total: spawns.length, spawns }
+        },
+        landmarks(): { id: string, kind: string, x: number, z: number }[] {
+            return landmarks.map(mark => ({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z }))
+        },
+        presented(): number {
+            return presented
+        },
+        seed(): number {
+            return mountedSeed
         },
         frameTalk(): boolean {
             let npc: Enemy | null = null
@@ -2244,8 +2261,6 @@ function assetUrl(file: string): string {
 }
 
 function pixelRatioCap(): number {
-    // A 1280-wide software framebuffer was the slow part of Imagine on CI.
-    if ((window.innerWidth || 0) >= 1000) return 1
     const nav = navigator as Navigator & { deviceMemory?: number }
     const mem = nav.deviceMemory
     const cores = navigator.hardwareConcurrency || 8
