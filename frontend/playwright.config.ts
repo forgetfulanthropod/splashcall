@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 
 // Smoke test for the built web app. Run `ESBUILD_NODE_ENV=production ./esbuild.js` first.
 // Pixel-like phone viewport with Chromium's fake microphone so getUserMedia never prompts.
-const port = 3100
+const port = Number(process.env.PW_PORT || 3100)
 
 export default defineConfig({
     testDir: './e2e',
