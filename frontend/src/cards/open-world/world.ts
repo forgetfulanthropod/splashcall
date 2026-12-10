@@ -1119,15 +1119,21 @@ export function mountWorld(
             if (enemy.dying > 0) {
                 enemy.dying -= dt
                 const fall = 1 - Math.max(0, enemy.dying / 2.6)
+                const squash = Math.min(1, fall * 1.5)
                 enemy.root.visible = true
-                enemy.root.scale.setScalar(enemy.scale)
-                enemy.root.rotation.x = Math.min(1.25, fall * 2.6)
-                enemy.root.rotation.z = Math.sin(fall * 9) * (1 - fall) * 1.1
-                enemy.root.position.y = heightAt(enemy.x, enemy.z) + Math.sin(Math.min(1, fall) * Math.PI) * 0.18
+                enemy.root.rotation.x = Math.min(1.2, fall * 2.2)
+                enemy.root.rotation.z = Math.sin(fall * 8) * (1 - fall * 0.4) * 1.05
+                enemy.root.scale.set(
+                    enemy.scale * (1 + squash * 0.18),
+                    enemy.scale * (1 - squash * 0.28),
+                    enemy.scale
+                )
+                const ground = heightAt(enemy.x, enemy.z)
+                enemy.root.position.y = ground + Math.sin(Math.min(1, fall) * Math.PI) * 0.22
                 if (enemy.stars != null) {
                     enemy.stars.visible = true
-                    enemy.stars.position.set(enemy.x, heightAt(enemy.x, enemy.z) + 1.05, enemy.z)
-                    enemy.stars.rotation.y += dt * 5
+                    enemy.stars.position.set(enemy.x, ground + 0.85, enemy.z)
+                    enemy.stars.rotation.y += dt * 6
                 }
                 enemy.bar.visible = false
                 if (enemy.dying <= 0) standBackUp(enemy)
