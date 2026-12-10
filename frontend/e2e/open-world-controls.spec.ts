@@ -63,8 +63,44 @@ function overlaps(a: { left: number, right: number, top: number, bottom: number 
     return a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5
 }
 
+type FrameReport = {
+    distance: number
+    playerHeightRatio: number
+    viewportHeight: number
+    occluders: { opacity: number, transparent: boolean, depthWrite: boolean }[]
+}
+
+async function frameReport(page: Page): Promise<FrameReport | null> {
+    return page.evaluate(() => {
+        const hook = (window as unknown as { __openWorld?: { frameReport?: () => FrameReport } }).__openWorld
+        if (hook == null || hook.frameReport == null) return null
+        return hook.frameReport()
+    })
+}
+
+async function expectFramed(page: Page): Promise<FrameReport> {
+    let latest: FrameReport | null = null
+    await expect.poll(async () => {
+        latest = await frameReport(page)
+        if (latest == null || latest.occluders.length === 0) return false
+        const faded = latest.occluders.every((item) => item.transparent && item.depthWrite === false && item.opacity <= 0.3)
+        return latest.distance >= 2.5 && latest.playerHeightRatio > 0.05 && latest.playerHeightRatio <= 0.35 && faded
+    }, { timeout: STEP_MS }).toBe(true)
+    const report = latest
+    if (report == null) throw new Error('framed report missing')
+    expect(report.distance).toBeGreaterThanOrEqual(2.5)
+    expect(report.playerHeightRatio).toBeLessThanOrEqual(0.35)
+    expect(report.occluders.length).toBeGreaterThan(0)
+    for (const item of report.occluders) {
+        expect(item.opacity).toBeLessThanOrEqual(0.3)
+        expect(item.transparent).toBe(true)
+        expect(item.depthWrite).toBe(false)
+    }
+    return report
+}
+
 test('phone controls stay clear of the Cards label and still receive taps under a faded tree', async ({ page }) => {
-    test.setTimeout(60_000)
+    test.setTimeout(180_000)
     const errors = watchConsole(page)
     await openWorld(page)
     await expect(page.locator('[data-weapon-equipped="0"]')).toBeVisible()
@@ -94,7 +130,7 @@ test('phone controls stay clear of the Cards label and still receive taps under 
         if (size.width === 390) expect(hit.talk!.right).toBeLessThanOrEqual(302.5)
     }
 
-    await page.setViewportSize({ width: 412, height: 915 })
+    await page.setViewportSize({ width: 412, height: 839 })
     const framed = await page.evaluate(() => {
         const canvas = document.querySelector('canvas')
         const hook = (window as unknown as { __openWorld?: { frameTree: () => boolean } }).__openWorld
@@ -108,6 +144,20 @@ test('phone controls stay clear of the Cards label and still receive taps under 
     expect(Number(framed.trees)).toBeGreaterThan(0)
     expect(framed.framed).toBe(true)
     await expect(page.locator('canvas[data-occluded="1"]')).toBeVisible({ timeout: STEP_MS })
+    const pixel = await expectFramed(page)
+    expect(pixel.viewportHeight).toBeGreaterThan(700)
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const desktop = await expectFramed(page)
+    expect(desktop.distance).toBeGreaterThanOrEqual(2.5)
+    expect(desktop.playerHeightRatio).toBeLessThanOrEqual(0.35)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    const phone = await expectFramed(page)
+    expect(phone.distance).toBeGreaterThanOrEqual(2.5)
+    expect(phone.playerHeightRatio).toBeLessThanOrEqual(0.35)
+
+    await page.setViewportSize({ width: 412, height: 915 })
 
     const aimed = await page.evaluate(() => {
         function topControl(selector: string): string | null {
@@ -139,9 +189,39 @@ test('phone controls stay clear of the Cards label and still receive taps under 
         return true
     })
     expect(talked).toBe(true)
-    await expect(page.locator('[data-game-dialogue]')).toBeVisible({ timeout: STEP_MS })
+    const bubble = page.locator('[data-game-dialogue]')
+    await expect(bubble).toBeVisible({ timeout: STEP_MS })
     await expect(page.locator('[data-control="interact"]')).toBeHidden()
     await expect(page.locator('[data-game-nearby]')).toHaveCount(0)
+    const timing = await page.evaluate(() => {
+        const el = document.querySelector('[data-game-dialogue]')
+        const lineNode = el == null ? null : el.querySelector('[data-dialogue-line]')
+        const line = lineNode == null ? '' : (lineNode.textContent || '')
+        const min = el == null ? 0 : Number(el.getAttribute('data-dialogue-min'))
+        const opened = el == null ? 0 : Number(el.getAttribute('data-dialogue-opened'))
+        const hook = (window as unknown as { __openWorld?: { dialogueMin?: () => number | null } }).__openWorld
+        return {
+            line,
+            min,
+            opened,
+            hookMin: hook == null || hook.dialogueMin == null ? null : hook.dialogueMin(),
+        }
+    })
+    expect(timing.line.length).toBeGreaterThan(0)
+    expect(timing.min).toBe(4000 + 60 * timing.line.length)
+    expect(timing.hookMin).toBe(timing.min)
+    await expect.poll(async () => page.evaluate(() => {
+        const el = document.querySelector('[data-game-dialogue]')
+        if (el == null) return 'closed'
+        const opened = Number(el.getAttribute('data-dialogue-opened'))
+        const min = Number(el.getAttribute('data-dialogue-min'))
+        if (!(min > 0) || !(opened > 0)) return 'waiting'
+        return performance.now() - opened >= min ? 'held' : 'waiting'
+    }), { timeout: STEP_MS }).toBe('held')
+    await expect(bubble).toBeVisible()
+    await expect(page.locator('[data-control="interact"]')).toBeHidden()
+    await page.locator('canvas').click({ force: true, position: { x: 24, y: 220 }, timeout: STEP_MS })
+    await expect(bubble).toHaveCount(0)
     await expect(page.locator('[data-control="interact"]')).toBeVisible({ timeout: STEP_MS })
 
     expect(errors).toEqual([])

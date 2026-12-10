@@ -4,6 +4,7 @@ const { SWITCHER_INSET } = require('../src/cards/voice-looper/layout')
 const { jumpPressed } = require('../src/cards/open-world/input')
 const {
     CAM_MIN,
+    CAM_PULL_MIN,
     FADE_OPACITY,
     betweenCamera,
     fadeOpacity,
@@ -22,7 +23,11 @@ const {
     anyOverlap,
     bagRect,
     box,
+    DIALOGUE_MS,
+    DIALOGUE_PER_CHAR_MS,
+    dialogueCanClose,
     dialogueMs,
+    movedAway,
     showTalkCue,
     speakerFar,
     chromeButtons,
@@ -93,16 +98,28 @@ test('the desktop hint is centred between the controls and the switcher', functi
 })
 
 test('dialogue stays readable and closes once the speaker is out of reach', function () {
-    assert.equal(dialogueMs('Hi'), 4000)
-    assert.equal(dialogueMs('x'.repeat(49)), 4050)
+    assert.equal(DIALOGUE_MS, 4000)
+    assert.equal(DIALOGUE_PER_CHAR_MS, 60)
+    assert.equal(dialogueMs(''), 4000)
+    assert.equal(dialogueMs('Hi'), 4000 + 2 * 60)
+    assert.equal(dialogueMs('x'.repeat(49)), 4000 + 49 * 60)
     const lina = 'The meadow is quiet. Nobody here swings first.'
-    assert.ok(dialogueMs(lina) >= 4000 && dialogueMs(lina) <= 6000)
-    assert.equal(dialogueMs('x'.repeat(200)), 6000)
+    assert.equal(dialogueMs(lina), 4000 + lina.length * 60)
+    // The old 6s cap would have closed this line early. There is no upper cap.
+    assert.equal(dialogueMs('x'.repeat(34)), 4000 + 34 * 60)
+    assert.ok(dialogueMs('x'.repeat(34)) > 6000)
+    assert.equal(dialogueMs('x'.repeat(200)), 4000 + 200 * 60)
+    assert.equal(dialogueCanClose(dialogueMs(lina) - 1, lina), false)
+    assert.equal(dialogueCanClose(dialogueMs(lina), lina), true)
+    assert.equal(dialogueCanClose(0, 'Hi'), false)
     assert.equal(speakerFar('', 'Lina'), false)
     assert.equal(speakerFar('Lina:peaceful:1', 'Lina'), false)
     assert.equal(speakerFar('Lina:peaceful:2 Bram:peaceful:9', 'Lina'), false)
     assert.equal(speakerFar('Lina:peaceful:4 Bram:peaceful:1', 'Lina'), true)
     assert.equal(speakerFar('Lina:peaceful:5 Lina:peaceful:2', 'Lina'), false)
+    assert.equal(movedAway(0, 0, 3.9, 0), false)
+    assert.equal(movedAway(1, 2, 1, 6), true)
+    assert.equal(movedAway(0, 0, 2.9, 2.9), true)
 })
 
 test('the talk pill hides while a dialogue line is open and returns when it closes', function () {
@@ -140,12 +157,18 @@ test('space jumps once, and the camera pulls in without clipping the player', fu
 
     const blocked = pullCamera(origin, desired, 3)
     assert.equal(blocked.pulled, true)
-    assert.ok(Math.abs(blocked.distance - (3 - 0.32)) < 1e-6)
+    assert.ok(Math.abs(blocked.distance - CAM_PULL_MIN) < 1e-6)
+    assert.ok(blocked.distance >= 2.5)
+
+    const mild = pullCamera(origin, desired, CAM_PULL_MIN + 1)
+    assert.equal(mild.pulled, true)
+    assert.ok(Math.abs(mild.distance - (CAM_PULL_MIN + 1 - 0.32)) < 1e-6)
 
     const tight = pullCamera(origin, desired, 0.4)
     assert.equal(tight.pulled, true)
-    assert.ok(Math.abs(tight.distance - CAM_MIN) < 1e-6)
+    assert.ok(Math.abs(tight.distance - CAM_PULL_MIN) < 1e-6)
     assert.ok(tight.distance >= CAM_MIN)
+    assert.ok(CAM_PULL_MIN >= 2.5)
 
     const tucked = pullCamera(origin, { x: 0, y: 1.8, z: 1.1 }, null)
     assert.equal(tucked.pulled, false)
@@ -153,7 +176,8 @@ test('space jumps once, and the camera pulls in without clipping the player', fu
     assert.equal(betweenCamera(2, 5), true)
     assert.equal(betweenCamera(5.2, 5), false)
     assert.equal(fadeOpacity(true), FADE_OPACITY)
-    assert.ok(FADE_OPACITY < 1)
+    assert.ok(FADE_OPACITY <= 0.3)
+    assert.ok(FADE_OPACITY >= 0.2)
     assert.equal(fadeOpacity(false), 1)
 
     const look = { x: 0, y: 1.3, z: 0 }

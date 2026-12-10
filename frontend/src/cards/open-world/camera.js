@@ -5,7 +5,11 @@
 
 const CAM_MIN = 1.45
 const CAM_GAP = 0.32
-const FADE_OPACITY = 0.28
+// A solid hit used to pull the boom to about 1.92 m, so the player filled most of
+// a phone. Stop the pull at 5.5 m: at a 58° view that keeps the player under
+// 35% of the viewport. The faded canopy, not a closer zoom, clears the trunk.
+const CAM_PULL_MIN = 5.5
+const FADE_OPACITY = 0.25
 
 function length3(dx, dy, dz) {
     return Math.hypot(dx, dy, dz)
@@ -13,8 +17,8 @@ function length3(dx, dy, dz) {
 
 /**
  * Pull the camera toward the player when a solid hit is closer than the
- * desired boom. Never closer than CAM_MIN, and never farther than desired
- * (a hill may already have tucked the camera in).
+ * desired boom. Never closer than CAM_PULL_MIN (and never farther than
+ * desired — a hill may already have tucked the camera in).
  * solidDistance is the distance from the look point to the first solid hit,
  * or null when nothing solid blocks the boom.
  */
@@ -28,7 +32,7 @@ function pullCamera(origin, desired, solidDistance) {
     }
     let dist = full
     if (typeof solidDistance === 'number' && Number.isFinite(solidDistance) && solidDistance < full) {
-        dist = Math.min(full, Math.max(CAM_MIN, solidDistance - CAM_GAP))
+        dist = Math.min(full, Math.max(CAM_PULL_MIN, CAM_MIN, solidDistance - CAM_GAP))
     }
     const t = dist / full
     return {
@@ -77,6 +81,7 @@ function shouldFadeKind(kind) {
 module.exports = {
     CAM_MIN,
     CAM_GAP,
+    CAM_PULL_MIN,
     FADE_OPACITY,
     pullCamera,
     betweenCamera,

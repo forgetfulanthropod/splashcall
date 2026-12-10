@@ -88,6 +88,8 @@ export type WorldStatus = {
     peaceful: number
     nearby: string
     radar: string
+    x: number
+    z: number
 }
 
 export type MountOptions = {
@@ -102,6 +104,19 @@ export type MountOptions = {
     art?: { enemy?: string, weapon?: string } | null
 }
 
+export type OccluderFade = {
+    opacity: number
+    transparent: boolean
+    depthWrite: boolean
+}
+
+export type FrameReport = {
+    distance: number
+    playerHeightRatio: number
+    viewportHeight: number
+    occluders: OccluderFade[]
+}
+
 export type WorldHandle = {
     dispose: () => void
     getPose: () => Pose
@@ -112,10 +127,18 @@ export type WorldHandle = {
     frameTree: () => boolean
     frameTalk: () => boolean
     frameGem: (id?: string) => boolean
+    frameReport: () => FrameReport
     livingGems: () => { id: string, item: string, alive: boolean, visible: boolean }[]
 }
 
 type Circle = { x: number, z: number, r: number }
+type FadeSlot = {
+    mesh: THREE.InstancedMesh
+    index: number
+    saved: THREE.Matrix4
+    clone: THREE.Mesh
+}
+const hiddenInstance = new THREE.Matrix4().makeScale(0, 0, 0)
 type AnimName = 'idle' | 'walk' | 'run' | 'jump'
 type ClipSet = {
     idle: THREE.AnimationAction
@@ -215,6 +238,8 @@ export function mountWorld(
     let statusPeaceful = -1
     let statusNearby = ''
     let statusRadar = ''
+    let statusX = Number.NaN
+    let statusZ = Number.NaN
     let respawnPulse = false
     const weaponPivot = makeWeapon(spec.weapon)
     placeWeaponInHand(weaponPivot)
@@ -262,7 +287,7 @@ export function mountWorld(
     const raycaster = new THREE.Raycaster()
     const occluderMeshes: THREE.InstancedMesh[] = []
     const canopies: Canopy[] = []
-    const fadedKeys = new Map<string, { mesh: THREE.InstancedMesh, index: number }>()
+    const fadedKeys = new Map<string, FadeSlot>()
     const fadeGroups = new Map<string, { mesh: THREE.InstancedMesh, index: number }[]>()
     const fadeGroupOf = new Map<string, string>()
     const loader = new GLTFLoader()
@@ -528,6 +553,7 @@ export function mountWorld(
     }
 
     function resolveOcclusion(look: THREE.Vector3): void {
+        revealForQuery()
         const dx = desiredCam.x - look.x
         const dy = desiredCam.y - look.y
         const dz = desiredCam.z - look.z
@@ -576,12 +602,85 @@ export function mountWorld(
             markLinked(canopy.mesh, canopy.index, next)
         }
         restoreFades(next)
+        concealFaded()
         publishOcclusion(look, fadedKeys.size)
+    }
+
+    function revealForQuery(): void {
+        fadedKeys.forEach((slot) => {
+            slot.mesh.setMatrixAt(slot.index, slot.saved)
+            slot.mesh.instanceMatrix.needsUpdate = true
+        })
+    }
+
+    function concealFaded(): void {
+        fadedKeys.forEach((slot) => {
+            slot.mesh.setMatrixAt(slot.index, hiddenInstance)
+            slot.mesh.instanceMatrix.needsUpdate = true
+        })
     }
 
     function publishOcclusion(look: THREE.Vector3, faded: number): void {
         canvas.dataset.occluded = faded > 0 ? '1' : '0'
         canvas.dataset.camDist = String(Math.round(desiredCam.distanceTo(look) * 100) / 100)
+    }
+
+    function readFrameReport(): FrameReport {
+        const distance = camera.position.distanceTo(camLook)
+        const viewportHeight = window.innerHeight || canvas.clientHeight
+        const occluders: OccluderFade[] = []
+        fadedKeys.forEach((slot) => {
+            const mat = slot.clone.material as THREE.MeshStandardMaterial
+            occluders.push({
+                opacity: mat.opacity,
+                transparent: mat.transparent === true,
+                depthWrite: mat.depthWrite === true,
+            })
+        })
+        return {
+            distance: Math.round(distance * 100) / 100,
+            playerHeightRatio: Math.round(playerScreenRatio() * 1000) / 1000,
+            viewportHeight: viewportHeight,
+            occluders: occluders,
+        }
+    }
+
+    function playerScreenRatio(): number {
+        const height = window.innerHeight || canvas.clientHeight
+        if (height < 1) return 0
+        const box = new THREE.Box3()
+        const part = new THREE.Box3()
+        localRoot.updateMatrixWorld(true)
+        localRoot.traverse((obj) => {
+            const mesh = obj as THREE.Mesh
+            if (mesh.isMesh !== true || mesh.visible === false) return
+            if (mesh.name === 'slash') return
+            const geom = mesh.geometry
+            if (geom == null) return
+            if (geom.boundingBox == null) geom.computeBoundingBox()
+            if (geom.boundingBox == null) return
+            part.copy(geom.boundingBox).applyMatrix4(mesh.matrixWorld)
+            box.union(part)
+        })
+        if (box.isEmpty()) return 0
+        const xs = [box.min.x, box.max.x]
+        const ys = [box.min.y, box.max.y]
+        const zs = [box.min.z, box.max.z]
+        let minScreen = Infinity
+        let maxScreen = -Infinity
+        const point = new THREE.Vector3()
+        for (let ix = 0; ix < 2; ix++) {
+            for (let iy = 0; iy < 2; iy++) {
+                for (let iz = 0; iz < 2; iz++) {
+                    point.set(xs[ix], ys[iy], zs[iz])
+                    point.project(camera)
+                    const screenY = (1 - point.y) * 0.5 * canvas.clientHeight
+                    if (screenY < minScreen) minScreen = screenY
+                    if (screenY > maxScreen) maxScreen = screenY
+                }
+            }
+        }
+        return (maxScreen - minScreen) / height
     }
 
     function markLinked(mesh: THREE.InstancedMesh, index: number, next: Set<string>): void {
@@ -597,42 +696,51 @@ export function mountWorld(
     function markFade(mesh: THREE.InstancedMesh, index: number, next: Set<string>): void {
         const key = mesh.uuid + ':' + index
         next.add(key)
-        paintInstance(mesh, index, FADE_OPACITY)
-        fadedKeys.set(key, { mesh: mesh, index: index })
+        showFadeClone(mesh, index)
     }
 
     function restoreFades(next: Set<string>): void {
         fadedKeys.forEach((slot, key) => {
             if (next.has(key)) return
-            paintInstance(slot.mesh, slot.index, 1)
+            hideFadeClone(slot)
             fadedKeys.delete(key)
         })
     }
 
-    function paintInstance(mesh: THREE.InstancedMesh, index: number, opacity: number): void {
-        const attr = mesh.geometry.getAttribute('instanceOpacity') as THREE.InstancedBufferAttribute
-        if (attr == null) return
-        const prev = attr.getX(index)
-        if (Math.abs(prev - opacity) < 0.001) return
-        attr.setX(index, opacity)
-        attr.needsUpdate = true
-        const rawCount = mesh.userData.fadeCount
-        const count = typeof rawCount === 'number' ? rawCount : 0
-        let nextCount = count
-        if (opacity < 0.99 && prev >= 0.99) nextCount = count + 1
-        else if (opacity >= 0.99 && prev < 0.99) nextCount = Math.max(0, count - 1)
-        mesh.userData.fadeCount = nextCount
-        const mat = mesh.material as THREE.MeshStandardMaterial
-        const faded = nextCount > 0
-        if (mat.userData.baseAlphaTest == null) mat.userData.baseAlphaTest = mat.alphaTest
-        const alphaTest = faded ? 0 : mat.userData.baseAlphaTest as number
-        if (mat.transparent !== faded || mat.depthWrite === faded || mat.alphaTest !== alphaTest || mat.opacity !== 1) {
-            mat.transparent = faded
-            mat.depthWrite = !faded
-            mat.alphaTest = alphaTest
-            mat.opacity = 1
-            mat.needsUpdate = true
-        }
+    function showFadeClone(mesh: THREE.InstancedMesh, index: number): void {
+        const key = mesh.uuid + ':' + index
+        if (fadedKeys.has(key)) return
+        const saved = new THREE.Matrix4()
+        mesh.getMatrixAt(index, saved)
+        const source = mesh.material as THREE.Material
+        const mat = source.clone() as THREE.MeshStandardMaterial
+        mat.transparent = true
+        mat.depthWrite = false
+        mat.opacity = FADE_OPACITY
+        mat.alphaTest = 0
+        mat.needsUpdate = true
+        const clone = new THREE.Mesh(mesh.geometry, mat)
+        clone.name = 'occluder-fade'
+        clone.matrixAutoUpdate = false
+        clone.matrix.copy(saved)
+        clone.frustumCulled = false
+        clone.castShadow = false
+        clone.receiveShadow = false
+        clone.renderOrder = 2
+        clone.userData.fadeClone = true
+        scene.add(clone)
+        clone.updateMatrixWorld(true)
+        mesh.setMatrixAt(index, hiddenInstance)
+        mesh.instanceMatrix.needsUpdate = true
+        fadedKeys.set(key, { mesh: mesh, index: index, saved: saved, clone: clone })
+    }
+
+    function hideFadeClone(slot: FadeSlot): void {
+        slot.mesh.setMatrixAt(slot.index, slot.saved)
+        slot.mesh.instanceMatrix.needsUpdate = true
+        scene.remove(slot.clone)
+        const mat = slot.clone.material
+        if (!Array.isArray(mat)) mat.dispose()
     }
 
     function updateRemote(dt: number): void {
@@ -671,6 +779,8 @@ export function mountWorld(
         const maxHealth = Math.max(1, Math.round(kit.maxHp || PLAYER_MAX_HEALTH))
         const field = fieldReport()
         const respawned = respawnPulse
+        const placeX = Math.round(pos.x)
+        const placeZ = Math.round(pos.z)
         respawnPulse = false
         if (!respawned
             && rounded === statusHealth
@@ -678,13 +788,17 @@ export function mountWorld(
             && field.hostile === statusHostile
             && field.peaceful === statusPeaceful
             && field.nearby === statusNearby
-            && field.radar === statusRadar) return
+            && field.radar === statusRadar
+            && placeX === statusX
+            && placeZ === statusZ) return
         statusHealth = rounded
         statusMax = maxHealth
         statusHostile = field.hostile
         statusPeaceful = field.peaceful
         statusNearby = field.nearby
         statusRadar = field.radar
+        statusX = placeX
+        statusZ = placeZ
         if (options.onStatus != null) {
             options.onStatus({
                 health: rounded,
@@ -694,6 +808,8 @@ export function mountWorld(
                 peaceful: field.peaceful,
                 nearby: field.nearby,
                 radar: field.radar,
+                x: placeX,
+                z: placeZ,
             })
         }
     }
@@ -1372,6 +1488,9 @@ export function mountWorld(
             snapCam = true
             return true
         },
+        frameReport(): FrameReport {
+            return readFrameReport()
+        },
         frameGem(id?: string): boolean {
             let index = -1
             if (typeof id === 'string' && id.charAt(0) === 'p') {
@@ -1753,7 +1872,6 @@ function prepareProto(node: THREE.Object3D, capacity: number): PropProto {
         const isTree = /tree/i.test(node.name)
         const tree = cutout && isTree
         const fadeKind = tree ? 'tree' : cutout ? 'cover' : 'solid'
-        attachInstanceFade(mesh)
         mesh.userData.occluder = cutout ? 'canopy' : 'solid'
         mesh.userData.fadeKind = fadeKind
         mesh.userData.fadeable = shouldFadeKind(fadeKind)
@@ -1816,28 +1934,6 @@ function placeOne(
     if (info.collide > 0) {
         const base = info.targetHeight / proto.height
         colliders.push({ x, z, r: info.collide * (scale / Math.max(0.001, base)) })
-    }
-}
-
-function attachInstanceFade(mesh: THREE.InstancedMesh): void {
-    const source = mesh.material as THREE.Material
-    const mat = source.clone()
-    mesh.material = mat
-    const data = new Float32Array(mesh.instanceMatrix.count)
-    data.fill(1)
-    mesh.geometry.setAttribute('instanceOpacity', new THREE.InstancedBufferAttribute(data, 1))
-    mesh.userData.fadeCount = 0
-    mesh.userData.fadeable = true
-    mat.onBeforeCompile = (shader: { vertexShader: string, fragmentShader: string }) => {
-        shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nattribute float instanceOpacity;\nvarying float vInstanceOpacity;')
-            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInstanceOpacity = instanceOpacity;')
-        shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying float vInstanceOpacity;')
-            .replace(
-                'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
-                'gl_FragColor = vec4( outgoingLight, diffuseColor.a * vInstanceOpacity );'
-            )
     }
 }
 

@@ -28,7 +28,9 @@ import {
     DESKTOP_BAG_MAX_WIDTH,
     DESKTOP_STACK_BOTTOM,
     DESKTOP_STACK_LEFT,
+    dialogueCanClose,
     dialogueMs,
+    movedAway,
     HINT_BOTTOM,
     HINT_LEFT,
     HINT_MAX,
@@ -39,7 +41,6 @@ import {
     PHONE_BAG_LEFT,
     PHONE_BAG_MAX_VH,
     showTalkCue,
-    speakerFar,
     PHONE_CHROME_BOTTOM,
     PHONE_COL_A,
     PHONE_COL_GAP,
@@ -94,14 +95,18 @@ export default function OpenWorld(): JSX.Element {
     const [interactTicks, setInteractTicks] = useState(0)
     const [biomesOpen, setBiomesOpen] = useState(false)
     const [worldOpen, setWorldOpen] = useState(false)
-    const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '' })
+    const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
     const [playingLocal, setPlayingLocal] = useState(false)
     const bagRef = useRef<Bag>(emptyBag())
     const kitRef = useRef<CombatKit>({ attack: practiceWorlds()[0].weapon.damage, defense: 0, speed: 0, maxHp: 100 })
     const pressOrigin = useRef({ x: 0, y: 0, t: 0 })
     const nearbyRef = useRef('')
     const dismissTap = useRef(false)
-    const radarAtTalk = useRef<string | null>(null)
+    const dialogueRef = useRef<Dialogue | null>(null)
+    const closeForTap = useRef(false)
+    const closeForFar = useRef(false)
+    const closeTimer = useRef(0)
+    const talkAnchor = useRef<{ x: number, z: number } | null>(null)
     const [idea, setIdea] = useState('')
     const [imagining, setImagining] = useState(false)
     const [notice, setNotice] = useState<string | null>(null)
@@ -152,7 +157,7 @@ export default function OpenWorld(): JSX.Element {
                     return true
                 }
                 if (event.type === 'talk') {
-                    setDialogue({ name: event.name, line: event.line })
+                    setDialogue({ name: event.name, line: event.line, opened: performance.now() })
                     return true
                 }
                 if (event.type === 'mood') {
@@ -170,6 +175,8 @@ export default function OpenWorld(): JSX.Element {
                     peaceful: status.peaceful,
                     nearby: status.nearby,
                     radar: status.radar,
+                    x: status.x,
+                    z: status.z,
                 })
                 if (status.respawned) {
                     setRespawned(true)
@@ -272,25 +279,53 @@ export default function OpenWorld(): JSX.Element {
         return () => window.clearTimeout(timer)
     }, [notice])
 
+    dialogueRef.current = dialogue
+
+    function clearCloseTimer(): void {
+        if (closeTimer.current === 0) return
+        window.clearTimeout(closeTimer.current)
+        closeTimer.current = 0
+    }
+
+    function tryCloseDialogue(): void {
+        const current = dialogueRef.current
+        if (current == null) return
+        if (!closeForTap.current && !closeForFar.current) return
+        const elapsed = performance.now() - current.opened
+        if (!dialogueCanClose(elapsed, current.line)) {
+            clearCloseTimer()
+            const remain = dialogueMs(current.line) - elapsed
+            closeTimer.current = window.setTimeout(() => {
+                closeTimer.current = 0
+                tryCloseDialogue()
+            }, Math.max(0, remain))
+            return
+        }
+        clearCloseTimer()
+        setDialogue(null)
+    }
+
     useEffect(() => {
-        if (dialogue == null) return undefined
-        const timer = window.setTimeout(() => setDialogue(null), dialogueMs(dialogue.line))
-        return () => window.clearTimeout(timer)
+        closeForTap.current = false
+        closeForFar.current = false
+        clearCloseTimer()
+        talkAnchor.current = null
+        return () => clearCloseTimer()
     }, [dialogue])
 
     useEffect(() => {
-        if (dialogue == null) {
-            radarAtTalk.current = null
+        if (dialogue == null) return
+        const player = worldRef.current?.getPlayerState()
+        if (player == null) return
+        if (talkAnchor.current == null) {
+            talkAnchor.current = { x: player.x, z: player.z }
             return
         }
-        // The radar from before the talk can still say the speaker is far away.
-        if (radarAtTalk.current == null) {
-            radarAtTalk.current = field.radar
-            return
-        }
-        if (field.radar === radarAtTalk.current) return
-        if (speakerFar(field.radar, dialogue.name)) setDialogue(null)
-    }, [dialogue, field.radar])
+        const left = movedAway(talkAnchor.current.x, talkAnchor.current.z, player.x, player.z)
+        closeForFar.current = left
+        if (left) tryCloseDialogue()
+        else if (!closeForTap.current) clearCloseTimer()
+    }, [dialogue, field.x, field.z])
 
     useEffect(() => {
         worldRef.current?.setWeaponEquipped(weaponEquipped(loadout))
@@ -301,9 +336,16 @@ export default function OpenWorld(): JSX.Element {
             frameTree: (): boolean => worldRef.current != null && worldRef.current.frameTree(),
             frameTalk: (): boolean => worldRef.current != null && worldRef.current.frameTalk(),
             frameGem: (id?: string): boolean => worldRef.current != null && worldRef.current.frameGem(id),
+            frameReport: () => worldRef.current == null ? null : worldRef.current.frameReport(),
             livingGems: (): { id: string, item: string, alive: boolean, visible: boolean }[] => (
                 worldRef.current == null ? [] : worldRef.current.livingGems()
             ),
+            dialogueMin: (): number | null => {
+                const node = document.querySelector('[data-game-dialogue]')
+                if (node == null) return null
+                const value = Number(node.getAttribute('data-dialogue-min'))
+                return Number.isFinite(value) ? value : null
+            },
             interact: (): void => { inputRef.current.interact = true },
         }
         const host = window as Window & { __openWorld?: typeof hook }
@@ -331,9 +373,10 @@ export default function OpenWorld(): JSX.Element {
     function onPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
         if (event.button !== 0) return
         if (isControl(event.target)) return
-        if (dialogue != null) {
-            setDialogue(null)
+        if (dialogueRef.current != null) {
+            closeForTap.current = true
             dismissTap.current = true
+            tryCloseDialogue()
             return
         }
         if (camPointer.current != null) return
@@ -379,7 +422,7 @@ export default function OpenWorld(): JSX.Element {
         setDialogue(null)
         setBiomesOpen(false)
         setWorldOpen(false)
-        setField({ hostile: 0, peaceful: 0, nearby: '', radar: '' })
+        setField({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
         const stats = statTotals(baseStats(spec.weapon.damage), emptyLoadout(), catalogFrom(spec))
         kitRef.current.attack = stats.attack
         kitRef.current.defense = stats.defense
@@ -613,9 +656,14 @@ export default function OpenWorld(): JSX.Element {
             </Stats>
             {playingLocal && <Note>You can still play this local world.</Note>}
             {notice != null && <Note data-game-note>{notice}</Note>}
-            {dialogue != null && <Speech data-game-dialogue data-game-ui>
+            {dialogue != null && <Speech
+                data-game-dialogue
+                data-game-ui
+                data-dialogue-min={dialogueMs(dialogue.line)}
+                data-dialogue-opened={dialogue.opened}
+            >
                 <SpeechName>{dialogue.name}</SpeechName>
-                <SpeechLine>{dialogue.line}</SpeechLine>
+                <SpeechLine data-dialogue-line>{dialogue.line}</SpeechLine>
             </Speech>}
             {showNearby && <Note data-game-nearby>{field.nearby}</Note>}
             {error != null && <Problem role="alert">{error}</Problem>}
@@ -654,7 +702,7 @@ export default function OpenWorld(): JSX.Element {
     </Root>
 }
 
-type Dialogue = { name: string, line: string }
+type Dialogue = { name: string, line: string, opened: number }
 
 type Session = {
     spec: WorldSpec
