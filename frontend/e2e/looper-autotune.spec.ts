@@ -79,18 +79,41 @@ for (const item of cases) {
             expect(takePeak).toBeLessThanOrEqual(0.55)
             expect(worst).toBeLessThan(1)
         }
-        // With Tune on, the take overshoots the 0.5 input (0.56 to 1.13 seen) and the
-        // output can touch 1.0: see the fixme test below and the OVERSHOOT_BUG in
-        // server/voice-looper-tune.test.js. Peaks are only recorded until it is fixed.
         expect(errors).toEqual([])
     })
 }
 
-// BUG (workletSource.js:127-136): the tuned take's make-up lift has no ceiling.
-// Remove .fixme once the worklet clamps `kept` to the dry peak.
-test.fixme('Tune on keeps the recorded take at or below the input peak', async () => {
-    // Same steps as 'Tune on in C major' above, then expect takePeak <= 0.55 and
-    // output peak < 1. Unfixed main records 0.56 to 1.13 from a 0.5 input.
+test('Tune on keeps the recorded take at or below the input peak', async ({ page }) => {
+    test.setTimeout(60_000)
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.route('**/api/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }))
+    await openLooper(page)
+
+    await page.getByRole('button', { name: 'Tune: Off' }).first().click()
+    const sheet = page.getByRole('dialog', { name: 'Auto-tune Track 1' })
+    await expect(sheet).toBeVisible()
+    await setRange(sheet.getByRole('slider', { name: 'Strength' }), 100)
+    await expect(sheet.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
+    await sheet.getByRole('button', { name: 'Close' }).click()
+    await expect(page.getByRole('button', { name: 'Tune: On' }).first()).toBeVisible()
+
+    const rec = page.locator('button[aria-label="Record Track 1"]')
+    await rec.click()
+    await page.waitForTimeout(3500)
+    await rec.click()
+    await expect.poll(async () => (await output(page)).rms, { timeout: 15_000 }).toBeGreaterThan(0.02)
+
+    let worst = 0
+    for (let i = 0; i < 25; i++) {
+        const frame = await output(page)
+        worst = Math.max(worst, frame.peak)
+        await page.waitForTimeout(80)
+    }
+    const takePeak = (await output(page)).takePeak
+    expect(takePeak).toBeLessThanOrEqual(0.55)
+    expect(worst).toBeLessThan(1)
+    expect(errors).toEqual([])
 })
 
 async function openLooper(page: Page): Promise<void> {
