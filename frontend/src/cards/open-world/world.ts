@@ -1955,11 +1955,15 @@ export function mountWorld(
 
     return {
         dispose(): void {
+            if (disposed) return
             disposed = true
             cancelAnimationFrame(raf)
             observer.disconnect()
-            disposeScene(scene)
             renderer.dispose()
+            const leftover = scene
+            // Free the old meshes after the replacement world has a frame.
+            // Doing it inline was stalling the first paint of the new place.
+            window.setTimeout(() => disposeScene(leftover), 300)
         },
         getPose(): Pose {
             return {
