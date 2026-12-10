@@ -2,6 +2,8 @@ export const CAM_MIN: number
 export const CAM_GAP: number
 export const CAM_PULL_MIN: number
 export const FADE_OPACITY: number
+export const NEAR_FADE_M: number
+export const NEAR_FADE_OPACITY: number
 
 export function pullCamera(
     origin: { x: number, y: number, z: number },
@@ -18,5 +20,5 @@ export function segmentHitsSphere(
     radius: number
 ): boolean
 
-export function fadeOpacity(blocking: boolean): number
+export function fadeOpacity(blocking: boolean, distance?: number): number
 export function shouldFadeKind(kind: string): boolean

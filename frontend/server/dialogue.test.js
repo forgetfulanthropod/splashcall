@@ -3,25 +3,18 @@ const test = require('node:test')
 const {
     ARCHETYPES,
     TOPICS,
+    bankFor,
     choose,
-    corpusFor,
-    markovAccept,
+    lintLine,
     speakLine,
     startTurn,
 } = require('../src/cards/open-world/dialogue')
 
 const SLOTS = {
-    playerTitle: 'traveler',
     landmark: 'Willow grove',
-    friend: 'Bram',
-    item: 'berries',
-    'item.plural': 'berries',
-    n: 'three',
-    catchphrase: 'The meadow keeps us.',
-    pet: 'the lamb',
-    victim: 'someone',
-    name: 'Lina',
-    role: 'Grove keeper',
+    place: 'Willow grove',
+    name: 'Sirocco',
+    timeOfDay: 'in the morning',
 }
 
 function words(line) {
@@ -30,8 +23,8 @@ function words(line) {
 
 function sampleNpc(archetype) {
     return {
-        id: 'npc-lina',
-        name: 'Lina',
+        id: 'npc-' + archetype,
+        name: 'Sirocco',
         archetype: archetype,
         role: 'Grove keeper',
         traits: ['kind', 'cheerful'],
@@ -57,6 +50,8 @@ test('every archetype and topic stays short, brace-free, and deterministic', fun
     for (let a = 0; a < ARCHETYPES.length; a++) {
         const archetype = ARCHETYPES[a]
         const npc = sampleNpc(archetype)
+        const bank = bankFor(archetype)
+        assert.ok(bank.length >= 15 && bank.length <= 20)
         for (let t = 0; t < TOPICS.length; t++) {
             const topic = TOPICS[t]
             for (const turn of [0, 1, 2, 4]) {
@@ -65,6 +60,7 @@ test('every archetype and topic stays short, brace-free, and deterministic', fun
                     const again = speakLine(npc, topic, seed, turn, SLOTS)
                     assert.equal(again, line)
                     assert.equal(line.indexOf('{'), -1)
+                    assert.equal(line.indexOf('}'), -1)
                     assert.ok(line.length <= 160, line)
                     const count = words(line)
                     assert.ok(count >= 4 && count <= 16, archetype + ' ' + topic + ' ' + count + ' ' + line)
@@ -74,37 +70,39 @@ test('every archetype and topic stays short, brace-free, and deterministic', fun
     }
 })
 
-test('markov lines are accepted only when they are new, sized, and unbraced', function () {
-    const novel = 'Purple rabbits sing loudly under moonlight'
-    assert.equal(words(novel), 6)
+test('filled lines read as speech, not archetype narration', function () {
     for (let a = 0; a < ARCHETYPES.length; a++) {
-        const corpus = corpusFor(ARCHETYPES[a])
-        assert.ok(corpus.length >= 30 && corpus.length <= 50)
-        const seen = {}
-        for (let i = 0; i < corpus.length; i++) {
-            assert.equal(markovAccept(corpus[i], corpus), false)
-            assert.equal(seen[corpus[i]], undefined)
-            seen[corpus[i]] = true
-            assert.ok(words(corpus[i]) >= 4 && words(corpus[i]) <= 16)
+        const archetype = ARCHETYPES[a]
+        const bank = bankFor(archetype)
+        for (let i = 0; i < bank.length; i++) {
+            const line = bank[i]
+                .replace(/\{name\}/g, 'Sirocco')
+                .replace(/\{place\}/g, 'Willow grove')
+                .replace(/\{timeOfDay\}/g, 'in the morning')
+            assert.equal(lintLine(line, archetype), '', line)
+            assert.equal(line.toLowerCase().indexOf('at sun'), -1)
+            assert.equal(new RegExp('\\bthis\\s+' + archetype + '\\b', 'i').test(line), false)
+            assert.equal(new RegExp('\\bthe\\s+' + archetype + '\\b', 'i').test(line), false)
         }
-        assert.equal(markovAccept('Hello {friend} today now', corpus), false)
-        assert.equal(markovAccept('Too short now', corpus), false)
-        assert.equal(markovAccept(novel, corpus), true)
-        const npc = sampleNpc(ARCHETYPES[a])
-        for (let seed = 1; seed <= 20; seed++) {
-            const line = speakLine(npc, 'smalltalk', seed, 1, SLOTS)
-            assert.equal(corpus.indexOf(line), -1)
-            assert.equal(line.indexOf('{'), -1)
+        const npc = sampleNpc(archetype)
+        for (let seed = 1; seed <= 12; seed++) {
+            const line = speakLine(npc, 'smalltalk', seed, seed % 3, SLOTS)
+            assert.equal(lintLine(line, archetype), '', line)
         }
     }
+    assert.equal(lintLine('The keeper greets the gate at sun.', 'keeper'), 'at sun')
+    assert.notEqual(lintLine('I see the the grove today.', 'keeper'), '')
+    assert.equal(lintLine('The keeper greets the gate.', 'keeper'), 'narration')
+    assert.equal(lintLine('This keeper offers a quiet hello.', 'keeper'), 'this archetype')
+    assert.equal(lintLine('I left a {place} here.', 'keeper'), 'brace')
 })
 
 test('a turn offers two or three replies plus Bye, and Bye closes', function () {
     const npc = sampleNpc('keeper')
-    const ctx = { seed: 5, turn: 0, landmark: 'Willow grove', friend: 'Bram', catchphrase: 'The grove keeps us.' }
+    const ctx = { seed: 5, turn: 0, landmark: 'Willow grove', place: 'Willow grove', timeOfDay: 'at dawn' }
     const turn = startTurn(npc, ctx)
     assert.deepEqual(startTurn(npc, ctx), turn)
-    assert.equal(turn.line.indexOf('{'), -1)
+    assert.equal(lintLine(turn.line, 'keeper'), '')
     assert.ok(turn.choices.length >= 3 && turn.choices.length <= 4)
     const asks = turn.choices.filter(choice => choice.kind !== 'bye')
     assert.ok(asks.length >= 2 && asks.length <= 3)
@@ -114,18 +112,6 @@ test('a turn offers two or three replies plus Bye, and Bye closes', function () 
     const next = choose(npc, ctx, 0)
     assert.equal(next.closed, false)
     assert.equal(next.turn, 1)
-    assert.equal(next.line.indexOf('{'), -1)
-    assert.equal(next.line, speakLine(npc, turn.choices[0].ref, ctx.seed, 1, {
-        playerTitle: 'traveler',
-        landmark: 'Willow grove',
-        friend: 'Bram',
-        item: 'berries',
-        'item.plural': 'berries',
-        n: 'three',
-        catchphrase: 'The grove keeps us.',
-        pet: 'the lamb',
-        victim: 'someone',
-        name: 'Lina',
-        role: 'Grove keeper',
-    }))
+    assert.equal(lintLine(next.line, 'keeper'), '')
+    assert.equal(next.line, speakLine(npc, turn.choices[0].ref, ctx.seed, 1, Object.assign({}, ctx, { turn: 1, topic: turn.choices[0].ref })))
 })

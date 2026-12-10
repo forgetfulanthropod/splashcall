@@ -1,58 +1,197 @@
 /**
- * Offline dialogue. Templates cover every archetype and topic.
- * Smalltalk first tries an order-2 word chain, then a plain template.
- * A line is kept only when it is 4–16 words, at most 160 characters,
- * and free of unfilled slots. The same seed, person, and turn repeat.
+ * Offline dialogue. Each archetype has a handwritten first-person bank.
+ * Slots are only {name}, {place}, and {timeOfDay}. The same seed, person,
+ * topic, and turn always pick the same line.
  */
 
 const { fnv1a32, mulberry32 } = require('./rng')
 
 const ARCHETYPES = ['keeper', 'guard', 'herbalist', 'trader', 'fisher', 'smith', 'bard', 'elder', 'child', 'wanderer']
 const TOPICS = ['greeting', 'smalltalk', 'questOffer', 'questProgress', 'thanks', 'wary', 'refuse', 'gossip']
+const TIMES = ['at dawn', 'by noon', 'at dusk', 'by evening', 'in the morning']
 
-const PLAIN = {
-    keeper: 'The grove is quiet and the day is kind.',
-    guard: 'I keep the path and I do not swing.',
-    herbalist: 'The plants are calm and so am I.',
-    trader: 'Fair prices today and a quiet smile.',
-    fisher: 'The water is calm and the day is kind.',
-    smith: 'The forge is warm and the tools are ready.',
-    bard: 'I know a short story if you want one.',
-    elder: 'I remember this place and it remembers us.',
-    child: 'Want to see something neat by the path?',
-    wanderer: 'The road ahead is open and very quiet.',
+const BANKS = {
+    keeper: [
+        'I am {name}, and I keep {place} tidy.',
+        'I tend {place} {timeOfDay}, and the path stays kind.',
+        'We keep {place} quiet for anyone who passes.',
+        'I like the light here {timeOfDay}.',
+        'Come sit. I have a moment {timeOfDay}.',
+        'I swept the path, and {place} looks tidy.',
+        'We share the shade when the day grows warm.',
+        'I am glad you stopped. The day feels gentle.',
+        'I watch {place}, and I do not swing first.',
+        'Stay a while. I can spare a kind word.',
+        'I hum while I work, and the grass stays calm.',
+        'We saved a seat near {place} for a friend.',
+        'I greet you {timeOfDay}, with nothing to fear.',
+        'The flowers here know my hands by now.',
+        'I will walk with you as far as {place}.',
+        'We mind the path, and the path minds us.',
+    ],
+    guard: [
+        'I am {name}. I watch {place} {timeOfDay}.',
+        'We keep the road clear, and I stand my post.',
+        'I see you. The path through {place} is open.',
+        'I do not swing first. I only watch {timeOfDay}.',
+        'Stand easy. I am here if trouble starts.',
+        'We guard {place}, and friends may pass.',
+        'I count the gates {timeOfDay}, then I rest.',
+        'You may walk on. I have the watch.',
+        'I keep my eyes on {place} and my hands down.',
+        'We hold this spot so others can breathe.',
+        'I nodded when I saw you. That is enough.',
+        'Come closer if you mean peace. I am listening.',
+        'I will not chase a kind traveler {timeOfDay}.',
+        'My post is {place}. Yours is the open road.',
+        'We stand together, and I speak plain.',
+        'I sheathe nothing, yet I strike no one first.',
+    ],
+    herbalist: [
+        'I am {name}. I gather leaves near {place}.',
+        'I dry herbs {timeOfDay}, and the air smells sweet.',
+        'We know which plants soothe and which only shine.',
+        'Sit by {place}. I can spare a calm leaf.',
+        'I talk to the mint, and it answers slowly.',
+        'I like a quiet guest in the garden {timeOfDay}.',
+        'I sorted roots today. My hands still smell green.',
+        'We keep salves for friends, not for fights.',
+        'I will show you {place} if you walk softly.',
+        'Come smell this sprig. I picked it {timeOfDay}.',
+        'I do not hurry a plant, and I will not hurry you.',
+        'We share what grows. I ask only for care.',
+        'I named this bloom after the rain last week.',
+        'Rest here. I have water and a gentle tea.',
+        'I tend {place} so the path smells like summer.',
+        'My basket is light {timeOfDay}, and I am glad.',
+    ],
+    trader: [
+        'I am {name}. I trade fair near {place}.',
+        'I count my gems {timeOfDay}, then I smile.',
+        'We can talk price, or we can just talk.',
+        'I packed the cloth. {place} is my stop today.',
+        'A fair swap beats a loud boast. I believe that.',
+        'I will not cheat you. I like return customers.',
+        'Sit. I have news and a little ribbon.',
+        'We deal kindly {timeOfDay}, or not at all.',
+        'I tapped my pack. The good things are still there.',
+        'You look curious. I can show you one jar.',
+        'I rest my feet at {place} between villages.',
+        'My scales are honest. I keep them that way.',
+        'We can share a bite if you are short on coin.',
+        'I greet you {timeOfDay}. Business can wait.',
+        'I like a quiet bargain and a clearer sky.',
+        'Come back if you need string. I usually do.',
+    ],
+    fisher: [
+        'I am {name}. I mend nets by {place}.',
+        'I watch the water {timeOfDay} and I wait.',
+        'We do not rush a river. I learned that young.',
+        'The light on {place} is enough for me today.',
+        'I baited one hook and then I sat still.',
+        'Come see the reeds. I will not splash you.',
+        'I row slowly {timeOfDay}, close to the bank.',
+        'We share a catch when the day was kind.',
+        'I squinted at the sky. Rain can wait.',
+        'My line is slack, and I am fine with that.',
+        'I know a calm pool past {place}.',
+        'Sit on the creel. I do not need it yet.',
+        'I hum to the current {timeOfDay}.',
+        'We keep the dock tidy so no one slips.',
+        'I will point the way if you are not in a hurry.',
+        'The river tells me enough. I pass it on gently.',
+    ],
+    smith: [
+        'I am {name}. I keep the tools by {place}.',
+        'I banked the forge {timeOfDay}. It can rest.',
+        'We make things that last, and I am proud of that.',
+        'My hands are sooty, but I will still wave.',
+        'I fitted a hinge today. It swings true.',
+        'Come warm your hands. I have no quarrel.',
+        'I quench the metal, then I listen to it cool.',
+        'We share a bench near {place} after work.',
+        'I do not swing at people. I swing at iron.',
+        'The hammer is down {timeOfDay}. I can talk.',
+        'I saved a nail for someone who asks kindly.',
+        'Sit clear of the sparks. I swept most of them.',
+        'I like a clean edge and a quieter evening.',
+        'We mend what breaks. I would rather mend than boast.',
+        'I will walk you to {place} when this cools.',
+        'My apron is heavy, and my mood is light.',
+    ],
+    bard: [
+        'I am {name}. I keep songs about {place}.',
+        'I sing softer {timeOfDay}, so the birds can join.',
+        'We trade stories, and I always have one more.',
+        'I tuned the lute. It likes {place}.',
+        'Sit. I will not make the song too long.',
+        'I heard a kind tale and I want to pass it on.',
+        'We clap for small good news {timeOfDay}.',
+        'I rhymed your hello. I hope you do not mind.',
+        'The verse can wait. I am glad you are here.',
+        'I know a short tune about a quiet road.',
+        'Come hum with me if you know the line.',
+        'I saved the last chorus for {place}.',
+        'We laugh {timeOfDay}, then we let the day go.',
+        'I bow because I like the greeting, not the fuss.',
+        'My pack is full of paper and a little bread.',
+        'I will walk a verse with you as far as {place}.',
+    ],
+    elder: [
+        'I am {name}. I remember {place} {timeOfDay}.',
+        'We kept these names so the paths would not fade.',
+        'I speak slowly. The story is not in a hurry.',
+        'Sit with me. I have time {timeOfDay}.',
+        'I can point to {place} if you listen once.',
+        'I trust the old stones. They remember who was kind.',
+        'I do not scold a guest who walks in peace.',
+        'We remember the quiet years, and I like them.',
+        'I saved a saying. It fits a day like this.',
+        'Come closer. My voice is soft {timeOfDay}.',
+        'I taught the path to anyone who asked gently.',
+        'Rest your pack. I will keep an eye on {place}.',
+        'I count blessings, not slights. It keeps me even.',
+        'We owe the grove a little care, and I give it.',
+        'I will tell you one true thing, then I will rest.',
+        'My memory is long, and my welcome is simple.',
+    ],
+    child: [
+        'I am {name}! I found a smooth stone {timeOfDay}.',
+        'We can play a short game by {place}.',
+        'I counted clouds, and I lost count on purpose.',
+        'Look, I can hop. I practiced {timeOfDay}.',
+        'I hid a pebble near {place}. Want to see?',
+        'Do not tell. I saved the best stick for sharing.',
+        'I asked three questions already. I have one more.',
+        'We race to the bush, and I might let you win.',
+        'I like {place} because the bugs are funny.',
+        'Sit low so I can show you this shell.',
+        'I was brave {timeOfDay}, and also a little shy.',
+        'My friend said hello. I can say it too.',
+        'I will not poke you. I only poke puddles.',
+        'We made a tiny fort. I can give you the tour.',
+        'I know where the frogs sit past {place}.',
+        'Come on. I saved you a turn {timeOfDay}.',
+    ],
+    wanderer: [
+        'I am {name}. I follow the road past {place}.',
+        'I walk {timeOfDay}, and I stop for a kind face.',
+        'We share directions. I give them for free.',
+        'My map is creased, but {place} is still on it.',
+        'I slept rough and woke glad {timeOfDay}.',
+        'The next hill is gentle. I can point.',
+        'I do not stay long, yet I like a hello.',
+        'We meet on roads like this more than in houses.',
+        'I checked the horizon. Nothing unkind is coming.',
+        'Sit if you want. I have a spare crust.',
+        'I know a ford beyond {place} when the water is low.',
+        'My cloak is dusty. My news is better.',
+        'I greet you {timeOfDay}, then I will walk on.',
+        'We travelers keep the peace. I mean that.',
+        'I can walk with you as far as {place}.',
+        'The road stays open, and so do I.',
+    ],
 }
-
-const VERBS = {
-    keeper: ['sweeps', 'waters', 'greets', 'mends', 'tends', 'opens'],
-    guard: ['patrols', 'watches', 'guards', 'checks', 'walks', 'marks'],
-    herbalist: ['gathers', 'plants', 'dries', 'sorts', 'names', 'waters'],
-    trader: ['counts', 'trades', 'weighs', 'packs', 'sells', 'shows'],
-    fisher: ['baits', 'casts', 'mends', 'rows', 'hauls', 'watches'],
-    smith: ['hammers', 'quenches', 'fits', 'sharpens', 'forges', 'lifts'],
-    bard: ['sings', 'tells', 'rhymes', 'strums', 'recalls', 'shares'],
-    elder: ['remembers', 'names', 'blesses', 'warns', 'teaches', 'rests'],
-    child: ['chases', 'finds', 'hides', 'tosses', 'counts', 'follows'],
-    wanderer: ['walks', 'seeks', 'maps', 'follows', 'greets', 'passes'],
-}
-
-const OBJECTS = {
-    keeper: ['path', 'flowers', 'gate', 'bench', 'grove', 'hedge'],
-    guard: ['lane', 'gate', 'bridge', 'post', 'wall', 'road'],
-    herbalist: ['mint', 'sage', 'bloom', 'root', 'leaf', 'pod'],
-    trader: ['gems', 'packs', 'coins', 'spools', 'jars', 'cloth'],
-    fisher: ['nets', 'lines', 'boats', 'reeds', 'hooks', 'creel'],
-    smith: ['blades', 'tongs', 'rivets', 'helms', 'nails', 'bellows'],
-    bard: ['songs', 'tales', 'tunes', 'verses', 'jokes', 'lutes'],
-    elder: ['names', 'paths', 'stones', 'years', 'maps', 'oaths'],
-    child: ['pebbles', 'kites', 'balls', 'frogs', 'shells', 'sticks'],
-    wanderer: ['roads', 'signs', 'camps', 'hills', 'fords', 'miles'],
-}
-
-const TIMES = ['dawn', 'noon', 'dusk', 'rain', 'sun', 'peace']
-
-const CORPUS = {}
-const CHAINS = {}
 
 function archetypeOf(value) {
     return ARCHETYPES.indexOf(value) >= 0 ? value : 'keeper'
@@ -71,178 +210,49 @@ function acceptable(line) {
     return count >= 4 && count <= 16
 }
 
-function markovAccept(line, corpus) {
-    if (!acceptable(line)) return false
-    const list = Array.isArray(corpus) ? corpus : []
-    for (let i = 0; i < list.length; i++) {
-        if (list[i] === line) return false
-    }
-    return true
+function lintLine(line, archetype) {
+    const text = typeof line === 'string' ? line : ''
+    const who = archetypeOf(archetype)
+    if (text.indexOf('{') >= 0 || text.indexOf('}') >= 0) return 'brace'
+    if (text.toLowerCase().indexOf('at sun') >= 0) return 'at sun'
+    if (/\b(the|a|an)\s+\1\b/i.test(text)) return 'article'
+    if (/\bthe\s+[a-z]+\s+[a-z]+s\s+the\s+[a-z]+/i.test(text)) return 'narration'
+    if (new RegExp('\\bthis\\s+' + who + '\\b', 'i').test(text)) return 'this archetype'
+    if (new RegExp('\\bthe\\s+' + who + '\\b', 'i').test(text)) return 'the archetype'
+    if (!/\b(I|we|me|my|our)\b/i.test(text)) return 'person'
+    if (!acceptable(text)) return 'bounds'
+    return ''
 }
 
-function buildCorpus(archetype) {
-    const verbs = VERBS[archetype]
-    const objects = OBJECTS[archetype]
-    const out = []
-    const seen = {}
-    for (let n = 0; out.length < 36 && n < 500; n++) {
-        const v = n % verbs.length
-        const o = Math.floor(n / verbs.length) % objects.length
-        const t = (n * 5 + Math.floor(n / 7)) % TIMES.length
-        const key = v + ':' + o + ':' + t
-        if (seen[key] === true) continue
-        seen[key] = true
-        out.push('The ' + archetype + ' ' + verbs[v] + ' the ' + objects[o] + ' at ' + TIMES[t] + '.')
-    }
-    return out
-}
-
-function corpusFor(archetype) {
+function bankFor(archetype) {
     const key = archetypeOf(archetype)
-    if (CORPUS[key] == null) CORPUS[key] = buildCorpus(key)
-    return CORPUS[key]
+    const list = BANKS[key]
+    return list != null ? list : BANKS.keeper
 }
 
-function buildChain(sentences) {
-    const starts = []
-    const next = {}
-    for (let s = 0; s < sentences.length; s++) {
-        const words = sentences[s].split(/\s+/).filter(function (word) { return word.length > 0 })
-        if (words.length < 2) continue
-        starts.push([words[0], words[1]])
-        for (let i = 0; i < words.length - 2; i++) {
-            const key = words[i] + '\0' + words[i + 1]
-            if (next[key] == null) next[key] = []
-            next[key].push(words[i + 2])
-        }
-        const endKey = words[words.length - 2] + '\0' + words[words.length - 1]
-        if (next[endKey] == null) next[endKey] = []
-        next[endKey].push(null)
-    }
-    return { starts: starts, next: next }
-}
-
-function chainFor(archetype) {
-    const key = archetypeOf(archetype)
-    if (CHAINS[key] == null) CHAINS[key] = buildChain(corpusFor(key))
-    return CHAINS[key]
-}
-
-function walkChain(chain, rand) {
-    if (chain.starts.length === 0) return ''
-    const start = chain.starts[Math.floor(rand() * chain.starts.length)]
-    const words = [start[0], start[1]]
-    let guard = 0
-    while (words.length < 16 && guard < 24) {
-        guard += 1
-        const key = words[words.length - 2] + '\0' + words[words.length - 1]
-        const list = chain.next[key]
-        if (list == null || list.length === 0) break
-        const pick = list[Math.floor(rand() * list.length)]
-        if (pick == null) break
-        words.push(pick)
-    }
-    return words.join(' ')
-}
-
-function talkRand(seed, npcId, turn) {
-    const mixed = ((Number(seed) >>> 0) ^ fnv1a32(String(npcId == null ? '' : npcId)) ^ (Number(turn) >>> 0)) >>> 0
-    return mulberry32(mixed || 1)
-}
-
-function templateRand(seed, npcId, turn, topic) {
+function talkRand(seed, npcId, turn, topic) {
     const mixed = ((Number(seed) >>> 0) ^ fnv1a32(String(npcId == null ? '' : npcId)) ^ fnv1a32('topic:' + topic) ^ (Number(turn) >>> 0)) >>> 0
     return mulberry32(mixed || 1)
-}
-
-function templatesFor(archetype) {
-    const who = archetypeOf(archetype)
-    return {
-        greeting: [
-            'Morning, {playerTitle}. The {landmark} looks lovely today.',
-            'Hello, {playerTitle}. The ' + who + ' kept your path clear.',
-            'Good day, {playerTitle}. I am glad you stopped by.',
-            'Welcome, {playerTitle}. Rest here beside the {landmark}.',
-            'Well met, {playerTitle}. This ' + who + ' offers a quiet hello.',
-        ],
-        smalltalk: [
-            'The day feels gentle here, {playerTitle}.',
-            'I like the quiet around the {landmark}.',
-            'This ' + who + ' enjoys a slow and kindly hour.',
-            'Nothing urgent stirs by the {landmark} today.',
-            'We can talk a little, then you may wander.',
-        ],
-        questOffer: [
-            '{friend} left {item.plural} by the {landmark}.',
-            'Could you find {n} {item.plural} for {friend}?',
-            'A small favor waits near the {landmark}.',
-            'The ' + who + ' saved a task for a kind traveler.',
-            '{friend} hopes you can carry {item.plural} today.',
-        ],
-        questProgress: [
-            'I am still working near the {landmark}.',
-            'The task is going fine, {playerTitle}.',
-            '{friend} will be glad when this is done.',
-            'This ' + who + ' is halfway through the day.',
-            'Come back after you see the {landmark}.',
-        ],
-        thanks: [
-            'Thank you, {playerTitle}. You have a kind heart.',
-            'You found {pet}. You are wonderful today.',
-            '{friend} will smile when I tell them.',
-            'This ' + who + ' is grateful for your help.',
-            'That was generous and I will remember it.',
-        ],
-        wary: [
-            'I saw what you did to {victim}. Keep some distance.',
-            'Stay back, {playerTitle}. I am watching you.',
-            'The ' + who + ' does not trust that swing.',
-            'Give {friend} some room and lower your hands.',
-            'I will talk, but I will not come closer.',
-        ],
-        refuse: [
-            'I would rather not talk right now.',
-            'Please leave the {landmark} for a while.',
-            'Not today, {playerTitle}. I need some quiet.',
-            'The ' + who + ' will speak when the hurt cools.',
-            'Come back later and I may answer you.',
-        ],
-        gossip: [
-            'I heard {friend} was kind by the {landmark}.',
-            'Word is the {landmark} looks bright today.',
-            '{catchphrase}',
-            'This ' + who + ' heard a gentle story about {friend}.',
-            'People say {friend} shares {item.plural} freely.',
-        ],
-    }
 }
 
 function firstText() {
     for (let i = 0; i < arguments.length; i++) {
         const value = arguments[i]
         if (typeof value !== 'string') continue
-        const text = value.replace(/\{/g, '').replace(/\s+/g, ' ').trim()
+        const text = value.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim()
         if (text.length > 0) return text
     }
     return ''
 }
 
-function slotMap(npc, ctx) {
+function slotMap(npc, ctx, rand) {
     const context = ctx && typeof ctx === 'object' ? ctx : {}
     const who = npc && typeof npc === 'object' ? npc : {}
-    const voice = who.voice && typeof who.voice === 'object' ? who.voice : {}
+    const time = firstText(context.timeOfDay, TIMES[Math.floor(rand() * TIMES.length)])
     return {
-        playerTitle: firstText(context.playerTitle, 'traveler'),
-        landmark: firstText(context.landmark, 'grove'),
-        friend: firstText(context.friend, 'Bram'),
-        item: firstText(context.item, 'berries'),
-        'item.plural': firstText(context.itemPlural, context.item, 'berries'),
-        n: firstText(context.n, 'three'),
-        catchphrase: firstText(context.catchphrase, voice.catchphrase, 'The grove keeps us.'),
-        pet: firstText(context.pet, 'the lamb'),
-        victim: firstText(context.victim, 'someone'),
-        name: firstText(who.name, 'Friend'),
-        role: firstText(who.role, 'neighbor'),
+        name: firstText(context.name, who.name, 'Friend'),
+        place: firstText(context.place, context.landmark, 'the grove'),
+        timeOfDay: time.length > 0 ? time : 'at dawn',
     }
 }
 
@@ -252,52 +262,28 @@ function fill(template, slots) {
         if (typeof value !== 'string' || value.length === 0 || value.indexOf('{') >= 0) return 'friend'
         return value
     })
-    return text.replace(/\{/g, '').replace(/\s+/g, ' ').trim()
-}
-
-function plainLine(archetype) {
-    return PLAIN[archetypeOf(archetype)]
-}
-
-function templateLine(npc, topic, seed, turn, slots) {
-    const archetype = archetypeOf(npc && npc.archetype)
-    const safeTopic = TOPICS.indexOf(topic) >= 0 ? topic : 'greeting'
-    const list = templatesFor(archetype)[safeTopic]
-    const rand = templateRand(seed, npc && npc.id, turn, safeTopic)
-    const index = Math.floor(rand() * list.length)
-    const filled = fill(list[index], slots)
-    if (acceptable(filled)) return filled
-    return plainLine(archetype)
+    return text.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim()
 }
 
 function speakLine(npc, topic, seed, turn, slots) {
-    const who = npc && typeof npc === 'object' ? npc : { id: 'npc-friend', archetype: 'keeper' }
+    const who = npc && typeof npc === 'object' ? npc : { id: 'npc-friend', archetype: 'keeper', name: 'Friend' }
     const archetype = archetypeOf(who.archetype)
     const safeTopic = TOPICS.indexOf(topic) >= 0 ? topic : 'greeting'
-    const filledSlots = slots || slotMap(who, {})
     const numericTurn = Number.isFinite(Number(turn)) ? Math.max(0, Math.floor(Number(turn))) : 0
-    if (safeTopic === 'smalltalk') {
-        const rand = talkRand(seed, who.id, numericTurn)
-        const corpus = corpusFor(archetype)
-        const chain = chainFor(archetype)
-        for (let attempt = 0; attempt < 5; attempt++) {
-            const line = walkChain(chain, rand)
-            if (markovAccept(line, corpus)) return line
-        }
-    }
-    const line = templateLine(who, safeTopic, seed, numericTurn, filledSlots)
-    return acceptable(line) ? line : plainLine(archetype)
+    const rand = talkRand(seed, who.id, numericTurn, safeTopic)
+    const bank = bankFor(archetype)
+    const index = Math.floor(rand() * bank.length)
+    const filled = fill(bank[index], slotMap(who, Object.assign({}, slots, { name: who.name }), rand))
+    if (lintLine(filled, archetype) === '' && acceptable(filled)) return filled
+    const plain = 'I am ' + firstText(who.name, 'a friend') + ', and I wish you a quiet day.'
+    return acceptable(plain) ? plain : 'I wish you a quiet and kindly day.'
 }
 
-function choiceList(npc) {
-    const archetype = npc && npc.archetype
-    let third = 'What are you doing?'
-    if (archetype === 'trader') third = 'What is for sale?'
-    else if (archetype === 'child') third = 'Want to play?'
+function choiceList() {
     return [
         { label: 'How is the day?', kind: 'ask', ref: 'smalltalk' },
         { label: 'Any news?', kind: 'ask', ref: 'gossip' },
-        { label: third, kind: 'ask', ref: 'questProgress' },
+        { label: 'What are you doing?', kind: 'ask', ref: 'questProgress' },
         { label: 'Bye', kind: 'bye', ref: '' },
     ]
 }
@@ -308,10 +294,10 @@ function startTurn(npc, ctx) {
     const topic = TOPICS.indexOf(context.topic) >= 0 ? context.topic : 'greeting'
     const seed = Number(context.seed) >>> 0 || 1
     const who = npc && typeof npc === 'object' ? npc : { id: 'npc-friend', archetype: 'keeper', name: 'Friend' }
-    const line = speakLine(who, topic, seed, turn, slotMap(who, context))
+    const line = speakLine(who, topic, seed, turn, context)
     return {
         line: line,
-        choices: choiceList(who),
+        choices: choiceList(),
         effects: [],
         topic: topic,
         turn: turn,
@@ -340,9 +326,10 @@ function choose(npc, ctx, index) {
 module.exports = {
     ARCHETYPES,
     TOPICS,
+    TIMES,
     acceptable,
-    corpusFor,
-    markovAccept,
+    lintLine,
+    bankFor,
     speakLine,
     startTurn,
     choose,

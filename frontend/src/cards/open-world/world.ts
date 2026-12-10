@@ -15,8 +15,8 @@ import {
     setFlash,
     standOnGround,
 } from './actors'
-import { betweenCamera, FADE_OPACITY, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
-import { calmAll, hitNpc, homeMood, nearestStrike, NpcState, stepNpc, strikeDamage } from './game'
+import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
+import { calmAll, hitNpc, homeMood, nearestStrike, NpcState, stepNpc, STRIKE_REACH, strikeDamage } from './game'
 import {
     ASSET_INFO,
     buildGrassPixels,
@@ -124,11 +124,26 @@ export type WorldHandle = {
     getPose: () => Pose
     setRemote: (pose: Pose) => void
     getPlayerState: () => PlayerState
+    pose: () => { x: number, z: number, yaw: number }
     heal: (amount: number) => void
     setWeaponEquipped: (equipped: boolean) => void
     frameTree: () => boolean
     frameTalk: (id?: string) => boolean
-    npcs: () => { id: string, name: string, archetype: string, mood: string, x: number, z: number }[]
+    frameLandmark: (id?: string) => boolean
+    focusSpeaker: (id: string | null) => void
+    speakerScreen: () => { npcId: string, name: string, head: { x: number, y: number }, feet: { x: number, y: number } } | null
+    npcs: () => {
+        id: string
+        name: string
+        archetype: string
+        mood: string
+        x: number
+        z: number
+        health: number
+        traits: string[]
+        home: string
+        relationships: { npcId: string, kind: string, strength: number }[]
+    }[]
     frameGem: (id?: string) => boolean
     frameReport: () => FrameReport
     livingGems: () => { id: string, item: string, alive: boolean, visible: boolean }[]
@@ -291,6 +306,13 @@ export function mountWorld(
 
     const desiredCam = new THREE.Vector3()
     const camLook = new THREE.Vector3()
+    const talkCam = new THREE.Vector3()
+    const talkLook = new THREE.Vector3()
+    let talkEnemy: Enemy | null = null
+    let talkBlend = 0
+    let talkFrom = 0
+    let talkGoal = 0
+    let talkStamp = 0
     const rayOrigin = new THREE.Vector3()
     const rayDir = new THREE.Vector3()
     const raycaster = new THREE.Raycaster()
@@ -563,6 +585,12 @@ export function mountWorld(
             pos.z + Math.cos(camYaw) * cp * dist
         )
         camLook.set(pos.x, lookY, pos.z)
+        const blend = talkWeight()
+        if (blend > 0.001 && talkEnemy != null && talkEnemy.alive) {
+            poseTalk(talkEnemy)
+            desiredCam.lerp(talkCam, blend)
+            camLook.lerp(talkLook, blend)
+        }
         resolveOcclusion(camLook)
         if (snapCam) {
             camera.position.copy(desiredCam)
@@ -570,7 +598,8 @@ export function mountWorld(
         } else {
             camera.position.lerp(desiredCam, 1 - Math.exp(-8 * dt))
         }
-        camera.lookAt(pos.x, lookY, pos.z)
+        camera.lookAt(camLook.x, camLook.y, camLook.z)
+        applyFadeOpacity()
     }
 
     function resolveOcclusion(look: THREE.Vector3): void {
@@ -625,6 +654,82 @@ export function mountWorld(
         restoreFades(next)
         concealFaded()
         publishOcclusion(look, fadedKeys.size)
+    }
+
+    function talkWeight(): number {
+        const t = Math.min(1, (performance.now() - talkStamp) / 300)
+        const s = t * t * (3 - 2 * t)
+        talkBlend = talkFrom + (talkGoal - talkFrom) * s
+        return talkBlend
+    }
+
+    function poseTalk(enemy: Enemy): void {
+        enemy.root.updateMatrixWorld(true)
+        const box = new THREE.Box3().setFromObject(enemy.root)
+        const headY = box.isEmpty() ? enemy.root.position.y + 1.5 : box.max.y
+        const feetY = box.isEmpty() ? enemy.root.position.y : box.min.y
+        const fx = Math.sin(facing)
+        const fz = Math.cos(facing)
+        const rx = Math.cos(facing)
+        const rz = -Math.sin(facing)
+        const back = 7.4
+        talkCam.set(
+            pos.x - fx * back + rx * 1.15,
+            pos.y + 1.85,
+            pos.z - fz * back + rz * 1.15
+        )
+        const savedPos = camera.position.clone()
+        const savedQuat = camera.quaternion.clone()
+        camera.position.copy(talkCam)
+        let lo = feetY - 2
+        let hi = headY + 0.4
+        const head = new THREE.Vector3(enemy.x, headY, enemy.z)
+        for (let i = 0; i < 8; i++) {
+            const mid = (lo + hi) / 2
+            camera.lookAt(enemy.x, mid, enemy.z)
+            camera.updateMatrixWorld(true)
+            const proj = head.clone().project(camera)
+            const frac = (1 - proj.y) * 0.5
+            if (frac > 0.275) hi = mid
+            else lo = mid
+        }
+        talkLook.set(enemy.x, (lo + hi) / 2, enemy.z)
+        camera.position.copy(savedPos)
+        camera.quaternion.copy(savedQuat)
+        camera.updateMatrixWorld(true)
+    }
+
+    function projectSpeaker(enemy: Enemy, y: number): { x: number, y: number } {
+        const point = new THREE.Vector3(enemy.x, y, enemy.z)
+        point.project(camera)
+        const rect = canvas.getBoundingClientRect()
+        return {
+            x: rect.left + (point.x * 0.5 + 0.5) * rect.width,
+            y: rect.top + (1 - (point.y * 0.5 + 0.5)) * rect.height,
+        }
+    }
+
+    function applyFadeOpacity(): void {
+        fadedKeys.forEach((slot) => {
+            const e = slot.clone.matrix.elements
+            let dist = Math.hypot(
+                e[12] - camera.position.x,
+                e[13] - camera.position.y,
+                e[14] - camera.position.z
+            )
+            for (let i = 0; i < canopies.length; i++) {
+                const canopy = canopies[i]
+                if (canopy.mesh !== slot.mesh || canopy.index !== slot.index) continue
+                const center = Math.hypot(
+                    camera.position.x - canopy.x,
+                    camera.position.y - canopy.y,
+                    camera.position.z - canopy.z
+                )
+                dist = Math.min(dist, Math.max(0, center - canopy.radius))
+            }
+            const mat = slot.clone.material as THREE.MeshStandardMaterial
+            mat.opacity = fadeOpacity(true, dist)
+        })
     }
 
     function revealForQuery(): void {
@@ -737,7 +842,7 @@ export function mountWorld(
         const mat = source.clone() as THREE.MeshStandardMaterial
         mat.transparent = true
         mat.depthWrite = false
-        mat.opacity = FADE_OPACITY
+        mat.opacity = fadeOpacity(true, 4)
         mat.alphaTest = 0
         mat.needsUpdate = true
         const clone = new THREE.Mesh(mesh.geometry, mat)
@@ -879,7 +984,7 @@ export function mountWorld(
     }
 
     function melee(): void {
-        const reach = Math.max(2.6, spec.weapon.range + 0.45)
+        const reach = STRIKE_REACH
         const bodies: { id: string, x: number, z: number, alive: boolean }[] = []
         for (let i = 0; i < enemies.length; i++) {
             const enemy = enemies[i]
@@ -989,6 +1094,10 @@ export function mountWorld(
         } else if (enemy.mood === 'provoked') {
             enemy.yaw = Math.atan2(dx, dz)
             enemy.windup = Math.max(enemy.windup, 0.16)
+        } else if (enemy === talkEnemy) {
+            enemy.goalX = enemy.x
+            enemy.goalZ = enemy.z
+            enemy.goalT = 30
         } else {
             if (enemy.goalT <= 0) {
                 const ang = Math.random() * Math.PI * 2
@@ -1448,21 +1557,36 @@ export function mountWorld(
     }
 
     function spawnLandmark(mark: { id: string, kind: string, x: number, z: number, r: number }): void {
-        const color = landmarkColor(mark.kind)
-        const pad = new THREE.Mesh(
-            new THREE.CylinderGeometry(Math.max(1.5, mark.r), Math.max(1.5, mark.r), 0.08, 6),
-            new THREE.MeshStandardMaterial({ color, roughness: 0.86, metalness: 0 })
+        const style = landmarkStyle(mark.kind)
+        const y = heightAt(mark.x, mark.z)
+        const radius = Math.max(1.5, mark.r)
+        const rim = new THREE.Mesh(
+            new THREE.CylinderGeometry(radius * 1.08, radius * 1.12, 0.14, 12),
+            new THREE.MeshBasicMaterial({ color: style.rim })
         )
-        pad.position.set(mark.x, heightAt(mark.x, mark.z) + 0.04, mark.z)
+        rim.position.set(mark.x, y + 0.02, mark.z)
+        scene.add(rim)
+        const fillMat = new THREE.MeshBasicMaterial({
+            color: style.fill,
+            transparent: style.water,
+            opacity: style.water ? 0.92 : 1,
+        })
+        const pad = new THREE.Mesh(
+            new THREE.CylinderGeometry(radius * 0.78, radius * 0.78, 0.05, 12),
+            fillMat
+        )
+        pad.position.set(mark.x, y + 0.07, mark.z)
         pad.receiveShadow = true
         scene.add(pad)
-        const post = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.16, 0.28, 2.6, 5),
-            new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0 })
-        )
-        post.position.set(mark.x, heightAt(mark.x, mark.z) + 1.3, mark.z)
-        post.castShadow = true
-        scene.add(post)
+        if (!style.water) {
+            const post = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.08, 0.14, 0.42, 5),
+                new THREE.MeshBasicMaterial({ color: style.rim })
+            )
+            post.position.set(mark.x, y + 0.28, mark.z)
+            post.castShadow = true
+            scene.add(post)
+        }
         landmarks.push({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z })
     }
 
@@ -1558,25 +1682,40 @@ export function mountWorld(
         }
     }
 
-    // Stand in talk range, and outside the take range of gems and pickups.
+    // Stand in talk range, on the side farthest from everyone else, so a
+    // swing at this person is not also standing on their neighbor.
     function standForTalk(npc: Enemy): void {
         let spotX = npc.x
-        let spotZ = npc.z + 1.95
+        let spotZ = npc.z + 1.55
+        let best = -1
         let found = false
-        for (let i = 0; i < 24 && !found; i++) {
-            const ang = i / 24 * Math.PI * 2
-            const x = npc.x + Math.sin(ang) * 1.95
-            const z = npc.z + Math.cos(ang) * 1.95
-            if (Math.hypot(x, z) > PLAY_RADIUS - 0.5) continue
-            if (blockedForTalk(x, z)) continue
-            spotX = x
-            spotZ = z
-            found = true
+        for (let ring = 0; ring < 4; ring++) {
+            const reach = 1.45 + ring * 0.2
+            for (let i = 0; i < 24; i++) {
+                const ang = i / 24 * Math.PI * 2
+                const x = npc.x + Math.sin(ang) * reach
+                const z = npc.z + Math.cos(ang) * reach
+                if (Math.hypot(x, z) > PLAY_RADIUS - 0.5) continue
+                if (blockedForTalk(x, z)) continue
+                let nearestOther = 99
+                for (let n = 0; n < enemies.length; n++) {
+                    const other = enemies[n]
+                    if (other === npc || !other.alive) continue
+                    nearestOther = Math.min(nearestOther, Math.hypot(other.x - x, other.z - z))
+                }
+                if (!found || nearestOther > best) {
+                    spotX = x
+                    spotZ = z
+                    best = nearestOther
+                    found = true
+                }
+            }
+            if (found && best >= 2.6) break
         }
         if (!found) {
             const len = Math.hypot(npc.x, npc.z) || 1
-            spotX = npc.x + npc.x / len * 1.95
-            spotZ = npc.z + npc.z / len * 1.95
+            spotX = npc.x + npc.x / len * 1.55
+            spotZ = npc.z + npc.z / len * 1.55
         }
         pos.x = spotX
         pos.z = spotZ
@@ -1587,6 +1726,9 @@ export function mountWorld(
         camYaw = facing + Math.PI
         camPitch = 0.42
         snapCam = true
+        npc.goalX = npc.x
+        npc.goalZ = npc.z
+        npc.goalT = 30
     }
 
     function blockedForTalk(x: number, z: number): boolean {
@@ -1663,6 +1805,9 @@ export function mountWorld(
                 yaw: round2(facing),
                 anim: ANIM_INDEX[anim],
             }
+        },
+        pose(): { x: number, z: number, yaw: number } {
+            return { x: round2(pos.x), z: round2(pos.z), yaw: round2(facing) }
         },
         getPlayerState(): PlayerState {
             return {
@@ -1785,18 +1930,49 @@ export function mountWorld(
             standForTalk(npc)
             return true
         },
-        npcs(): { id: string, name: string, archetype: string, mood: string, x: number, z: number }[] {
+        npcs(): {
+            id: string
+            name: string
+            archetype: string
+            mood: string
+            x: number
+            z: number
+            health: number
+            traits: string[]
+            home: string
+            relationships: { npcId: string, kind: string, strength: number }[]
+        }[] {
             const specs = spec.npcs == null ? [] : spec.npcs
-            const out: { id: string, name: string, archetype: string, mood: string, x: number, z: number }[] = []
+            const out: {
+                id: string
+                name: string
+                archetype: string
+                mood: string
+                x: number
+                z: number
+                health: number
+                traits: string[]
+                home: string
+                relationships: { npcId: string, kind: string, strength: number }[]
+            }[] = []
             for (let i = 0; i < enemies.length; i++) {
                 const enemy = enemies[i]
                 if (!enemy.alive || enemy.dying > 0) continue
                 let archetype = 'wanderer'
+                let traits: string[] = []
+                let home = ''
+                let relationships: { npcId: string, kind: string, strength: number }[] = []
                 for (let s = 0; s < specs.length; s++) {
-                    if (specs[s].id === enemy.npcId) {
-                        archetype = specs[s].archetype
-                        break
-                    }
+                    if (specs[s].id !== enemy.npcId) continue
+                    archetype = specs[s].archetype
+                    traits = specs[s].traits.slice()
+                    home = specs[s].home
+                    relationships = specs[s].relationships.map(rel => ({
+                        npcId: rel.npcId,
+                        kind: rel.kind,
+                        strength: rel.strength,
+                    }))
+                    break
                 }
                 out.push({
                     id: enemy.npcId,
@@ -1805,9 +1981,75 @@ export function mountWorld(
                     mood: enemy.mood,
                     x: round2(enemy.x),
                     z: round2(enemy.z),
+                    health: Math.max(0, Math.round(enemy.health)),
+                    traits,
+                    home,
+                    relationships,
                 })
             }
             return out
+        },
+        focusSpeaker(id: string | null): void {
+            if (typeof id === 'string' && id.length > 0) {
+                talkEnemy = null
+                for (let i = 0; i < enemies.length; i++) {
+                    if (enemies[i].npcId === id || enemies[i].id === id) {
+                        talkEnemy = enemies[i]
+                        break
+                    }
+                }
+                talkGoal = talkEnemy == null ? 0 : 1
+            } else {
+                talkGoal = 0
+            }
+            talkFrom = talkBlend
+            talkStamp = performance.now()
+        },
+        speakerScreen(): { npcId: string, name: string, head: { x: number, y: number }, feet: { x: number, y: number } } | null {
+            const enemy = talkEnemy
+            if (enemy == null || !enemy.alive) return null
+            enemy.root.updateMatrixWorld(true)
+            const box = new THREE.Box3().setFromObject(enemy.root)
+            const headY = box.isEmpty() ? enemy.root.position.y + 1.5 : box.max.y
+            const feetY = box.isEmpty() ? enemy.root.position.y : box.min.y
+            return {
+                npcId: enemy.npcId,
+                name: enemy.name,
+                head: projectSpeaker(enemy, headY),
+                feet: projectSpeaker(enemy, feetY),
+            }
+        },
+        frameLandmark(id?: string): boolean {
+            let mark: { id: string, kind: string, x: number, z: number } | null = null
+            if (typeof id === 'string' && id.length > 0) {
+                for (let i = 0; i < landmarks.length; i++) {
+                    if (landmarks[i].id === id) {
+                        mark = landmarks[i]
+                        break
+                    }
+                }
+            }
+            if (mark == null) {
+                for (let i = 0; i < landmarks.length; i++) {
+                    if (landmarks[i].kind === 'pond' || landmarks[i].kind === 'dock') {
+                        mark = landmarks[i]
+                        break
+                    }
+                }
+            }
+            if (mark == null && landmarks.length > 0) mark = landmarks[0]
+            if (mark == null) return false
+            const ang = Math.atan2(mark.x, mark.z)
+            pos.x = mark.x - Math.sin(ang) * 3.2
+            pos.z = mark.z - Math.cos(ang) * 3.2
+            pos.y = heightAt(pos.x, pos.z)
+            localRoot.position.set(pos.x, pos.y, pos.z)
+            facing = Math.atan2(mark.x - pos.x, mark.z - pos.z)
+            localRoot.rotation.y = facing
+            camYaw = facing + Math.PI
+            camPitch = 0.72
+            snapCam = true
+            return true
         },
         setRemote(pose: Pose): void {
             if (remoteHas) remoteFrom = renderedRemote()
@@ -2316,14 +2558,13 @@ function disposeOnce(seen: Set<unknown>, resource: { dispose?: () => void }): vo
     resource.dispose()
 }
 
-function landmarkColor(kind: string): string {
-    if (kind === 'pond' || kind === 'dock') return '#3a78e0'
-    if (kind === 'grove') return '#2f7a45'
-    if (kind === 'well' || kind === 'shrine') return '#e2a92e'
-    if (kind === 'ruin' || kind === 'rock') return '#8d9a94'
-    if (kind === 'camp') return '#c44830'
-    if (kind === 'bridge') return '#8a5a32'
-    return '#d7dde6'
+function landmarkStyle(kind: string): { fill: string, rim: string, water: boolean } {
+    if (kind === 'pond' || kind === 'dock') return { fill: '#0b3e52', rim: '#041820', water: true }
+    if (kind === 'grove') return { fill: '#314a36', rim: '#1b2820', water: false }
+    if (kind === 'well' || kind === 'shrine') return { fill: '#5c4e34', rim: '#2e2818', water: false }
+    if (kind === 'camp') return { fill: '#5a382e', rim: '#2c1c18', water: false }
+    if (kind === 'bridge') return { fill: '#4e3c2e', rim: '#261910', water: false }
+    return { fill: '#4a453c', rim: '#241f1a', water: false }
 }
 
 function assetUrl(file: string): string {

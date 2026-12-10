@@ -2,6 +2,7 @@ import { NpcSpec } from './npc'
 
 export const ARCHETYPES: readonly string[]
 export const TOPICS: readonly string[]
+export const TIMES: readonly string[]
 
 export type DialogueChoice = { label: string, kind: string, ref: string }
 
@@ -20,7 +21,10 @@ export type DialogueContext = {
     topic?: string
     playerTitle?: string
     landmark?: string
+    place?: string
+    name?: string
     friend?: string
+    timeOfDay?: string
     item?: string
     itemPlural?: string
     n?: string
@@ -29,11 +33,15 @@ export type DialogueContext = {
     victim?: string
 }
 
-export type DialogueSlots = Record<string, string>
-
 export function acceptable(line: string): boolean
-export function corpusFor(archetype: string): string[]
-export function markovAccept(line: string, corpus: string[]): boolean
-export function speakLine(npc: NpcSpec | { id?: string, archetype?: string, name?: string, voice?: { catchphrase?: string }, role?: string }, topic: string, seed: number, turn: number, slots?: DialogueSlots): string
+export function lintLine(line: string, archetype: string): string
+export function bankFor(archetype: string): string[]
+export function speakLine(
+    npc: NpcSpec | { id?: string, archetype?: string, name?: string },
+    topic: string,
+    seed: number,
+    turn: number,
+    slots?: DialogueContext
+): string
 export function startTurn(npc: NpcSpec, ctx: DialogueContext): DialogueTurn
 export function choose(npc: NpcSpec, ctx: DialogueContext, index: number): DialogueTurn
