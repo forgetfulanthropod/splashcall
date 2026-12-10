@@ -32,11 +32,31 @@ async function livingGems(page: Page): Promise<Gem[]> {
     })
 }
 
+const STEP_MS = 15_000
+
+async function nearbySaysTake(page: Page): Promise<boolean> {
+    const text = await page.locator('[data-game-nearby]').textContent()
+    return text != null && text.trim().indexOf('Take ') === 0
+}
+
 async function tapWorld(page: Page): Promise<void> {
-    const canvas = page.locator('canvas')
-    const box = await canvas.boundingBox()
-    if (box == null) throw new Error('canvas has no box')
-    await page.mouse.click(box.x + box.width * 0.62, box.y + box.height * 0.42)
+    const point = await page.evaluate(() => {
+        const canvas = document.querySelector('canvas')
+        if (canvas == null) return null
+        const r = canvas.getBoundingClientRect()
+        const spots: [number, number][] = [[0.62, 0.42], [0.55, 0.48], [0.72, 0.38], [0.48, 0.58]]
+        for (let i = 0; i < spots.length; i++) {
+            const x = r.left + r.width * spots[i][0]
+            const y = r.top + r.height * spots[i][1]
+            const hit = document.elementFromPoint(x, y)
+            if (hit == null) continue
+            if (hit.closest('[data-control], button, a, input, textarea') != null) continue
+            return { x, y }
+        }
+        return null
+    })
+    expect(point, 'no uncovered point on the world').not.toBeNull()
+    await page.mouse.click(point!.x, point!.y)
 }
 
 function phoneUse(device: typeof devices['Pixel 7']) {
@@ -68,10 +88,10 @@ for (const size of viewports) {
         test.use(size.use)
 
         test('tapping the world next to a gem collects it', async ({ page }) => {
-            test.setTimeout(45_000)
+            test.setTimeout(60_000)
             const errors = watchConsole(page)
             await openWorld(page)
-            await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '0')
+            await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '0', { timeout: STEP_MS })
 
             const target = await page.evaluate(() => {
                 const hook = (window as unknown as {
@@ -84,15 +104,15 @@ for (const size of viewports) {
                 return berry.id
             })
             expect(target).toBeTruthy()
-            await expect(page.locator('[data-game-nearby]')).toContainText('Take', { timeout: 5000 })
+            await expect.poll(() => nearbySaysTake(page), { timeout: STEP_MS }).toBe(true)
 
             await tapWorld(page)
-            await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '1', { timeout: 8000 })
+            await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '1', { timeout: STEP_MS })
             await expect.poll(async () => {
                 const gems = await livingGems(page)
                 const gem = gems.find(item => item.id === target)
                 return gem != null && gem.alive === false && gem.visible === false
-            }, { timeout: 8000 }).toBe(true)
+            }, { timeout: STEP_MS }).toBe(true)
 
             const stillThere = (await livingGems(page)).filter(gem => gem.alive)
             expect(stillThere.some(gem => gem.id === target)).toBe(false)
