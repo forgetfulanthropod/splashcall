@@ -1,5 +1,6 @@
-# Fast PR gate: type-check, unit tests (Voice Looper + Open World + server routes), web build, and a
-# headless Playwright smoke test on a phone-sized Chromium with a fake microphone.
+# Fast PR gate: type-check, unit tests (Voice Looper incl. auto-tune on synthetic tones, Open World,
+# server routes), web build, and headless Playwright tests on a phone-sized Chromium with a fake
+# microphone (including a 452 Hz tone through the looper's auto-tune).
 # Separate from "Mobile builds", which only proves the Android and iOS apps compile.
 name: Tests
 
@@ -42,7 +43,7 @@ jobs:
       - name: Type-check src
         run: pnpm run typecheck:ci
 
-      - name: Unit tests (Voice Looper, Open World, server routes)
+      - name: Unit tests (Voice Looper + auto-tune, Open World, server routes)
         run: pnpm run test:unit
 
       - name: Build the web app
@@ -58,7 +59,7 @@ jobs:
       - name: Install Chromium for Playwright
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Smoke test (phone viewport, fake microphone)
+      - name: Playwright tests (phone viewport, fake microphone, auto-tune tone)
         run: pnpm run test:e2e
 
       - name: Upload Playwright report
