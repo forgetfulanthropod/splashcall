@@ -78,7 +78,7 @@ export type CombatKit = {
 export type WorldEvent =
     | { type: 'pickup', id: string }
     | { type: 'gem', id: string, value: number }
-    | { type: 'talk', name: string, line: string }
+    | { type: 'talk', npcId: string, name: string, line: string }
     | { type: 'mood', name: string, line: string }
 
 export type WorldStatus = {
@@ -127,7 +127,8 @@ export type WorldHandle = {
     heal: (amount: number) => void
     setWeaponEquipped: (equipped: boolean) => void
     frameTree: () => boolean
-    frameTalk: () => boolean
+    frameTalk: (id?: string) => boolean
+    npcs: () => { id: string, name: string, archetype: string, mood: string, x: number, z: number }[]
     frameGem: (id?: string) => boolean
     frameReport: () => FrameReport
     livingGems: () => { id: string, item: string, alive: boolean, visible: boolean }[]
@@ -1271,8 +1272,10 @@ export function mountWorld(
                 const bar = makeHealthBar()
                 scene.add(bar.group)
                 const temperament = kind.temperament == null ? 'calm' : kind.temperament
+                const npcId = typeof kind.npcId === 'string' && kind.npcId.length > 0 ? kind.npcId : 'n' + index
                 const enemy: Enemy = {
                     id: 'n' + index,
+                    npcId,
                     name: kind.name,
                     group: kind.group == null || kind.group.length === 0 ? kind.name : kind.group,
                     temperament,
@@ -1555,6 +1558,49 @@ export function mountWorld(
         }
     }
 
+    // Stand in talk range, and outside the take range of gems and pickups.
+    function standForTalk(npc: Enemy): void {
+        let spotX = npc.x
+        let spotZ = npc.z + 1.95
+        let found = false
+        for (let i = 0; i < 24 && !found; i++) {
+            const ang = i / 24 * Math.PI * 2
+            const x = npc.x + Math.sin(ang) * 1.95
+            const z = npc.z + Math.cos(ang) * 1.95
+            if (Math.hypot(x, z) > PLAY_RADIUS - 0.5) continue
+            if (blockedForTalk(x, z)) continue
+            spotX = x
+            spotZ = z
+            found = true
+        }
+        if (!found) {
+            const len = Math.hypot(npc.x, npc.z) || 1
+            spotX = npc.x + npc.x / len * 1.95
+            spotZ = npc.z + npc.z / len * 1.95
+        }
+        pos.x = spotX
+        pos.z = spotZ
+        pos.y = heightAt(pos.x, pos.z)
+        localRoot.position.set(pos.x, pos.y, pos.z)
+        facing = Math.atan2(npc.x - pos.x, npc.z - pos.z)
+        localRoot.rotation.y = facing
+        camYaw = facing + Math.PI
+        camPitch = 0.42
+        snapCam = true
+    }
+
+    function blockedForTalk(x: number, z: number): boolean {
+        for (let i = 0; i < gems.length; i++) {
+            if (!gems[i].alive) continue
+            if (Math.hypot(gems[i].x - x, gems[i].z - z) < 1.82) return true
+        }
+        for (let i = 0; i < pickups.length; i++) {
+            if (!pickups[i].alive) continue
+            if (Math.hypot(pickups[i].x - x, pickups[i].z - z) < 1.82) return true
+        }
+        return false
+    }
+
     function tryInteract(): void {
         const near = nearest()
         if (near.gem != null) {
@@ -1574,7 +1620,7 @@ export function mountWorld(
         const lines = near.npc.dialogue.length > 0 ? near.npc.dialogue : ['The day is quiet.']
         const line = lines[near.npc.talkAt % lines.length]
         near.npc.talkAt += 1
-        options.onEvent({ type: 'talk', name: near.npc.name, line })
+        options.onEvent({ type: 'talk', npcId: near.npc.npcId, name: near.npc.name, line })
     }
 
     function fieldReport(): { hostile: number, peaceful: number, nearby: string, radar: string } {
@@ -1719,26 +1765,49 @@ export function mountWorld(
         seed(): number {
             return mountedSeed
         },
-        frameTalk(): boolean {
+        frameTalk(id?: string): boolean {
             let npc: Enemy | null = null
+            const wanted = typeof id === 'string' && id.length > 0
             for (let i = 0; i < enemies.length; i++) {
-                if (enemies[i].alive && enemies[i].dying <= 0) {
-                    npc = enemies[i]
-                    break
+                const enemy = enemies[i]
+                if (!enemy.alive || enemy.dying > 0) continue
+                if (wanted) {
+                    if (enemy.npcId === id || enemy.id === id) {
+                        npc = enemy
+                        break
+                    }
+                    continue
                 }
+                npc = enemy
+                break
             }
             if (npc == null) return false
-            const len = Math.hypot(npc.x, npc.z) || 1
-            pos.x = npc.x + npc.x / len * 1.15
-            pos.z = npc.z + npc.z / len * 1.15
-            pos.y = heightAt(pos.x, pos.z)
-            localRoot.position.set(pos.x, pos.y, pos.z)
-            facing = Math.atan2(npc.x - pos.x, npc.z - pos.z)
-            localRoot.rotation.y = facing
-            camYaw = facing + Math.PI
-            camPitch = 0.42
-            snapCam = true
+            standForTalk(npc)
             return true
+        },
+        npcs(): { id: string, name: string, archetype: string, mood: string, x: number, z: number }[] {
+            const specs = spec.npcs == null ? [] : spec.npcs
+            const out: { id: string, name: string, archetype: string, mood: string, x: number, z: number }[] = []
+            for (let i = 0; i < enemies.length; i++) {
+                const enemy = enemies[i]
+                if (!enemy.alive || enemy.dying > 0) continue
+                let archetype = 'wanderer'
+                for (let s = 0; s < specs.length; s++) {
+                    if (specs[s].id === enemy.npcId) {
+                        archetype = specs[s].archetype
+                        break
+                    }
+                }
+                out.push({
+                    id: enemy.npcId,
+                    name: enemy.name,
+                    archetype,
+                    mood: enemy.mood,
+                    x: round2(enemy.x),
+                    z: round2(enemy.z),
+                })
+            }
+            return out
         },
         setRemote(pose: Pose): void {
             if (remoteHas) remoteFrom = renderedRemote()
@@ -1772,6 +1841,7 @@ type Pickup = {
 
 type Enemy = {
     id: string
+    npcId: string
     name: string
     group: string
     temperament: WorldSpec['enemies'][number]['temperament']

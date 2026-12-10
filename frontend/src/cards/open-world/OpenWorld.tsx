@@ -5,7 +5,9 @@ import styled from 'styled-components'
 import { clearDataEvent, emitDataEvent, onDataEvent } from '../../connection/dataConn'
 import { imagineWorld } from './api'
 import { WorldProgress, WorldSave } from './asset-store'
+import { choose as chooseLine, startTurn } from './dialogue'
 import { collectGem, emptyWallet, Wallet } from './gems'
+import { NpcSpec } from './npc'
 import {
     addItem,
     Bag,
@@ -34,7 +36,9 @@ import {
     DESKTOP_STACK_LEFT,
     dialogueCanClose,
     dialogueMs,
+    dialogueRect,
     movedAway,
+    panelOutOfReach,
     HINT_BOTTOM,
     HINT_LEFT,
     HINT_MAX,
@@ -117,6 +121,7 @@ export default function OpenWorld(): JSX.Element {
     const nearbyRef = useRef('')
     const dismissTap = useRef(false)
     const dialogueRef = useRef<Dialogue | null>(null)
+    const chooseRef = useRef<(index: number) => void>(() => undefined)
     const closeForTap = useRef(false)
     const closeForFar = useRef(false)
     const closeTimer = useRef(0)
@@ -130,6 +135,7 @@ export default function OpenWorld(): JSX.Element {
     const [saveError, setSaveError] = useState<string | null>(null)
     const request = useRef(0)
     const touch = useTouchControls()
+    const viewport = useViewport()
     const catalog = catalogFrom(session.spec)
     const totals = statTotals(baseStats(session.spec.weapon.damage), loadout, catalog)
 
@@ -184,7 +190,19 @@ export default function OpenWorld(): JSX.Element {
                     return true
                 }
                 if (event.type === 'talk') {
-                    setDialogue({ name: event.name, line: event.line, opened: performance.now() })
+                    const npc = resolveNpc(specRef.current, event.npcId, event.name)
+                    const opened = startTurn(npc, talkContext(specRef.current, npc, 0, 'greeting'))
+                    setHint(false)
+                    setDialogue({
+                        panel: true,
+                        npcId: npc.id,
+                        name: npc.name,
+                        line: opened.line,
+                        choices: opened.choices,
+                        opened: performance.now(),
+                        turn: opened.turn,
+                        topic: opened.topic,
+                    })
                     return true
                 }
                 if (event.type === 'mood') {
@@ -269,6 +287,32 @@ export default function OpenWorld(): JSX.Element {
             if (tag === 'INPUT' || tag === 'TEXTAREA') return
             if (event.code === 'Space' || MOVE_CODES.indexOf(event.code) >= 0) event.preventDefault()
             if (jumpPressed({ code: event.code, repeat: event.repeat, typing: false })) input.jump = true
+            if (dialogueRef.current != null) {
+                if (event.code === 'Escape' && !event.repeat) {
+                    event.preventDefault()
+                    const choices = dialogueRef.current.choices
+                    let bye = choices.length - 1
+                    for (let i = 0; i < choices.length; i++) {
+                        if (choices[i].kind === 'bye') bye = i
+                    }
+                    chooseRef.current(bye)
+                    return
+                }
+                if (!event.repeat && (event.code === 'Digit1' || event.code === 'Numpad1')) {
+                    chooseRef.current(0)
+                    return
+                }
+                if (!event.repeat && (event.code === 'Digit2' || event.code === 'Numpad2')) {
+                    chooseRef.current(1)
+                    return
+                }
+                if (!event.repeat && (event.code === 'Digit3' || event.code === 'Numpad3')) {
+                    chooseRef.current(2)
+                    return
+                }
+                if ((event.code === 'KeyF' || event.code === 'KeyJ') && !event.repeat) return
+                if (event.code === 'KeyE' && !event.repeat) return
+            }
             if ((event.code === 'KeyF' || event.code === 'KeyJ') && !event.repeat) input.attack = true
             if (event.code === 'KeyE' && !event.repeat) input.interact = true
             if (event.code === 'KeyI' && !event.repeat) setBagOpen(open => !open)
@@ -307,6 +351,27 @@ export default function OpenWorld(): JSX.Element {
     }, [toast])
 
     dialogueRef.current = dialogue
+    chooseRef.current = (index: number): void => {
+        const current = dialogueRef.current
+        if (current == null) return
+        const npc = resolveNpc(specRef.current, current.npcId, current.name)
+        const next = chooseLine(npc, talkContext(specRef.current, npc, current.turn, current.topic), index)
+        if (next.closed) {
+            clearCloseTimer()
+            setDialogue(null)
+            return
+        }
+        setDialogue({
+            panel: true,
+            npcId: npc.id,
+            name: npc.name,
+            line: next.line,
+            choices: next.choices,
+            opened: performance.now(),
+            turn: next.turn,
+            topic: next.topic,
+        })
+    }
 
     function clearCloseTimer(): void {
         if (closeTimer.current === 0) return
@@ -348,11 +413,23 @@ export default function OpenWorld(): JSX.Element {
             talkAnchor.current = { x: player.x, z: player.z }
             return
         }
-        const left = movedAway(talkAnchor.current.x, talkAnchor.current.z, player.x, player.z)
+        const left = panelOutOfReach(
+            talkAnchor.current.x,
+            talkAnchor.current.z,
+            player.x,
+            player.z,
+            field.radar,
+            currentName(dialogueRef.current),
+        )
+        if (left && dialogue.panel === true) {
+            clearCloseTimer()
+            setDialogue(null)
+            return
+        }
         closeForFar.current = left
         if (left) tryCloseDialogue()
         else if (!closeForTap.current) clearCloseTimer()
-    }, [dialogue, field.x, field.z])
+    }, [dialogue, field.x, field.z, field.radar])
 
     useEffect(() => {
         worldRef.current?.setWeaponEquipped(weaponEquipped(loadout))
@@ -384,6 +461,25 @@ export default function OpenWorld(): JSX.Element {
                 const value = Number(node.getAttribute('data-dialogue-min'))
                 return Number.isFinite(value) ? value : null
             },
+            npcs: (): { id: string, name: string, archetype: string, mood: string, x: number, z: number }[] => (
+                worldRef.current == null ? [] : worldRef.current.npcs()
+            ),
+            talkTo: (id: string): boolean => {
+                const world = worldRef.current
+                if (world == null || world.frameTalk(id) !== true) return false
+                inputRef.current.interact = true
+                return true
+            },
+            dialogue: (): { npcId: string, line: string, choices: { label: string, kind: string }[] } | null => {
+                const current = dialogueRef.current
+                if (current == null || current.panel !== true) return null
+                return {
+                    npcId: current.npcId,
+                    line: current.line,
+                    choices: current.choices.map(choice => ({ label: choice.label, kind: choice.kind })),
+                }
+            },
+            choose: (index: number): void => { chooseRef.current(index) },
             interact: (): void => { inputRef.current.interact = true },
         }
         const host = window as Window & { __openWorld?: typeof hook }
@@ -446,7 +542,7 @@ export default function OpenWorld(): JSX.Element {
         if (moved < 14 && Date.now() - pressOrigin.current.t < 450) {
             // A tap on a gem in reach used to swing. Take it instead.
             if (nearbyRef.current.indexOf('Take ') === 0) inputRef.current.interact = true
-            else inputRef.current.attack = true
+            else if (dialogueRef.current == null) inputRef.current.attack = true
         }
         camPointer.current = null
     }
@@ -641,6 +737,11 @@ export default function OpenWorld(): JSX.Element {
         await refreshSaves()
     }
 
+    function requestAttack(): void {
+        if (dialogueRef.current != null) return
+        inputRef.current.attack = true
+    }
+
     nearbyRef.current = field.nearby
     const bagCount = bagTotal(bag)
     const interactLabel = field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'
@@ -729,7 +830,7 @@ export default function OpenWorld(): JSX.Element {
             {playingLocal && banner == null && <Note>You can still play this local world.</Note>}
             {banner != null && <Note data-game-note>{banner}</Note>}
             {toast != null && <Note data-game-toast>{toast}</Note>}
-            {dialogue != null && <Speech
+            {dialogue != null && dialogue.panel !== true && <Speech
                 data-game-dialogue
                 data-game-ui
                 data-dialogue-min={dialogueMs(dialogue.line)}
@@ -758,16 +859,48 @@ export default function OpenWorld(): JSX.Element {
             onUse={onUse}
             onClose={() => setBagOpen(false)}
         />}
-        {!touch && hint && <Hint data-game-ui data-game-hint>WASD or arrows · Shift run · Space jump · F to attack · click a gem to take it · E to talk or take · I for the bag</Hint>}
+        {dialogue != null && dialogue.panel === true && <DialoguePanel
+            data-dialogue-panel
+            data-game-dialogue
+            data-game-ui
+            data-control="dialogue"
+            data-speaker={dialogue.name}
+            data-dialogue-min={dialogueMs(dialogue.line)}
+            data-dialogue-opened={dialogue.opened}
+            style={panelStyle(dialogueRect(viewport.width, viewport.height, touch))}
+            role="dialog"
+            aria-label={'Talking with ' + dialogue.name}
+        >
+            <SpeechName>{dialogue.name}</SpeechName>
+            <SpeechLine data-dialogue-line>{dialogue.line}</SpeechLine>
+            {dialogue.choices.map((choice, index) =>
+                <ChoiceButton
+                    key={choice.kind + '-' + index}
+                    type="button"
+                    data-control="dialogue-choice"
+                    data-dialogue-choice={index}
+                    data-choice-kind={choice.kind}
+                    $bye={choice.kind === 'bye'}
+                    onPointerDown={(event) => {
+                        event.stopPropagation()
+                        event.preventDefault()
+                        chooseRef.current(index)
+                    }}
+                >
+                    {choice.label}
+                </ChoiceButton>
+            )}
+        </DialoguePanel>}
+        {!touch && hint && dialogue == null && <Hint data-game-ui data-game-hint>WASD or arrows · Shift run · Space jump · F to attack · click a gem to take it · E to talk or take · I for the bag</Hint>}
         {touch && <Joystick input={inputRef.current} />}
         <ActionStack $touch={touch} data-control="actions" data-game-ui>
             {touch ? <>
                 <JumpButton input={inputRef.current} />
                 <RoundButton label="Bag" control="bag" onPress={() => setBagOpen(open => !open)} />
-                <RoundButton label="Attack" control="attack" onPress={() => { inputRef.current.attack = true }} />
+                <RoundButton label="Attack" control="attack" dim={dialogue != null} onPress={requestAttack} />
                 <RoundButton label={interactLabel} control="interact" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
             </> : <>
-                <RoundButton label="Attack" control="attack" onPress={() => { inputRef.current.attack = true }} />
+                <RoundButton label="Attack" control="attack" dim={dialogue != null} onPress={requestAttack} />
                 <RoundButton label={interactLabel} control="interact" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
                 <RoundButton label="Bag" control="bag" onPress={() => setBagOpen(open => !open)} />
             </>}
@@ -775,7 +908,18 @@ export default function OpenWorld(): JSX.Element {
     </Root>
 }
 
-type Dialogue = { name: string, line: string, opened: number }
+type DialogueChoice = { label: string, kind: string, ref: string }
+
+type Dialogue = {
+    panel: boolean
+    npcId: string
+    name: string
+    line: string
+    choices: DialogueChoice[]
+    opened: number
+    turn: number
+    topic: string
+}
 
 type Session = {
     spec: WorldSpec
@@ -787,8 +931,117 @@ type Session = {
     collectedGems: string[]
 }
 
+function useViewport(): { width: number, height: number } {
+    const [size, setSize] = useState(() => ({
+        width: typeof window === 'undefined' ? 390 : window.innerWidth,
+        height: typeof window === 'undefined' ? 844 : window.innerHeight,
+    }))
+    useEffect(() => {
+        const update = (): void => setSize({ width: window.innerWidth, height: window.innerHeight })
+        update()
+        window.addEventListener('resize', update)
+        return () => window.removeEventListener('resize', update)
+    }, [])
+    return size
+}
+
+function panelStyle(rect: { left: number, bottom: number, width: number, height: number }): { left: number, bottom: number, width: number } {
+    return { left: rect.left, bottom: rect.bottom, width: rect.width }
+}
+
+function currentName(dialogue: Dialogue | null): string {
+    return dialogue == null ? '' : dialogue.name
+}
+
+function resolveNpc(spec: WorldSpec, npcId: string, name: string): NpcSpec {
+    const list = spec.npcs == null ? [] : spec.npcs
+    for (let i = 0; i < list.length; i++) {
+        if (list[i].id === npcId || list[i].name === name) return list[i]
+    }
+    return fallbackNpc(name, npcId)
+}
+
+function fallbackNpc(name: string, npcId: string): NpcSpec {
+    const id = npcId.length > 0 ? npcId : 'npc-friend'
+    return {
+        id: id,
+        name: name.length > 0 ? name : 'Friend',
+        archetype: 'wanderer',
+        role: 'Traveler',
+        traits: ['kind', 'shy'],
+        voice: { register: 'plain', catchphrase: 'The grove keeps us.' },
+        goals: ['Walk the path'],
+        likes: [],
+        dislikes: [],
+        schedule: [],
+        home: 'lm-grove',
+        relationships: [],
+        temperament: 'calm',
+        fight: 'chase',
+        look: { model: 'procedural', tint: '#6ea2e0', accessory: 'none', scale: 1 },
+        stats: { health: 18, speed: 1.5, damage: 5 },
+        inventory: [],
+        questHooks: [],
+        barks: ['The day is quiet.'],
+        affinity: 0,
+    }
+}
+
+function talkContext(spec: WorldSpec, npc: NpcSpec, turn: number, topic: string): {
+    seed: number
+    turn: number
+    topic: string
+    playerTitle: string
+    landmark: string
+    friend: string
+    item: string
+    itemPlural: string
+    n: string
+    catchphrase: string
+    pet: string
+    victim: string
+} {
+    const catchphrase = npc.voice.catchphrase
+    return {
+        seed: typeof spec.seed === 'number' ? spec.seed : worldSeed(spec.name),
+        turn: turn,
+        topic: topic,
+        playerTitle: 'traveler',
+        landmark: landmarkLabel(spec, npc.home),
+        friend: friendLabel(spec, npc),
+        item: 'berries',
+        itemPlural: 'berries',
+        n: 'three',
+        catchphrase: catchphrase != null && catchphrase.length > 0 ? catchphrase : 'The grove keeps us.',
+        pet: 'the lamb',
+        victim: 'someone',
+    }
+}
+
+function landmarkLabel(spec: WorldSpec, home: string): string {
+    const marks = spec.landmarks == null ? [] : spec.landmarks
+    for (let i = 0; i < marks.length; i++) {
+        if (marks[i].id !== home) continue
+        const words = marks[i].name.split(/\s+/).filter(word => word.length > 0).slice(0, 2)
+        if (words.length > 0) return words.join(' ')
+    }
+    return 'grove'
+}
+
+function friendLabel(spec: WorldSpec, npc: NpcSpec): string {
+    const rel = npc.relationships.length > 0 ? npc.relationships[0] : null
+    if (rel == null) return 'Bram'
+    const list = spec.npcs == null ? [] : spec.npcs
+    for (let i = 0; i < list.length; i++) {
+        if (list[i].id === rel.npcId) return list[i].name
+    }
+    return 'Bram'
+}
+
 function withCurrency(spec: WorldSpec): WorldSpec {
-    if (spec.gems != null && spec.gems.length >= 8 && spec.landmarks != null && spec.landmarks.length >= 2) return spec
+    if (spec.gems != null && spec.gems.length >= 8
+        && spec.landmarks != null && spec.landmarks.length >= 2
+        && spec.npcs != null && spec.npcs.length >= 4) return spec
     const seed = typeof spec.seed === 'number' ? spec.seed : worldSeed(spec.name)
     return decorateWorld(spec, seed)
 }
@@ -885,11 +1138,13 @@ function RoundButton({
     label,
     control,
     hidden,
+    dim,
     onPress,
 }: {
     label: string
     control: string
     hidden?: boolean
+    dim?: boolean
     onPress: () => void
 }): JSX.Element {
     const concealed = hidden === true
@@ -901,6 +1156,7 @@ function RoundButton({
         aria-label={label}
         aria-hidden={concealed}
         $hidden={concealed}
+        $dim={dim === true}
         tabIndex={concealed ? -1 : 0}
         onPointerDown={(event) => {
             event.stopPropagation()
@@ -1372,13 +1628,14 @@ const ActionStack = styled.div<{ $touch: boolean }>`
     `}
 `
 
-const Round = styled.button<{ $hidden: boolean }>`
+const Round = styled.button<{ $hidden: boolean, $dim: boolean }>`
     width: ${BUTTON}px;
     height: ${BUTTON}px;
     margin: 0;
     box-sizing: border-box;
     position: relative;
     z-index: 1;
+    opacity: ${p => p.$dim ? 0.45 : 1};
     visibility: ${p => p.$hidden ? 'hidden' : 'visible'};
     pointer-events: ${p => p.$hidden ? 'none' : 'auto'};
     padding: 0 8px;
@@ -1412,6 +1669,41 @@ const Jump = styled.button`
     &:active {
         transform: scale(0.94);
     }
+`
+
+const DialoguePanel = styled.div`
+    position: absolute;
+    z-index: 5;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    overflow: visible;
+    pointer-events: auto;
+    background: rgba(255, 255, 255, 0.96);
+    color: #1d2430;
+    border-radius: 16px;
+    box-shadow: 0 10px 22px rgba(28, 58, 32, 0.2);
+`
+
+const ChoiceButton = styled.button<{ $bye: boolean }>`
+    box-sizing: border-box;
+    width: 100%;
+    min-height: ${TOUCH_MIN}px;
+    margin: 0;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(22, 53, 36, 0.12);
+    background: ${p => p.$bye ? 'rgba(198, 72, 48, 0.92)' : 'rgba(255, 255, 255, 0.88)'};
+    color: ${p => p.$bye ? 'white' : '#24533a'};
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: left;
+    flex: 0 0 auto;
+    touch-action: manipulation;
 `
 
 const Speech = styled.div`
