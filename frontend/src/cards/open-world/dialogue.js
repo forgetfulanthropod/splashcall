@@ -311,6 +311,19 @@ function startTurn(npc, ctx) {
     const topic = TOPICS.indexOf(context.topic) >= 0 ? context.topic : 'greeting'
     const seed = Number(context.seed) >>> 0 || 1
     const who = npc && typeof npc === 'object' ? npc : { id: 'npc-friend', archetype: 'keeper', name: 'Friend' }
+    if (context.disposition === 'wary' || context.disposition === 'hostile') {
+        return {
+            line: 'I\'d rather not talk right now.',
+            choices: [
+                { label: 'I am sorry.', kind: 'apologize', ref: 'apologize' },
+                { label: 'Bye', kind: 'bye', ref: '' },
+            ],
+            effects: [],
+            topic: 'wary',
+            turn: turn,
+            closed: false,
+        }
+    }
     const line = speakLine(who, topic, seed, turn, context)
     return {
         line: line,
@@ -326,6 +339,16 @@ function choose(npc, ctx, index) {
     const current = startTurn(npc, ctx)
     const choice = current.choices[index]
     if (choice == null) return current
+    if (choice.kind === 'apologize') {
+        return {
+            line: 'Thank you. I can talk now.',
+            choices: choiceList(),
+            effects: [{ type: 'apologize', npcId: npc && npc.id ? npc.id : '' }],
+            topic: 'greeting',
+            turn: current.turn,
+            closed: false,
+        }
+    }
     if (choice.kind === 'bye') {
         return {
             line: current.line,

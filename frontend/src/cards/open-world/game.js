@@ -148,7 +148,7 @@ function stepNpc(npc, dt, player) {
     }
 }
 
-function hitNpc(npcs, id) {
+function hitNpc(npcs, id, options) {
     const list = Array.isArray(npcs) ? npcs : []
     let victim = null
     for (let i = 0; i < list.length; i++) {
@@ -157,6 +157,7 @@ function hitNpc(npcs, id) {
     if (victim == null || victim.down) {
         return list.map(npc => Object.assign({}, npc))
     }
+    const fast = options && options.fastIds && typeof options.fastIds === 'object' ? options.fastIds : null
     const radius = allyRadius(victim.temperament)
     return list.map(npc => {
         const copy = Object.assign({}, npc)
@@ -172,10 +173,28 @@ function hitNpc(npcs, id) {
             return copy
         }
         copy.mood = 'provoked'
-        copy.provoke = PROVOKE_SECONDS
+        copy.provoke = fast != null && fast[copy.id] === true ? 0.4 : PROVOKE_SECONDS
         copy.leash = 0
         return copy
     })
+}
+
+function strikeReport(npcs, id, options) {
+    const list = Array.isArray(npcs) ? npcs : []
+    const before = {}
+    for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].id) before[list[i].id] = list[i].mood
+    }
+    const next = hitNpc(list, id, options)
+    const allyIds = []
+    for (let i = 0; i < next.length; i++) {
+        const npc = next[i]
+        if (npc == null || npc.id === id) continue
+        const was = before[npc.id]
+        const joined = was !== 'aggro' && was !== 'provoked' && (npc.mood === 'provoked' || npc.mood === 'aggro')
+        if (joined) allyIds.push(npc.id)
+    }
+    return { npcs: next, victimId: id, allyIds: allyIds }
 }
 
 function calmAll(npcs) {
@@ -605,6 +624,7 @@ module.exports = {
     spawnNpc,
     stepNpc,
     hitNpc,
+    strikeReport,
     calmAll,
     STRIKE_REACH,
     STRIKE_COS,

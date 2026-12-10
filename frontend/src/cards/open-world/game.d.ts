@@ -48,7 +48,8 @@ export type Loadout = {
 export function homeMood(temperament: string): Mood
 export function spawnNpc(input: { id: string, temperament?: string, mood?: string, fight?: string, group?: string, x?: number, z?: number }): NpcState
 export function stepNpc(npc: NpcState, dt: number, player: { x: number, z: number }): StepResult
-export function hitNpc(npcs: NpcState[], id: string): NpcState[]
+export function hitNpc(npcs: NpcState[], id: string, options?: { fastIds?: { [id: string]: boolean } }): NpcState[]
+export function strikeReport(npcs: NpcState[], id: string, options?: { fastIds?: { [id: string]: boolean } }): { npcs: NpcState[], victimId: string, allyIds: string[] }
 export function calmAll(npcs: NpcState[]): NpcState[]
 export const STRIKE_REACH: number
 export const STRIKE_COS: number

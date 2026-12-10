@@ -230,6 +230,54 @@ test('a model world is sanitized and the key is not echoed', async function () {
     assert.equal(JSON.stringify(failed).includes(secret), false)
 })
 
+test('world images stay on, and a 403 from the image call still returns the world', async function () {
+    const secret = 'sk-art-fallback'
+    const payload = practiceWorldFor('meadow')
+    let images = 0
+    const result = await createWorldFromIdea('a meadow', {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.9.1.1',
+        fetchImpl: async function (url) {
+            if (String(url).indexOf('/images/') >= 0) {
+                images += 1
+                return { ok: false, status: 403, text: async function () { return '{"error":"credits"}' } }
+            }
+            return {
+                ok: true,
+                text: async function () {
+                    return JSON.stringify({ choices: [{ message: { content: JSON.stringify(payload) } }] })
+                },
+            }
+        },
+    })
+    assert.equal(result.status, 200)
+    assert.equal(result.body.world.name, 'Meadow')
+    assert.equal(result.body.art, null)
+    assert.ok(images > 0)
+    assert.equal(JSON.stringify(result).includes(secret), false)
+
+    let skipped = 0
+    const quiet = await createWorldFromIdea('a meadow', {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.9.1.2',
+        env: { OW_ART_ENABLED: '0' },
+        fetchImpl: async function (url) {
+            if (String(url).indexOf('/images/') >= 0) skipped += 1
+            return {
+                ok: true,
+                text: async function () {
+                    return JSON.stringify({ choices: [{ message: { content: JSON.stringify(payload) } }] })
+                },
+            }
+        },
+    })
+    assert.equal(quiet.status, 200)
+    assert.equal(quiet.body.art, null)
+    assert.equal(skipped, 0)
+})
+
 test('assets are stored once by hash and deleting a save keeps them', async function () {
     const store = createAssetStore(memoryDb())
     const first = await store.putAsset('{"name":"Meadow"}', 'spec')

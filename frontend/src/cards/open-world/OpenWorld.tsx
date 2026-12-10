@@ -8,6 +8,7 @@ import { WorldProgress, WorldSave } from './asset-store'
 import { choose as chooseLine, startTurn } from './dialogue'
 import { collectGem, emptyWallet, Wallet } from './gems'
 import { NpcSpec } from './npc'
+import { RelationMap } from './relations'
 import {
     addItem,
     Bag,
@@ -67,6 +68,12 @@ import { decorateWorld, generateWorld } from './worldgen'
 
 const MOVE_CODES = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
 
+function owtestRequested(): boolean {
+    if (typeof window === 'undefined') return false
+    if ((window as Window & { __owtest?: boolean }).__owtest === true) return true
+    return /(?:\?|&)owtest=1(?:&|$)/.test(window.location.search)
+}
+
 export default function OpenWorld(): JSX.Element {
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const worldRef = useRef<WorldHandle>(null)
@@ -94,6 +101,7 @@ export default function OpenWorld(): JSX.Element {
         art: null,
         revision: 0,
         collectedGems: [],
+        relations: null,
     }))
     const [health, setHealth] = useState(100)
     const [maxHealth, setMaxHealth] = useState(100)
@@ -108,6 +116,8 @@ export default function OpenWorld(): JSX.Element {
     const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
     const [playingLocal, setPlayingLocal] = useState(false)
     const [toast, setToast] = useState<string | null>(null)
+    const [notice, setNotice] = useState<string | null>(null)
+    const [plates, setPlates] = useState<{ id: string, name: string, tag: string, x: number, y: number }[]>([])
     const [banner, setBanner] = useState<string | null>(null)
     const [wallet, setWallet] = useState<Wallet>(() => emptyWallet())
     const bagRef = useRef<Bag>(emptyBag())
@@ -162,6 +172,8 @@ export default function OpenWorld(): JSX.Element {
             },
             kit: kitRef.current,
             collectedGems: session.collectedGems,
+            relations: session.relations,
+            owtest: owtestRequested(),
             onEvent: (event: WorldEvent): boolean => {
                 if (event.type === 'gem') {
                     if (collectedRef.current.indexOf(event.id) >= 0) return false
@@ -191,7 +203,10 @@ export default function OpenWorld(): JSX.Element {
                 }
                 if (event.type === 'talk') {
                     const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, event.npcId, event.name))
-                    const opened = startTurn(npc, talkContext(specRef.current, npc, 0, 'greeting'))
+                    const mood = worldRef.current == null ? null : worldRef.current.relations()[npc.id]
+                    const opened = startTurn(npc, Object.assign({}, talkContext(specRef.current, npc, 0, 'greeting'), {
+                        disposition: mood == null ? 'neutral' : mood.disposition,
+                    }))
                     setHint(false)
                     worldRef.current?.focusSpeaker(npc.id)
                     setDialogue({
@@ -207,7 +222,7 @@ export default function OpenWorld(): JSX.Element {
                     return true
                 }
                 if (event.type === 'mood') {
-                    setToast(event.line)
+                    setNotice(event.line)
                     return true
                 }
                 return false
@@ -355,8 +370,21 @@ export default function OpenWorld(): JSX.Element {
     chooseRef.current = (index: number): void => {
         const current = dialogueRef.current
         if (current == null) return
+        const shown = current.choices[index]
+        if (shown != null && shown.kind === 'bye') {
+            closeDialogue()
+            return
+        }
         const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, current.npcId, current.name))
-        const next = chooseLine(npc, talkContext(specRef.current, npc, current.turn, current.topic), index)
+        const mood = worldRef.current == null ? null : worldRef.current.relations()[npc.id]
+        const next = chooseLine(npc, Object.assign({}, talkContext(specRef.current, npc, current.turn, current.topic), {
+            disposition: mood == null ? 'neutral' : mood.disposition,
+        }), index)
+        const apologized = next.effects.some(effect => effect.type === 'apologize')
+        if (apologized) {
+            const accepted = worldRef.current != null && worldRef.current.apologize(npc.id)
+            if (!accepted) return
+        }
         if (next.closed) {
             closeDialogue()
             return
@@ -440,9 +468,18 @@ export default function OpenWorld(): JSX.Element {
     }, [loadout, ready, session.revision])
 
     useEffect(() => {
+        if (!ready) return undefined
+        const timer = window.setInterval(() => {
+            setPlates(worldRef.current == null ? [] : worldRef.current.nameplates())
+        }, 100)
+        return () => window.clearInterval(timer)
+    }, [ready, session.revision])
+
+    useEffect(() => {
         const hook = {
             frameTree: (): boolean => worldRef.current != null && worldRef.current.frameTree(),
             frameTalk: (id?: string): boolean => worldRef.current != null && worldRef.current.frameTalk(id),
+            frameBody: (id: string): boolean => worldRef.current != null && worldRef.current.frameBody(id),
             pose: () => (worldRef.current == null ? null : worldRef.current.pose()),
             frameGem: (id?: string): boolean => worldRef.current != null && worldRef.current.frameGem(id),
             frameReport: () => worldRef.current == null ? null : worldRef.current.frameReport(),
@@ -459,10 +496,21 @@ export default function OpenWorld(): JSX.Element {
                 worldRef.current == null ? [] : worldRef.current.landmarks()
             ),
             biome: () => (worldRef.current == null ? null : worldRef.current.biome()),
+            relations: () => (worldRef.current == null ? {} : worldRef.current.relations()),
+            hit: (id: string) => worldRef.current != null && worldRef.current.hit(id),
+            advance: (seconds: number) => worldRef.current != null && worldRef.current.advance(seconds),
+            apologize: (id: string) => worldRef.current != null && worldRef.current.apologize(id),
+            nameplates: () => (worldRef.current == null ? [] : worldRef.current.nameplates()),
+            tumbling: () => (worldRef.current == null ? [] : worldRef.current.tumbling()),
             project: (x: number, z: number, lift?: number) => (
                 worldRef.current == null
                     ? { x: 0, y: 0, inView: false }
                     : worldRef.current.project(x, z, lift)
+            ),
+            sample: (x: number, y: number) => (
+                worldRef.current == null
+                    ? Promise.resolve({ r: 0, g: 0, b: 0, luma: 1 })
+                    : worldRef.current.sample(x, y)
             ),
             presented: (): number => (worldRef.current == null ? 0 : worldRef.current.presented()),
             seed: (): number => (worldRef.current == null ? 0 : worldRef.current.seed()),
@@ -585,7 +633,7 @@ export default function OpenWorld(): JSX.Element {
         progress: WorldProgress | null,
     ): void {
         const kept = progress == null
-            ? { wallet: emptyWallet(), collectedGems: [] as string[] }
+            ? { wallet: emptyWallet(), collectedGems: [] as string[], relations: null as RelationMap | null }
             : progress
         walletRef.current = kept.wallet
         collectedRef.current = kept.collectedGems.slice()
@@ -603,6 +651,7 @@ export default function OpenWorld(): JSX.Element {
             art,
             revision: current.revision + 1,
             collectedGems: kept.collectedGems.slice(),
+            relations: kept.relations == null ? null : kept.relations,
         }))
     }
 
@@ -717,6 +766,7 @@ export default function OpenWorld(): JSX.Element {
             await writeWorldSave(session.spec, player, {
                 wallet: walletRef.current,
                 collectedGems: collectedRef.current.slice(),
+                relations: worldRef.current == null ? null : worldRef.current.relations(),
             })
             await refreshSaves()
             setSavesOpen(true)
@@ -767,7 +817,7 @@ export default function OpenWorld(): JSX.Element {
         onPointerCancel={onPointerUp}
         onContextMenu={(event) => event.preventDefault()}
     >
-        <Canvas key={session.revision} ref={canvasRef} />
+        <Canvas ref={canvasRef} />
         {!ready && <Loading>Opening {session.spec.name}…</Loading>}
         <Hud data-control="hud" data-game-ui>
             <Prompt onSubmit={onImagine}>
@@ -800,11 +850,11 @@ export default function OpenWorld(): JSX.Element {
                 {!touch && <Chip type="button" data-control="place" data-place={session.spec.name} onPointerDown={stopHud}>
                     {session.spec.name}
                 </Chip>}
-                {(!touch || biomesOpen) && practiceWorlds().map(world =>
-                    <Chip key={world.name} type="button" onPointerDown={stopHud} onClick={() => { setBiomesOpen(false); openPractice(world) }}>
+                {(!touch || biomesOpen) && practiceWorlds().map(world => (
+                    world.name === session.spec.name ? null : <Chip key={world.name} type="button" onPointerDown={stopHud} onClick={() => { setBiomesOpen(false); openPractice(world) }}>
                         {world.name}
                     </Chip>
-                )}
+                ))}
                 {touch ? <Chip
                     type="button"
                     data-control="world"
@@ -829,6 +879,7 @@ export default function OpenWorld(): JSX.Element {
                 </HealthTrack>
             </HealthRow>
             <Stats
+                $rose={field.hostile > 0}
                 data-game-mood
                 data-game-attack={totals.attack}
                 data-game-defense={totals.defense}
@@ -845,7 +896,18 @@ export default function OpenWorld(): JSX.Element {
             </Stats>
             {playingLocal && banner == null && <Note>You can still play this local world.</Note>}
             {banner != null && <Note data-game-note>{banner}</Note>}
+            {notice != null && <Note data-game-notice>{notice}</Note>}
             {toast != null && <Note data-game-toast>{toast}</Note>}
+            {plates.map(plate => (
+                <NameTag
+                    key={plate.id}
+                    data-npc-tag={plate.id}
+                    data-disposition={plate.tag}
+                    style={{ left: plate.x, top: plate.y }}
+                >
+                    {plate.name + ' · ' + plate.tag}
+                </NameTag>
+            ))}
             {dialogue != null && dialogue.panel !== true && <Speech
                 data-game-dialogue
                 data-game-ui
@@ -947,6 +1009,7 @@ type Session = {
     art: WorldArt | null
     revision: number
     collectedGems: string[]
+    relations: RelationMap | null
 }
 
 function useViewport(): { width: number, height: number } {
@@ -1499,14 +1562,28 @@ const HealthFill = styled.div`
     border-radius: 999px;
 `
 
-const Stats = styled.div`
+const Stats = styled.div<{ $rose?: boolean }>`
     align-self: flex-start;
     font-size: 13px;
     font-weight: 700;
-    color: #163524;
-    background: rgba(255, 255, 255, 0.88);
+    color: ${p => p.$rose ? '#8a2430' : '#163524'};
+    background: ${p => p.$rose ? 'rgba(255, 226, 226, 0.94)' : 'rgba(255, 255, 255, 0.88)'};
     border-radius: 999px;
     padding: 4px 10px;
+`
+
+const NameTag = styled.div`
+    position: fixed;
+    z-index: 6;
+    transform: translate(-50%, -120%);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 248, 236, 0.94);
+    color: #6a3b16;
+    font-size: 12px;
+    font-weight: 700;
+    pointer-events: none;
+    white-space: nowrap;
 `
 
 const Note = styled.p`

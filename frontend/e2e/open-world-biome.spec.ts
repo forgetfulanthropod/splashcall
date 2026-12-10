@@ -198,5 +198,65 @@ for (const size of viewports) {
             await page.screenshot({ path: '/opt/cursor/artifacts/biome-bazaar-after-' + size.slug + '.png' })
             expect(errors, errors.join('\n')).toEqual([])
         })
+
+        test('the grove pad is darker than the grass', async ({ page }) => {
+            test.setTimeout(60_000)
+            const errors = watchConsole(page)
+            await blockCreators(page)
+            await openWorld(page)
+            await imagine(page, 'grove clearing')
+            await expect.poll(async () => page.evaluate(() => {
+                const hook = (window as unknown as {
+                    __openWorld?: { landmarks: () => { kind: string }[] }
+                }).__openWorld
+                if (hook == null) return ''
+                return hook.landmarks().map(mark => mark.kind).join(',')
+            }), { timeout: 15_000 }).toContain('grove')
+            const reading = await page.evaluate(async () => {
+                const hook = (window as unknown as {
+                    __openWorld?: {
+                        landmarks: () => { id: string, kind: string, x: number, z: number }[]
+                        frameLandmark: (id?: string) => boolean
+                        project: (x: number, z: number, lift?: number) => { x: number, y: number, inView: boolean }
+                        sample: (x: number, y: number) => Promise<{ luma: number }>
+                    }
+                }).__openWorld
+                if (hook == null) return { pad: [], grass: [], why: 'no-hook' }
+                const marks = hook.landmarks()
+                const grove = marks.filter(mark => mark.kind === 'grove')[0]
+                if (grove == null || hook.frameLandmark(grove.id) !== true) {
+                    return { pad: [], grass: [], why: 'marks:' + marks.map(mark => mark.kind).join(',') }
+                }
+                await new Promise<void>(resolve => {
+                    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+                })
+                async function lumaAt(x: number, z: number): Promise<number | null> {
+                    const spot = hook!.project(x, z, 0.15)
+                    if (!spot.inView) return null
+                    const pixel = await hook!.sample(spot.x, spot.y)
+                    return pixel.luma
+                }
+                const pad: number[] = []
+                const grass: number[] = []
+                const near = [[1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6]]
+                const far = [[6.4, 0], [-6.4, 0], [0, 6.4], [0, -6.4]]
+                for (let i = 0; i < near.length; i++) {
+                    const value = await lumaAt(grove.x + near[i][0], grove.z + near[i][1])
+                    if (value != null) pad.push(value)
+                }
+                for (let i = 0; i < far.length; i++) {
+                    const value = await lumaAt(grove.x + far[i][0], grove.z + far[i][1])
+                    if (value != null) grass.push(value)
+                }
+                return { pad, grass, why: '' }
+            })
+            expect(reading).not.toBeNull()
+            expect(reading!.pad.length).toBeGreaterThan(0)
+            expect(reading!.grass.length).toBeGreaterThan(0)
+            const padLuma = reading!.pad.reduce((sum, value) => sum + value, 0) / reading!.pad.length
+            const grassLuma = reading!.grass.reduce((sum, value) => sum + value, 0) / reading!.grass.length
+            expect(padLuma).toBeLessThan(grassLuma)
+            expect(errors, errors.join('\n')).toEqual([])
+        })
     })
 }

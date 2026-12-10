@@ -16,7 +16,8 @@ import {
     standOnGround,
 } from './actors'
 import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
-import { calmAll, hitNpc, homeMood, nearestStrike, NpcState, stepNpc, STRIKE_REACH, strikeDamage } from './game'
+import { calmAll, homeMood, nearestStrike, NpcState, stepNpc, strikeReport, STRIKE_REACH, strikeDamage } from './game'
+import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
 import {
     ASSET_INFO,
     buildGrassPixels,
@@ -80,6 +81,8 @@ export type WorldEvent =
     | { type: 'gem', id: string, value: number }
     | { type: 'talk', npcId: string, name: string, line: string }
     | { type: 'mood', name: string, line: string }
+    | { type: 'hit', npcId: string, allies: string[] }
+    | { type: 'down', npcId: string }
 
 export type WorldStatus = {
     health: number
@@ -104,6 +107,8 @@ export type MountOptions = {
     kit?: CombatKit
     art?: { enemy?: string, weapon?: string } | null
     collectedGems?: string[]
+    relations?: RelationMap | null
+    owtest?: boolean
 }
 
 export type OccluderFade = {
@@ -129,6 +134,7 @@ export type WorldHandle = {
     setWeaponEquipped: (equipped: boolean) => void
     frameTree: () => boolean
     frameTalk: (id?: string) => boolean
+    frameBody: (id: string) => boolean
     frameLandmark: (id?: string) => boolean
     focusSpeaker: (id: string | null) => void
     speakerScreen: () => { npcId: string, name: string, head: { x: number, y: number }, feet: { x: number, y: number } } | null
@@ -143,6 +149,7 @@ export type WorldHandle = {
         traits: string[]
         home: string
         relationships: { npcId: string, kind: string, strength: number }[]
+        facing: number
     }[]
     frameGem: (id?: string) => boolean
     frameReport: () => FrameReport
@@ -157,6 +164,13 @@ export type WorldHandle = {
         props: { id: string, kind: string, x: number, z: number, yaw: number, scale: number, collide: number, color: string, accent: string }[]
     } | null
     project: (x: number, z: number, lift?: number) => { x: number, y: number, inView: boolean }
+    sample: (x: number, y: number) => Promise<{ r: number, g: number, b: number, luma: number }>
+    relations: () => RelationMap
+    hit: (id: string) => boolean
+    advance: (seconds: number) => boolean
+    apologize: (id: string) => boolean
+    nameplates: () => { id: string, name: string, tag: string, x: number, y: number }[]
+    tumbling: () => string[]
     presented: () => number
     seed: () => number
 }
@@ -183,6 +197,21 @@ const ANIM_INDEX: Record<AnimName, number> = { idle: 0, walk: 1, run: 2, jump: 3
 
 const PLAYER_MAX_HEALTH = 100
 
+let keptRenderer: { canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer } | null = null
+
+function rendererFor(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
+    if (keptRenderer != null && keptRenderer.canvas === canvas) return keptRenderer.renderer
+    if (keptRenderer != null) keptRenderer.renderer.dispose()
+    const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false,
+        alpha: false,
+        powerPreference: 'high-performance',
+    })
+    keptRenderer = { canvas, renderer }
+    return renderer
+}
+
 export function mountWorld(
     canvas: HTMLCanvasElement,
     input: WorldInput,
@@ -206,13 +235,9 @@ export function mountWorld(
     let disposed = false
     let raf = 0
     let pendingLoads = 2
+    delete canvas.dataset.ready
 
-    const renderer = new THREE.WebGLRenderer({
-        canvas,
-        antialias: false,
-        alpha: false,
-        powerPreference: 'high-performance',
-    })
+    const renderer = rendererFor(canvas)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap()))
     renderer.outputEncoding = THREE.sRGBEncoding
     renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -317,6 +342,8 @@ export function mountWorld(
     const talkCam = new THREE.Vector3()
     const talkLook = new THREE.Vector3()
     let talkEnemy: Enemy | null = null
+    let watchDown: Enemy | null = null
+    let watchSide = 0.4
     let talkBlend = 0
     let talkFrom = 0
     let talkGoal = 0
@@ -333,6 +360,10 @@ export function mountWorld(
     let characterTemplate: { scene: THREE.Group, animations: THREE.AnimationClip[] } | null = null
     let rockTemplate: THREE.Object3D | null = null
     const enemies: Enemy[] = []
+    let relations: RelationMap = restoreRelations(spec.npcs || [], options.relations)
+    let relationNow = 0
+    let relationAcc = 0
+    const owtest = options.owtest === true
     const projectiles: Bolt[] = []
     const pickups: Pickup[] = []
     const pickupList = Array.isArray(spec.pickups) ? spec.pickups : []
@@ -414,12 +445,20 @@ export function mountWorld(
     observer.observe(canvas)
 
     let presented = 0
+    let sampleRequest: { x: number, y: number, resolve: (pixel: { r: number, g: number, b: number, luma: number }) => void } | null = null
     function frame(): void {
         raf = requestAnimationFrame(frame)
         if (document.hidden) return
         const dt = Math.min(0.05, clock.getDelta())
         step(dt)
+        const sampling = sampleRequest
+        if (sampling != null) localRoot.visible = false
         renderer.render(scene, camera)
+        if (sampling != null) {
+            sampleRequest = null
+            localRoot.visible = true
+            sampling.resolve(readCanvas(renderer, canvas, sampling.x, sampling.y))
+        }
         presented += 1
     }
     raf = requestAnimationFrame(frame)
@@ -577,6 +616,19 @@ export function mountWorld(
     }
 
     function placeCamera(dt: number): void {
+        if (watchDown != null && watchDown.dying > 0) {
+            const y = heightAt(watchDown.x, watchDown.z) + 0.7
+            desiredCam.set(
+                watchDown.x + Math.sin(watchSide) * CAM_DIST,
+                y + 2.2,
+                watchDown.z + Math.cos(watchSide) * CAM_DIST
+            )
+            camLook.set(watchDown.x, y, watchDown.z)
+            camera.position.copy(desiredCam)
+            camera.lookAt(camLook.x, camLook.y, camLook.z)
+            return
+        }
+        if (watchDown != null) watchDown = null
         const lookY = pos.y + CAM_LOOK_Y * spec.player.scale
         let dist = CAM_DIST
         const cp = Math.cos(camPitch)
@@ -993,6 +1045,13 @@ export function mountWorld(
 
         for (let i = 0; i < enemies.length; i++) stepEnemy(enemies[i], dt, i)
         stepBolts(dt)
+        relationAcc += dt
+        if (relationAcc >= 1) {
+            const whole = Math.floor(relationAcc)
+            relationAcc -= whole
+            relationNow += whole
+            relations = applyEvent(relations, spec.npcs || [], { type: 'tick', seconds: whole })
+        }
         publishStatus()
     }
 
@@ -1048,6 +1107,14 @@ export function mountWorld(
 
     // A peaceful person you are facing, or the one framed for talk, waits
     // instead of wandering out of a swing.
+    function wantsSpace(enemy: Enemy, dist: number): boolean {
+        if (enemy === talkEnemy) return false
+        if (enemy.mood === 'aggro' || enemy.mood === 'provoked') return false
+        const rel = relations[enemy.npcId]
+        if (rel == null) return false
+        return (rel.disposition === 'wary' || rel.disposition === 'hostile') && dist < 6
+    }
+
     function heldForPlayer(enemy: Enemy, dist: number): boolean {
         if (enemy.mood === 'aggro' || enemy.mood === 'provoked') return false
         if (!(dist <= 3) || dist < 0.05) return false
@@ -1062,18 +1129,25 @@ export function mountWorld(
         if (!enemy.alive) {
             if (enemy.dying > 0) {
                 enemy.dying -= dt
-                const fall = 1 - Math.max(0, enemy.dying / 0.7)
+                const fall = 1 - Math.max(0, enemy.dying / 2.6)
+                const squash = Math.min(1, fall * 1.5)
                 enemy.root.visible = true
-                enemy.root.rotation.x = fall * 1.35
-                enemy.root.position.y = heightAt(enemy.x, enemy.z) - fall * 0.45
-                enemy.bar.visible = fall < 0.8
-                paintBar(enemy, 0)
-                if (enemy.dying <= 0) {
-                    enemy.root.visible = false
-                    enemy.bar.visible = false
-                    enemy.root.rotation.x = 0
-                    enemy.respawn = 5.5
+                enemy.root.rotation.x = Math.min(1.2, fall * 2.2)
+                enemy.root.rotation.z = Math.sin(fall * 8) * (1 - fall * 0.4) * 1.05
+                enemy.root.scale.set(
+                    enemy.scale * (1 + squash * 0.18),
+                    enemy.scale * (1 - squash * 0.28),
+                    enemy.scale
+                )
+                const ground = heightAt(enemy.x, enemy.z)
+                enemy.root.position.y = ground + Math.sin(Math.min(1, fall) * Math.PI) * 0.22
+                if (enemy.stars != null) {
+                    enemy.stars.visible = true
+                    enemy.stars.position.set(enemy.x, ground + 0.85, enemy.z)
+                    enemy.stars.rotation.y += dt * 6
                 }
+                enemy.bar.visible = false
+                if (enemy.dying <= 0) standBackUp(enemy)
                 return
             }
             enemy.respawn -= dt
@@ -1119,6 +1193,10 @@ export function mountWorld(
         } else if (enemy.mood === 'provoked') {
             enemy.yaw = Math.atan2(dx, dz)
             enemy.windup = Math.max(enemy.windup, 0.16)
+        } else if (wantsSpace(enemy, dist)) {
+            wishX = enemy.x - pos.x
+            wishZ = enemy.z - pos.z
+            enemy.goalT = 1
         } else if (enemy === talkEnemy || heldForPlayer(enemy, dist)) {
             enemy.goalX = enemy.x
             enemy.goalZ = enemy.z
@@ -1298,21 +1376,31 @@ export function mountWorld(
     function hurtEnemy(enemy: Enemy, amount: number): void {
         if (!enemy.alive || enemy.dying > 0) return
         const wasHostile = enemy.mood === 'aggro' || enemy.mood === 'provoked'
-        const next = hitNpc(enemies.map(toNpc), enemy.id)
-        let allies = 0
+        const fastIds: { [id: string]: boolean } = {}
         for (let i = 0; i < enemies.length; i++) {
-            const before = enemies[i].mood
-            applyNpc(enemies[i], next[i])
-            const joined = enemies[i] !== enemy
-                && before !== 'aggro'
-                && before !== 'provoked'
-                && (enemies[i].mood === 'provoked' || enemies[i].mood === 'aggro')
-            if (joined) allies += 1
+            const rel = relations[enemies[i].npcId]
+            if (rel != null && (rel.grudge || rel.disposition === 'hostile')) fastIds[enemies[i].id] = true
+            if (enemies[i].mood === 'aggro' || enemies[i].mood === 'provoked') fastIds[enemies[i].id] = true
+        }
+        const report = strikeReport(enemies.map(toNpc), enemy.id, { fastIds })
+        const allyNpcIds: string[] = []
+        for (let i = 0; i < enemies.length; i++) {
+            applyNpc(enemies[i], report.npcs[i])
+            if (report.allyIds.indexOf(enemies[i].id) >= 0) allyNpcIds.push(enemies[i].npcId)
+        }
+        relations = applyEvent(relations, spec.npcs || [], {
+            type: 'hit',
+            npcId: enemy.npcId,
+            allyIds: allyNpcIds,
+            now: relationNow,
+        })
+        if (options.onEvent != null) {
+            options.onEvent({ type: 'hit', npcId: enemy.npcId, allies: allyNpcIds })
         }
         if (!wasHostile && options.onEvent != null) {
-            const line = allies > 0
-                ? enemy.name + ' and nearby friends turn hostile.'
-                : enemy.name + ' turns hostile.'
+            const line = allyNpcIds.length > 0
+                ? enemy.name + ' and nearby friends turn hostile. You struck first.'
+                : enemy.name + ' turns hostile. You struck first.'
             options.onEvent({ type: 'mood', name: enemy.name, line })
         }
         enemy.health = Math.max(0, enemy.health - amount)
@@ -1327,12 +1415,28 @@ export function mountWorld(
         if (enemy.health > 0) return
         enemy.alive = false
         enemy.health = 0
-        enemy.dying = 0.7
+        enemy.dying = 2.6
         enemy.windup = 0
+        if (enemy.stars != null) enemy.stars.visible = true
+        relations = applyEvent(relations, spec.npcs || [], { type: 'down', npcId: enemy.npcId, now: relationNow })
+        if (options.onEvent != null) options.onEvent({ type: 'down', npcId: enemy.npcId })
         if (!enemy.dropped && enemy.loot.length > 0) {
             enemy.dropped = true
             spawnPickup(enemy.loot, enemy.x, enemy.z)
         }
+    }
+
+    function standBackUp(enemy: Enemy): void {
+        enemy.alive = true
+        enemy.health = Math.max(8, Math.round(enemy.maxHealth * 0.5))
+        enemy.dying = 0
+        enemy.respawn = 0
+        enemy.root.visible = true
+        enemy.root.rotation.set(0, enemy.yaw, 0)
+        enemy.root.scale.setScalar(enemy.scale)
+        enemy.bar.visible = true
+        if (enemy.stars != null) enemy.stars.visible = false
+        paintBar(enemy, 1)
     }
 
     function reviveEnemy(enemy: Enemy, index: number): void {
@@ -1365,7 +1469,46 @@ export function mountWorld(
         return true
     }
 
+    function colliderClearance(x: number, z: number): number {
+        let nearest = 16
+        for (let i = 0; i < colliders.length; i++) {
+            const c = colliders[i]
+            nearest = Math.min(nearest, Math.hypot(x - c.x, z - c.z) - c.r)
+        }
+        return nearest
+    }
+
+    function tumbleView(x: number, z: number): { ang: number, clear: boolean } {
+        const y = heightAt(x, z) + 0.8
+        let best = 0.6
+        let bestClear = false
+        for (let i = 0; i < 8; i++) {
+            const ang = i / 8 * Math.PI * 2 + 0.4
+            const cx = x + Math.sin(ang) * CAM_DIST
+            const cz = z + Math.cos(ang) * CAM_DIST
+            const dx = cx - x
+            const dy = 2.2
+            const dz = cz - z
+            const full = Math.hypot(dx, dy, dz)
+            rayDir.set(dx / full, dy / full, dz / full)
+            rayOrigin.set(x, y, z)
+            raycaster.set(rayOrigin, rayDir)
+            raycaster.near = 0
+            raycaster.far = full
+            const hits = occluderMeshes.length === 0 ? [] : raycaster.intersectObjects(occluderMeshes, false)
+            let blocked = false
+            for (let h = 0; h < hits.length; h++) {
+                if (hits[h].distance < full - 0.6) blocked = true
+            }
+            if (!blocked) return { ang, clear: true }
+            if (!bestClear) best = ang
+        }
+        return { ang: best, clear: bestClear }
+    }
+
     function spawnEnemies(): void {
+        const starGeo = new THREE.OctahedronGeometry(0.16, 0)
+        const starMat = new THREE.MeshBasicMaterial({ color: '#ffcc33' })
         let index = 0
         for (let k = 0; k < spec.enemies.length; k++) {
             const kind = spec.enemies[k]
@@ -1404,6 +1547,15 @@ export function mountWorld(
                     root.add(makeCreature(kind.tint))
                 }
                 scene.add(root)
+                const stars = new THREE.Group()
+                stars.visible = false
+                for (let s = 0; s < 3; s++) {
+                    const star = new THREE.Mesh(starGeo, starMat)
+                    const ang = s / 3 * Math.PI * 2
+                    star.position.set(Math.cos(ang) * 0.28, 0.05 * s, Math.sin(ang) * 0.28)
+                    stars.add(star)
+                }
+                scene.add(stars)
                 const bar = makeHealthBar()
                 scene.add(bar.group)
                 const temperament = kind.temperament == null ? 'calm' : kind.temperament
@@ -1419,6 +1571,7 @@ export function mountWorld(
                     leash: 0,
                     dialogue: kind.dialogue == null || kind.dialogue.length === 0 ? ['The day is quiet.'] : kind.dialogue,
                     talkAt: 0,
+                    stars,
                     loot: kind.loot == null ? '' : kind.loot,
                     dropped: false,
                     behavior: kind.behavior,
@@ -1588,26 +1741,22 @@ export function mountWorld(
         const radius = Math.max(1.5, mark.r)
         const rim = new THREE.Mesh(
             new THREE.CylinderGeometry(radius * 1.08, radius * 1.12, 0.14, 12),
-            new THREE.MeshBasicMaterial({ color: style.rim })
+            padMaterial(style.rim, false)
         )
         rim.position.set(mark.x, y + 0.02, mark.z)
         scene.add(rim)
-        const fillMat = new THREE.MeshBasicMaterial({
-            color: style.fill,
-            transparent: style.water,
-            opacity: style.water ? 0.92 : 1,
-        })
         const pad = new THREE.Mesh(
             new THREE.CylinderGeometry(radius * 0.78, radius * 0.78, 0.05, 12),
-            fillMat
+            padMaterial(style.fill, style.water)
         )
         pad.position.set(mark.x, y + 0.07, mark.z)
         pad.receiveShadow = true
+        pad.name = 'landmark-fill'
         scene.add(pad)
         if (!style.water) {
             const post = new THREE.Mesh(
                 new THREE.CylinderGeometry(0.08, 0.14, 0.42, 5),
-                new THREE.MeshBasicMaterial({ color: style.rim })
+                padMaterial(style.rim, false)
             )
             post.position.set(mark.x, y + 0.28, mark.z)
             post.castShadow = true
@@ -1817,11 +1966,14 @@ export function mountWorld(
 
     return {
         dispose(): void {
+            if (disposed) return
             disposed = true
             cancelAnimationFrame(raf)
             observer.disconnect()
-            disposeScene(scene)
-            renderer.dispose()
+            const leftover = scene
+            // Free the old meshes after the replacement world has a frame.
+            // Doing it inline was stalling the first paint of the new place.
+            window.setTimeout(() => disposeScene(leftover), 300)
         },
         getPose(): Pose {
             return {
@@ -1971,6 +2123,80 @@ export function mountWorld(
                 props,
             }
         },
+        relations(): RelationMap {
+            const out: RelationMap = {}
+            const ids = Object.keys(relations)
+            for (let i = 0; i < ids.length; i++) {
+                const rel = relations[ids[i]]
+                out[ids[i]] = {
+                    affinity: rel.affinity,
+                    baseline: rel.baseline,
+                    disposition: rel.disposition,
+                    grudge: rel.grudge,
+                    notes: rel.notes.map(note => ({ kind: note.kind, text: note.text, weight: note.weight })),
+                    summary: rel.summary,
+                    lastHit: rel.lastHit,
+                    recent: rel.recent.map(item => ({ delta: item.delta, hop: item.hop, spread: item.spread })),
+                }
+            }
+            return out
+        },
+        hit(id: string): boolean {
+            for (let i = 0; i < enemies.length; i++) {
+                const enemy = enemies[i]
+                if (enemy.npcId !== id && enemy.id !== id) continue
+                if (!enemy.alive || enemy.dying > 0) return false
+                hurtEnemy(enemy, strikeDamage(kit.attack, 0))
+                return true
+            }
+            return false
+        },
+        advance(seconds: number): boolean {
+            if (!owtest) return false
+            const whole = Math.max(0, Math.round(Number(seconds) || 0))
+            relationNow += whole
+            relations = applyEvent(relations, spec.npcs || [], { type: 'tick', seconds: whole })
+            return true
+        },
+        apologize(id: string): boolean {
+            const before = relations[id]
+            if (before == null) return false
+            relations = applyEvent(relations, spec.npcs || [], { type: 'apologize', npcId: id, now: relationNow })
+            return relations[id].grudge === false && before.grudge === true
+        },
+        nameplates(): { id: string, name: string, tag: string, x: number, y: number }[] {
+            const plates: { id: string, name: string, tag: string, x: number, y: number, dist: number }[] = []
+            for (let i = 0; i < enemies.length; i++) {
+                const enemy = enemies[i]
+                if (!enemy.alive || enemy.dying > 0) continue
+                const rel = relations[enemy.npcId]
+                if (rel == null) continue
+                if (rel.disposition !== 'wary' && rel.disposition !== 'hostile') continue
+                const spot = projectSpeaker(enemy, enemy.root.position.y + 1.8)
+                plates.push({
+                    id: enemy.npcId,
+                    name: enemy.name,
+                    tag: rel.disposition,
+                    x: spot.x,
+                    y: spot.y,
+                    dist: Math.hypot(enemy.x - pos.x, enemy.z - pos.z),
+                })
+            }
+            plates.sort((a, b) => a.dist - b.dist)
+            return plates.slice(0, 4).map(plate => ({ id: plate.id, name: plate.name, tag: plate.tag, x: plate.x, y: plate.y }))
+        },
+        tumbling(): string[] {
+            const ids: string[] = []
+            for (let i = 0; i < enemies.length; i++) {
+                if (enemies[i].dying > 0) ids.push(enemies[i].npcId)
+            }
+            return ids
+        },
+        sample(x: number, y: number): Promise<{ r: number, g: number, b: number, luma: number }> {
+            return new Promise(resolve => {
+                sampleRequest = { x, y, resolve }
+            })
+        },
         project(x: number, z: number, lift = 1.1): { x: number, y: number, inView: boolean } {
             const point = new THREE.Vector3(x, heightAt(x, z) + lift, z)
             camera.updateMatrixWorld()
@@ -2009,6 +2235,57 @@ export function mountWorld(
             standForTalk(npc)
             return true
         },
+        frameBody(id: string): boolean {
+            let npc: Enemy | null = null
+            for (let i = 0; i < enemies.length; i++) {
+                if (enemies[i].npcId !== id && enemies[i].id !== id) continue
+                if (enemies[i].dying <= 0) return false
+                npc = enemies[i]
+                break
+            }
+            if (npc == null) return false
+            talkEnemy = null
+            talkGoal = 0
+            talkFrom = 0
+            talkBlend = 0
+            talkStamp = 0
+            let view = tumbleView(npc.x, npc.z)
+            let bestClear = colliderClearance(npc.x, npc.z)
+            if (!view.clear || bestClear < 3) {
+                let found = false
+                for (let ring = 2; ring <= 10 && !found; ring += 2) {
+                    for (let i = 0; i < 8; i++) {
+                        const ang = i / 8 * Math.PI * 2 + ring
+                        const x = npc.x + Math.sin(ang) * ring
+                        const z = npc.z + Math.cos(ang) * ring
+                        if (Math.hypot(x, z) > PLAY_RADIUS - 2 || !enemyCanStand(x, z)) continue
+                        const room = colliderClearance(x, z)
+                        if (room < 3) continue
+                        const next = tumbleView(x, z)
+                        if (!next.clear) continue
+                        npc.x = x
+                        npc.z = z
+                        npc.root.position.x = x
+                        npc.root.position.z = z
+                        view = next
+                        found = true
+                        break
+                    }
+                }
+            }
+            watchSide = view.ang
+            watchDown = npc
+            const stand = watchSide + 2.1
+            pos.x = npc.x + Math.sin(stand) * 3.2
+            pos.z = npc.z + Math.cos(stand) * 3.2
+            pos.y = heightAt(pos.x, pos.z)
+            localRoot.position.set(pos.x, pos.y, pos.z)
+            localRoot.visible = true
+            facing = Math.atan2(npc.x - pos.x, npc.z - pos.z)
+            localRoot.rotation.y = facing
+            snapCam = true
+            return true
+        },
         npcs(): {
             id: string
             name: string
@@ -2020,6 +2297,7 @@ export function mountWorld(
             traits: string[]
             home: string
             relationships: { npcId: string, kind: string, strength: number }[]
+            facing: number
         }[] {
             const specs = spec.npcs == null ? [] : spec.npcs
             const out: {
@@ -2033,6 +2311,7 @@ export function mountWorld(
                 traits: string[]
                 home: string
                 relationships: { npcId: string, kind: string, strength: number }[]
+                facing: number
             }[] = []
             for (let i = 0; i < enemies.length; i++) {
                 const enemy = enemies[i]
@@ -2064,6 +2343,7 @@ export function mountWorld(
                     traits,
                     home,
                     relationships,
+                    facing: round2(enemy.yaw),
                 })
             }
             return out
@@ -2172,6 +2452,7 @@ type Enemy = {
     leash: number
     dialogue: string[]
     talkAt: number
+    stars: THREE.Group | null
     loot: string
     dropped: boolean
     behavior: WorldSpec['enemies'][number]['behavior']
@@ -2636,6 +2917,58 @@ function disposeOnce(seen: Set<unknown>, resource: { dispose?: () => void }): vo
     if (resource == null || resource.dispose == null || seen.has(resource)) return
     seen.add(resource)
     resource.dispose()
+}
+
+function padMaterial(hex: string, water: boolean): THREE.Material {
+    const color = new THREE.Color(hex)
+    color.convertSRGBToLinear()
+    const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: water,
+        opacity: water ? 0.92 : 1,
+    })
+    // The hex is the color we want on screen. Tone mapping treats an unlit
+    // dark fill as bright radiance and lifts it above the grass.
+    mat.toneMapped = false
+    return mat
+}
+
+function readCanvas(renderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement, x: number, y: number): { r: number, g: number, b: number, luma: number } {
+    const gl = renderer.getContext()
+    const rect = canvas.getBoundingClientRect()
+    const bufW = gl.drawingBufferWidth
+    const bufH = gl.drawingBufferHeight
+    const width = rect.width > 1 ? rect.width : canvas.clientWidth
+    const height = rect.height > 1 ? rect.height : canvas.clientHeight
+    const px = Math.round((x - rect.left) / width * bufW)
+    const py = Math.round(bufH - (y - rect.top) / height * bufH)
+    const size = 5
+    const ox = Math.max(0, Math.min(bufW - size, px - 2))
+    const oy = Math.max(0, Math.min(bufH - size, py - 2))
+    const pixels = new Uint8Array(size * size * 4)
+    gl.readPixels(ox, oy, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+    let r = 0
+    let g = 0
+    let b = 0
+    const count = size * size
+    for (let i = 0; i < count; i++) {
+        r += pixels[i * 4]
+        g += pixels[i * 4 + 1]
+        b += pixels[i * 4 + 2]
+    }
+    const rn = r / count / 255
+    const gn = g / count / 255
+    const bn = b / count / 255
+    const lin = (channel: number): number => (
+        channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
+    )
+    const luma = 0.2126 * lin(rn) + 0.7152 * lin(gn) + 0.0722 * lin(bn)
+    return {
+        r: Math.round(rn * 1000) / 1000,
+        g: Math.round(gn * 1000) / 1000,
+        b: Math.round(bn * 1000) / 1000,
+        luma: Math.round(luma * 1000) / 1000,
+    }
 }
 
 function landmarkStyle(kind: string): { fill: string, rim: string, water: boolean } {
