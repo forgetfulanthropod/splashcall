@@ -601,10 +601,11 @@ export function mountWorld(
             camLook.lerp(talkLook, blend)
         }
         resolveOcclusion(camLook)
-        // The talk pose already eases over 300 ms. The follow glide would
-        // keep chasing that pose for another second, so snap while it runs.
-        const easingTalk = talkStamp > 0 && performance.now() - talkStamp < 400
-        if (snapCam || easingTalk) {
+        // The talk pose eases over 300 ms. Copy that pose directly for the
+        // ease and a short hold after it, so a late frame cannot lerp
+        // onward from a half-eased camera.
+        const talkAge = talkStamp > 0 ? performance.now() - talkStamp : 1e9
+        if (snapCam || talkAge < 1000) {
             camera.position.copy(desiredCam)
             snapCam = false
         } else {
@@ -2082,6 +2083,7 @@ export function mountWorld(
             }
             talkFrom = talkBlend
             talkStamp = performance.now()
+            canvas.dataset.talkAt = String(talkStamp)
         },
         speakerScreen(): { npcId: string, name: string, head: { x: number, y: number }, feet: { x: number, y: number } } | null {
             const enemy = talkEnemy

@@ -80,11 +80,20 @@ async function talkTo(page: Page, id: string): Promise<void> {
 
 async function assertFramingSettles(page: Page, npcId: string): Promise<void> {
     const opened = await page.evaluate((id) => {
+        const canvas = document.querySelector('canvas')
+        if (canvas instanceof HTMLCanvasElement) delete canvas.dataset.talkAt
         const hook = (window as unknown as { __openWorld?: { talkTo: (who: string) => boolean } }).__openWorld
         return hook != null && hook.talkTo(id)
     }, npcId)
     expect(opened).toBe(true)
+    await expect.poll(async () => page.evaluate(() => {
+        const canvas = document.querySelector('canvas')
+        return canvas instanceof HTMLCanvasElement ? canvas.dataset.talkAt || '' : ''
+    }), { timeout: 5000 }).not.toBe('')
     await page.waitForTimeout(500)
+    await page.evaluate(() => new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
     const mid = await page.evaluate(() => {
         const hook = (window as unknown as { __openWorld?: { speakerScreen: () => SpeakerScreen } }).__openWorld
         return hook == null || hook.speakerScreen == null ? null : hook.speakerScreen()
