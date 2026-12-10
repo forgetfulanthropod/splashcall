@@ -2244,6 +2244,8 @@ function assetUrl(file: string): string {
 }
 
 function pixelRatioCap(): number {
+    // A 1280-wide software framebuffer was the slow part of Imagine on CI.
+    if ((window.innerWidth || 0) >= 1000) return 1
     const nav = navigator as Navigator & { deviceMemory?: number }
     const mem = nav.deviceMemory
     const cores = navigator.hardwareConcurrency || 8

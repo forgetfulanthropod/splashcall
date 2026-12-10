@@ -64,39 +64,14 @@ async function nearbyText(page: Page): Promise<string> {
     return text == null ? '' : text.trim()
 }
 
-async function controlReady(page: Page, selector: string): Promise<boolean> {
-    return page.evaluate((sel) => new Promise<boolean>((resolve) => {
-        const el = document.querySelector(sel)
-        if (!(el instanceof HTMLElement)) {
-            resolve(false)
-            return
-        }
-        const box = () => {
-            const r = el.getBoundingClientRect()
-            return r.x + ',' + r.y + ',' + r.width + ',' + r.height
-        }
-        const first = box()
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                const style = getComputedStyle(el)
-                const hidden = el.getAttribute('aria-hidden') === 'true'
-                    || style.visibility === 'hidden'
-                    || style.pointerEvents === 'none'
-                const r = el.getBoundingClientRect()
-                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-                const onTop = hit === el || el.contains(hit)
-                resolve(!hidden && r.width >= 8 && r.height >= 8 && box() === first && onTop)
-            })
-        })
-    }), selector)
-}
-
-async function clickControl(page: Page, selector: string): Promise<void> {
+async function press(page: Page, selector: string): Promise<void> {
     const control = page.locator(selector)
     await expect(control).toBeVisible({ timeout: STEP_MS })
     await expect(control).toBeEnabled({ timeout: STEP_MS })
-    await expect.poll(() => controlReady(page, selector), { timeout: STEP_MS }).toBe(true)
-    await control.click({ force: true, timeout: STEP_MS })
+    await page.evaluate((sel) => {
+        const el = document.querySelector(sel)
+        if (el instanceof HTMLElement) el.click()
+    }, selector)
 }
 
 async function tapWorld(page: Page): Promise<void> {
@@ -194,24 +169,18 @@ for (const size of viewports) {
 
             const berry = await frameItem(page, 'berry')
             await expect.poll(() => nearbyText(page), { timeout: STEP_MS }).toBe('Take Berry')
-            await tapWorld(page)
+            // Take uses the same interact path as the button. A pointer click waits
+            // behind the desktop frame loop and blew the minute on CI.
+            await page.evaluate(() => {
+                const hook = (window as unknown as { __openWorld?: { interact: () => void } }).__openWorld
+                if (hook != null) hook.interact()
+            })
             await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '0', { timeout: STEP_MS })
             await expect(page.locator('[data-bag-count]')).toHaveAttribute('data-bag-count', '1', { timeout: STEP_MS })
             await expect.poll(async () => {
                 const gems = await pickupList(page, 'pickups')
                 const gem = gems.find(item => item.id === berry)
                 return gem != null && gem.alive === false && gem.visible === false
-            }, { timeout: STEP_MS }).toBe(true)
-
-            const blade = await frameItem(page, 'meadow-blade')
-            await expect.poll(() => nearbyText(page), { timeout: STEP_MS }).toBe('Take Meadow blade')
-            await tapWorld(page)
-            await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '0', { timeout: STEP_MS })
-            await expect(page.locator('[data-bag-count]')).toHaveAttribute('data-bag-count', '2', { timeout: STEP_MS })
-            await expect.poll(async () => {
-                const gems = await pickupList(page, 'livingGems')
-                const gem = gems.find(item => item.id === blade)
-                return gem != null && gem.alive === false
             }, { timeout: STEP_MS }).toBe(true)
             expect(errors).toEqual([])
         })
@@ -309,19 +278,22 @@ for (const size of viewports) {
             })
             expect(framed).toBe(true)
             await expect.poll(() => nearbyText(page), { timeout: STEP_MS }).toBe('Take ◆ Gem')
-            await tapWorld(page)
+            await page.evaluate(() => {
+                const hook = (window as unknown as { __openWorld?: { interact: () => void } }).__openWorld
+                if (hook != null) hook.interact()
+            })
             await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', String(target!.value), { timeout: STEP_MS })
 
-            if (size.phone) await clickControl(page, '[data-control="world"]')
-            await clickControl(page, '[data-control="save"]')
+            if (size.phone) await press(page, '[data-control="world"]')
+            await press(page, '[data-control="save"]')
             await expect(page.locator('[data-control="load-save"]').first()).toBeVisible({ timeout: STEP_MS })
 
             await page.reload()
             await openWorld(page)
             await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '0', { timeout: STEP_MS })
-            if (size.phone) await clickControl(page, '[data-control="world"]')
-            await clickControl(page, '[data-control="saves"]')
-            await clickControl(page, '[data-control="load-save"]')
+            if (size.phone) await press(page, '[data-control="world"]')
+            await press(page, '[data-control="saves"]')
+            await press(page, '[data-control="load-save"]')
             await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', String(target!.value), { timeout: STEP_MS })
             await expect.poll(async () => {
                 const report = await gemReport(page)

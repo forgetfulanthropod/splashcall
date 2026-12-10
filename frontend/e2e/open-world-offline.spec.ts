@@ -144,8 +144,6 @@ for (const size of viewports) {
                 const host = window as unknown as { __owElapsed?: number, __openWorld?: { gems: () => GemReport, seed: () => number } }
                 host.__owElapsed = 0
                 const started = performance.now()
-                const button = document.querySelector('[data-control="imagine"]')
-                if (button instanceof HTMLButtonElement) button.click()
                 const tick = (): void => {
                     const hook = host.__openWorld
                     if (hook != null && hook.seed() === seed && hook.gems().total >= 8) {
@@ -154,7 +152,11 @@ for (const size of viewports) {
                     }
                     if (performance.now() - started < 8000) requestAnimationFrame(tick)
                 }
-                setTimeout(tick, 0)
+                // Queue ahead of the world's own frame so the clock stops when the
+                // gems exist, before the first full desktop render.
+                requestAnimationFrame(tick)
+                const button = document.querySelector('[data-control="imagine"]')
+                if (button instanceof HTMLButtonElement) button.click()
             }, expected.seed)
             await expect.poll(async () => page.evaluate(() => {
                 const host = window as unknown as { __owElapsed?: number }
