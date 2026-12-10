@@ -8,7 +8,9 @@ export default defineConfig({
     testDir: './e2e',
     timeout: 30_000,
     retries: process.env.CI ? 1 : 0,
-    workers: 1,
+    // Two workers on CI: looper-layers.spec.ts is ~95 s of real-time audio and uses little CPU, so it
+    // overlaps with the Open World specs instead of running after them.
+    workers: process.env.CI ? 2 : 1,
     reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
     use: {
         ...devices['Pixel 7'],
@@ -18,6 +20,11 @@ export default defineConfig({
             args: [
                 '--use-fake-ui-for-media-stream',
                 '--use-fake-device-for-media-stream',
+                // CI has no GPU. Use ANGLE's SwiftShader backend explicitly: the page's main thread no
+                // longer waits on every software-rendered WebGL frame, which Open World (three.js)
+                // otherwise throttles to ~1-2 fps and starves Playwright's rAF-based actionability checks.
+                // e2e/test-base.ts drains the queued frames between tests.
+                '--use-angle=swiftshader',
             ],
         },
         trace: 'retain-on-failure',
