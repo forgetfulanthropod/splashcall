@@ -1,4 +1,5 @@
-import { deviceStore, WorldSave } from './asset-store'
+import { deviceStore, WorldProgress, WorldSave } from './asset-store'
+import { emptyWallet } from './gems'
 import {
     buildGrassPixels,
     buildPlacements,
@@ -43,7 +44,17 @@ export async function rememberWorld(spec: WorldSpec): Promise<StoredWorld> {
     }
 }
 
-export async function writeWorldSave(spec: WorldSpec, player: PlayerState): Promise<WorldSave> {
+export function normalizeProgress(progress: WorldProgress | null | undefined): WorldProgress {
+    const source = progress != null && progress.wallet != null ? progress.wallet : emptyWallet()
+    const gems = Math.max(0, Math.round(Number(source.gems)) || 0)
+    const lifetime = Math.max(gems, Math.round(Number(source.lifetime)) || 0)
+    const collected = progress != null && Array.isArray(progress.collectedGems)
+        ? progress.collectedGems.filter(id => typeof id === 'string')
+        : []
+    return { wallet: { gems, lifetime }, collectedGems: collected }
+}
+
+export async function writeWorldSave(spec: WorldSpec, player: PlayerState, progress?: WorldProgress | null): Promise<WorldSave> {
     const stored = await rememberWorld(spec)
     const save: WorldSave = {
         id: Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
@@ -59,6 +70,7 @@ export async function writeWorldSave(spec: WorldSpec, player: PlayerState): Prom
             yaw: player.yaw,
             health: Math.max(1, Math.min(100, Math.round(player.health))),
         },
+        progress: normalizeProgress(progress),
     }
     const store = await deviceStore()
     await store.writeSave(save)
@@ -80,7 +92,7 @@ export async function assetStoreBytes(): Promise<number> {
     return store.totalBytes()
 }
 
-export async function loadWorldSave(save: WorldSave): Promise<{ spec: WorldSpec, player: PlayerState, pixels: Uint8Array, placements: Placement[] }> {
+export async function loadWorldSave(save: WorldSave): Promise<{ spec: WorldSpec, player: PlayerState, pixels: Uint8Array, placements: Placement[], progress: WorldProgress }> {
     const store = await deviceStore()
     const specAsset = await store.getAsset(save.specHash)
     if (specAsset == null || typeof specAsset.data !== 'string') {
@@ -105,6 +117,7 @@ export async function loadWorldSave(save: WorldSave): Promise<{ spec: WorldSpec,
         spec,
         pixels: texture,
         placements,
+        progress: normalizeProgress(save.progress),
         player: {
             x: save.player.x,
             y: save.player.y,

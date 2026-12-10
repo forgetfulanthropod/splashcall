@@ -1,7 +1,11 @@
+import { Capacitor } from '@capacitor/core'
+import { Haptics, ImpactStyle } from '@capacitor/haptics'
 import React, { FormEvent, useEffect, useRef, useState } from 'react'
 import styled from 'styled-components'
 import { clearDataEvent, emitDataEvent, onDataEvent } from '../../connection/dataConn'
 import { imagineWorld } from './api'
+import { WorldProgress, WorldSave } from './asset-store'
+import { collectGem, emptyWallet, Wallet } from './gems'
 import {
     addItem,
     Bag,
@@ -51,10 +55,11 @@ import {
     TOUCH_MIN,
 } from './layout'
 import { imageToTexturePixels, WorldArt } from './paint'
+import { worldSeed } from './rng'
 import { assetStoreBytes, formatBytes, listWorldSaves, loadWorldSave, rememberWorld, removeWorldSave, writeWorldSave } from './saves'
 import { Placement, practiceWorlds, WorldSpec } from './spec'
 import { CombatKit, mountWorld, PlayerState, Pose, WorldEvent, WorldHandle, WorldInput, WorldStatus } from './world'
-import { WorldSave } from './asset-store'
+import { decorateWorld, generateWorld } from './worldgen'
 
 const MOVE_CODES = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
 
@@ -78,12 +83,13 @@ export default function OpenWorld(): JSX.Element {
     const [ready, setReady] = useState(false)
     const [hint, setHint] = useState(true)
     const [session, setSession] = useState<Session>(() => ({
-        spec: practiceWorlds()[0],
+        spec: withCurrency(practiceWorlds()[0]),
         player: null,
         pixels: null,
         placements: null,
         art: null,
         revision: 0,
+        collectedGems: [],
     }))
     const [health, setHealth] = useState(100)
     const [maxHealth, setMaxHealth] = useState(100)
@@ -97,7 +103,15 @@ export default function OpenWorld(): JSX.Element {
     const [worldOpen, setWorldOpen] = useState(false)
     const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
     const [playingLocal, setPlayingLocal] = useState(false)
+    const [toast, setToast] = useState<string | null>(null)
+    const [banner, setBanner] = useState<string | null>(null)
+    const [wallet, setWallet] = useState<Wallet>(() => emptyWallet())
     const bagRef = useRef<Bag>(emptyBag())
+    const walletRef = useRef<Wallet>(emptyWallet())
+    const collectedRef = useRef<string[]>([])
+    const specRef = useRef(session.spec)
+    specRef.current = session.spec
+    walletRef.current = wallet
     const kitRef = useRef<CombatKit>({ attack: practiceWorlds()[0].weapon.damage, defense: 0, speed: 0, maxHp: 100 })
     const pressOrigin = useRef({ x: 0, y: 0, t: 0 })
     const nearbyRef = useRef('')
@@ -109,7 +123,6 @@ export default function OpenWorld(): JSX.Element {
     const talkAnchor = useRef<{ x: number, z: number } | null>(null)
     const [idea, setIdea] = useState('')
     const [imagining, setImagining] = useState(false)
-    const [notice, setNotice] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [savesOpen, setSavesOpen] = useState(false)
     const [saves, setSaves] = useState<WorldSave[]>([])
@@ -142,18 +155,32 @@ export default function OpenWorld(): JSX.Element {
                 if (alive) setReady(true)
             },
             kit: kitRef.current,
+            collectedGems: session.collectedGems,
             onEvent: (event: WorldEvent): boolean => {
+                if (event.type === 'gem') {
+                    if (collectedRef.current.indexOf(event.id) >= 0) return false
+                    collectedRef.current = collectedRef.current.concat(event.id)
+                    setWallet(current => {
+                        const next = collectGem(current, event.value).wallet
+                        walletRef.current = next
+                        return next
+                    })
+                    setToast('+' + event.value + ' ◆')
+                    chime()
+                    buzz()
+                    return true
+                }
                 if (event.type === 'pickup') {
                     const def = catalogFrom(session.spec)[event.id]
                     if (def == null) return false
                     const result = addItem(bagRef.current, def, 1)
                     if (result.added < 1) {
-                        setNotice('Your bag is full.')
+                        setToast('Your bag is full.')
                         return false
                     }
                     bagRef.current = result.bag
                     setBag(result.bag)
-                    setNotice('Picked up ' + def.name + '.')
+                    setToast('Picked up ' + def.name + '.')
                     return true
                 }
                 if (event.type === 'talk') {
@@ -161,7 +188,7 @@ export default function OpenWorld(): JSX.Element {
                     return true
                 }
                 if (event.type === 'mood') {
-                    setNotice(event.line)
+                    setToast(event.line)
                     return true
                 }
                 return false
@@ -274,10 +301,10 @@ export default function OpenWorld(): JSX.Element {
     }, [hint, touch])
 
     useEffect(() => {
-        if (notice == null) return undefined
-        const timer = window.setTimeout(() => setNotice(null), NOTICE_MS)
+        if (toast == null) return undefined
+        const timer = window.setTimeout(() => setToast(null), NOTICE_MS)
         return () => window.clearTimeout(timer)
-    }, [notice])
+    }, [toast])
 
     dialogueRef.current = dialogue
 
@@ -340,6 +367,13 @@ export default function OpenWorld(): JSX.Element {
             livingGems: (): { id: string, item: string, alive: boolean, visible: boolean }[] => (
                 worldRef.current == null ? [] : worldRef.current.livingGems()
             ),
+            pickups: (): { id: string, item: string, alive: boolean, visible: boolean }[] => (
+                worldRef.current == null ? [] : worldRef.current.pickups()
+            ),
+            gems: (): { total: number, spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] } => (
+                worldRef.current == null ? { total: 0, spawns: [] } : worldRef.current.gems()
+            ),
+            seed: (): number => (typeof specRef.current.seed === 'number' ? specRef.current.seed : 0),
             dialogueMin: (): number | null => {
                 const node = document.querySelector('[data-game-dialogue]')
                 if (node == null) return null
@@ -430,7 +464,20 @@ export default function OpenWorld(): JSX.Element {
         kitRef.current.maxHp = stats.hp
     }
 
-    function showWorld(spec: WorldSpec, player: PlayerState | null, pixels: Uint8Array | null, placements: Placement[] | null, art: WorldArt | null): void {
+    function showWorld(
+        spec: WorldSpec,
+        player: PlayerState | null,
+        pixels: Uint8Array | null,
+        placements: Placement[] | null,
+        art: WorldArt | null,
+        progress: WorldProgress | null,
+    ): void {
+        const kept = progress == null
+            ? { wallet: emptyWallet(), collectedGems: [] as string[] }
+            : progress
+        walletRef.current = kept.wallet
+        collectedRef.current = kept.collectedGems.slice()
+        setWallet(kept.wallet)
         setHealth(player == null ? 100 : player.health)
         setMaxHealth(statTotals(baseStats(spec.weapon.damage), emptyLoadout(), catalogFrom(spec)).hp)
         setRespawned(false)
@@ -443,13 +490,15 @@ export default function OpenWorld(): JSX.Element {
             placements,
             art,
             revision: current.revision + 1,
+            collectedGems: kept.collectedGems.slice(),
         }))
     }
 
     function openPractice(spec: WorldSpec): void {
         setPlayingLocal(false)
-        setNotice('Practice world. It works with no server.')
-        showWorld(spec, null, null, null, null)
+        setBanner(null)
+        setToast('Practice world. It works with no server.')
+        showWorld(withCurrency(spec), null, null, null, null, null)
     }
 
     function onEquip(id: string): void {
@@ -475,7 +524,7 @@ export default function OpenWorld(): JSX.Element {
         setBag(result.bag)
         worldRef.current?.heal(result.heal)
         const entry = catalog[id]
-        setNotice(entry == null ? 'Used.' : 'Used ' + entry.name + '.')
+        setToast(entry == null ? 'Used.' : 'Used ' + entry.name + '.')
     }
 
     async function onImagine(event: FormEvent): Promise<void> {
@@ -486,6 +535,11 @@ export default function OpenWorld(): JSX.Element {
         request.current = mine
         setImagining(true)
         setError(null)
+        // The seeded world is playable before the creator answers. A 403 keeps it.
+        const preview = generateWorld(trimmed)
+        setPlayingLocal(true)
+        setBanner('Practice world. The creator is offline.')
+        showWorld(preview, null, null, null, null, null)
         try {
             const result = await imagineWorld(trimmed)
             if (mine !== request.current) return
@@ -496,7 +550,7 @@ export default function OpenWorld(): JSX.Element {
             const painted = result.art != null
             const local = result.offline || (result.notice != null && result.notice.length > 0)
             setPlayingLocal(local)
-            setNotice(result.notice != null && result.notice.length > 0
+            const line = result.notice != null && result.notice.length > 0
                 ? result.notice
                 : result.offline
                     ? 'Practice world. The creator is offline.'
@@ -504,8 +558,16 @@ export default function OpenWorld(): JSX.Element {
                         ? 'Practice world. No creator key is set on the server.'
                         : painted
                             ? result.world.name + ' · painted'
-                            : result.world.name)
-            showWorld(result.world, null, pixels, null, result.art)
+                            : result.world.name
+            if (local) {
+                setBanner(line)
+                setToast(null)
+            } else {
+                setBanner(null)
+                setPlayingLocal(false)
+                setToast(line)
+                showWorld(result.world, null, pixels, null, result.art, null)
+            }
             setIdea('')
         } catch (err) {
             if (mine !== request.current) return
@@ -540,11 +602,14 @@ export default function OpenWorld(): JSX.Element {
         const player = worldRef.current?.getPlayerState()
         if (player == null) return
         try {
-            await writeWorldSave(session.spec, player)
+            await writeWorldSave(session.spec, player, {
+                wallet: walletRef.current,
+                collectedGems: collectedRef.current.slice(),
+            })
             await refreshSaves()
             setSavesOpen(true)
             setSaveError(null)
-            setNotice('Saved on this device.')
+            setToast('Saved on this device.')
         } catch (err) {
             setSavesOpen(true)
             setSaveError('This browser blocked local saves.')
@@ -554,8 +619,9 @@ export default function OpenWorld(): JSX.Element {
     async function onLoad(save: WorldSave): Promise<void> {
         try {
             const loaded = await loadWorldSave(save)
-            setNotice(loaded.spec.name)
-            showWorld(loaded.spec, loaded.player, loaded.pixels, loaded.placements, null)
+            setBanner(null)
+            setToast(loaded.spec.name)
+            showWorld(loaded.spec, loaded.player, loaded.pixels, loaded.placements, null, loaded.progress)
             setSavesOpen(false)
             setSaveError(null)
         } catch (err) {
@@ -572,12 +638,12 @@ export default function OpenWorld(): JSX.Element {
     }
 
     nearbyRef.current = field.nearby
-    const gems = gemCount(bag)
+    const bagCount = bagTotal(bag)
     const interactLabel = field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'
     const showTalkButton = showTalkCue(dialogue != null, interactLabel)
     const showNearby = field.nearby !== '' && showTalkCue(dialogue != null, field.nearby)
 
-    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={gems}
+    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={wallet.gems} data-bag-count={bagCount}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -599,7 +665,7 @@ export default function OpenWorld(): JSX.Element {
                     onChange={event => setIdea(event.target.value)}
                     onPointerDown={stopHud}
                 />
-                <PromptButton type="submit" disabled={imagining || idea.trim().length === 0}>
+                <PromptButton type="submit" data-control="imagine" disabled={imagining || idea.trim().length === 0}>
                     {imagining ? 'Imagining…' : 'Imagine'}
                 </PromptButton>
             </Prompt>
@@ -627,13 +693,13 @@ export default function OpenWorld(): JSX.Element {
                 >
                     World
                 </Chip> : <>
-                    <Chip type="button" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
-                    <Chip type="button" onPointerDown={stopHud} onClick={toggleSaves}>Saves</Chip>
+                    <Chip type="button" data-control="save" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
+                    <Chip type="button" data-control="saves" onPointerDown={stopHud} onClick={toggleSaves}>Saves</Chip>
                 </>}
             </Practice>
             {touch && worldOpen && <WorldMenu data-control="world-menu">
-                <Chip type="button" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
-                <Chip type="button" onPointerDown={stopHud} onClick={toggleSaves}>Load</Chip>
+                <Chip type="button" data-control="save" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
+                <Chip type="button" data-control="saves" onPointerDown={stopHud} onClick={toggleSaves}>Load</Chip>
             </WorldMenu>}
             <HealthRow>
                 <HealthLabel>HP {health}/{maxHealth}</HealthLabel>
@@ -652,10 +718,13 @@ export default function OpenWorld(): JSX.Element {
             >
                 {field.hostile === 0 ? 'Peaceful' : 'Hostile ' + field.hostile}
                 {' · ATK ' + totals.attack + ' · DEF ' + totals.defense + ' · SPD ' + totals.speed}
-                {' · Gems ' + gems}
             </Stats>
-            {playingLocal && <Note>You can still play this local world.</Note>}
-            {notice != null && <Note data-game-note>{notice}</Note>}
+            <Stats data-wallet>
+                {'Gems ' + wallet.gems + ' · Bag ' + bagCount}
+            </Stats>
+            {playingLocal && banner == null && <Note>You can still play this local world.</Note>}
+            {banner != null && <Note data-game-note>{banner}</Note>}
+            {toast != null && <Note data-game-toast>{toast}</Note>}
             {dialogue != null && <Speech
                 data-game-dialogue
                 data-game-ui
@@ -711,13 +780,47 @@ type Session = {
     placements: Placement[] | null
     art: WorldArt | null
     revision: number
+    collectedGems: string[]
+}
+
+function withCurrency(spec: WorldSpec): WorldSpec {
+    if (spec.gems != null && spec.gems.length >= 8 && spec.landmarks != null && spec.landmarks.length >= 2) return spec
+    const seed = typeof spec.seed === 'number' ? spec.seed : worldSeed(spec.name)
+    return decorateWorld(spec, seed)
 }
 
 function stopHud(event: React.PointerEvent): void {
     event.stopPropagation()
 }
 
-function gemCount(bag: Bag): number {
+function chime(): void {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (Ctx == null) return
+    try {
+        const ctx = new Ctx()
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'sine'
+        osc.frequency.value = 880
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime)
+        gain.gain.exponentialRampToValueAtTime(0.05, ctx.currentTime + 0.02)
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18)
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start()
+        osc.stop(ctx.currentTime + 0.2)
+        osc.onended = () => { void ctx.close() }
+    } catch (err) {
+        return
+    }
+}
+
+function buzz(): void {
+    if (!Capacitor.isNativePlatform()) return
+    void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined)
+}
+
+function bagTotal(bag: Bag): number {
     let total = 0
     for (let i = 0; i < bag.stacks.length; i++) total += bag.stacks[i].qty
     return total
@@ -893,7 +996,7 @@ function SaveList({
                     <SaveWhen>{new Date(save.savedAt).toLocaleString()}</SaveWhen>
                 </SaveText>
                 <RowButtons>
-                    <Chip type="button" onPointerDown={stopHud} onClick={() => onLoad(save)}>Load</Chip>
+                    <Chip type="button" data-control="load-save" onPointerDown={stopHud} onClick={() => onLoad(save)}>Load</Chip>
                     <Chip type="button" onPointerDown={stopHud} onClick={() => onDelete(save.id)}>Delete</Chip>
                 </RowButtons>
             </SaveRow>

@@ -23,6 +23,7 @@ const {
     catalogFrom,
     baseStats,
 } = require('../src/cards/open-world/game')
+const { collectGem, emptyWallet } = require('../src/cards/open-world/gems')
 const {
     acceptGenerated,
     practiceWorlds,
@@ -394,6 +395,34 @@ test('aggro cools off only after the player stays farther than 12 m', function (
     assert.equal(close.mood, 'aggro')
     close = stepNpc(close, 2, { x: 20, z: 0 }).npc
     assert.equal(close.mood, 'peaceful')
+})
+
+test('a gem wallet adds 1, 3, and 5 and a blade in the bag does not', function () {
+    const start = emptyWallet()
+    assert.deepEqual(start, { gems: 0, lifetime: 0 })
+    const one = collectGem(start, 1)
+    assert.equal(one.value, 1)
+    assert.deepEqual(one.wallet, { gems: 1, lifetime: 1 })
+    const three = collectGem(one.wallet, { value: 3 })
+    assert.equal(three.value, 3)
+    assert.deepEqual(three.wallet, { gems: 4, lifetime: 4 })
+    const five = collectGem(three.wallet, { value: 5 })
+    assert.equal(five.value, 5)
+    assert.deepEqual(five.wallet, { gems: 9, lifetime: 9 })
+
+    const blade = {
+        id: 'meadow-blade',
+        name: 'Meadow blade',
+        kind: 'equipable',
+        slot: 'weapon',
+        stack: 1,
+        stats: { attack: 4, defense: 0, speed: 0, hp: 0 },
+    }
+    const bag = addItem(emptyBag(), blade, 1)
+    assert.equal(bag.added, 1)
+    assert.equal(countItem(bag.bag, 'meadow-blade'), 1)
+    assert.equal(five.wallet.gems, 9)
+    assert.equal(five.wallet.lifetime, 9)
 })
 
 test('the meadow blade adds 4 attack and the sword shows only while that slot is filled', function () {

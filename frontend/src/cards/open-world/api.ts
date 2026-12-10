@@ -1,7 +1,8 @@
 import { imagineWorldApiUrl } from '../../environment'
 import { offlineNotice } from './game'
 import { acceptArt, WorldArt } from './paint'
-import { acceptGenerated, seededWorld, WorldSpec } from './spec'
+import { acceptGenerated, WorldSpec } from './spec'
+import { generateWorld } from './worldgen'
 
 export type ImagineWorldResult = {
     world: WorldSpec
@@ -35,10 +36,10 @@ export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
             cache: 'no-store',
         })
     } catch (err) {
-        return { world: seededWorld(idea), mock: true, offline: true, art: null, notice: offlineNotice(0, '') }
+        return { world: generateWorld(idea), mock: true, offline: true, art: null, notice: offlineNotice(0, '') }
     }
     if (response.status === 404) {
-        return { world: seededWorld(idea), mock: true, offline: true, art: null, notice: offlineNotice(404, '') }
+        return { world: generateWorld(idea), mock: true, offline: true, art: null, notice: offlineNotice(404, '') }
     }
     let data: unknown = null
     try {
@@ -50,7 +51,7 @@ export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
         const message = messageFrom(response.status, data)
         if (response.status === 403 || response.status >= 500) {
             return {
-                world: seededWorld(idea),
+                world: generateWorld(idea),
                 mock: true,
                 offline: true,
                 art: null,

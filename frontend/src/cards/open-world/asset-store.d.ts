@@ -8,6 +8,14 @@ export type AssetRecord = {
     createdAt: number
 }
 
+export type WorldProgress = {
+    wallet: {
+        gems: number
+        lifetime: number
+    }
+    collectedGems: string[]
+}
+
 export type WorldSave = {
     id: string
     name: string
@@ -22,6 +30,7 @@ export type WorldSave = {
         yaw: number
         health: number
     }
+    progress?: WorldProgress
 }
 
 export type AssetStore = {
