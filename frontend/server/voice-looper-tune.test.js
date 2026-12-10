@@ -219,17 +219,7 @@ test('silence in gives silence out, with no NaN', function () {
     assert.equal(take.length, RATE)
 })
 
-// BUG (workletSource.js:127-136): the recorded take's make-up "lift"
-// (dryEnv / tuneEnv, up to 2.5x) has no ceiling. Its ~1 ms envelopes lag the
-// tuned signal, so the take overshoots its input: a 0.5-peak tone records at
-// up to 0.91 when Tune switches on as the take starts (1.125 seen in Chromium),
-// and a 0.95-peak tone records at 1.06 to 1.17 and clips. makeup() leaves takes
-// over 0.45 alone, so nothing clamps it later. Suggested fix: hold the dry peak
-// and clamp `kept` to it (and to 0.98). Change these to plain test() once the
-// fix lands.
-const OVERSHOOT_BUG = 'tuned take overshoots its input peak and can clip (workletSource.js:127-136)'
-
-test('a tuned take never peaks above its input when Tune switches on as the take starts', { todo: OVERSHOOT_BUG }, function () {
+test('a tuned take never peaks above its input when Tune switches on as the take starts', function () {
     const failures = []
     for (const root of [0, 8]) {
         for (const pre of [0.37, 1.013, 2.2]) {
@@ -251,7 +241,7 @@ test('a tuned take never peaks above its input when Tune switches on as the take
     assert.deepStrictEqual(failures, [], '0.5-peak input, take peaks: ' + failures.join('; '))
 })
 
-test('a loud tuned take never reaches full scale', { todo: OVERSHOOT_BUG }, function () {
+test('a loud tuned take never reaches full scale', function () {
     for (const hz of [452, 435, 280]) {
         const input = sine(hz, 1, 0.95)
         const { live, take } = renderTuner(input, tuneOn(0, 'Major'))

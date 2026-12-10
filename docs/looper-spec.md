@@ -49,6 +49,8 @@ There is one AudioContext and one microphone stream for the whole session.
 
 Each track has its own buffer, gain, and mute. The master bus sums them. Mute is a gain of zero. Clear removes the buffer so that track adds silence. Dub adds the new samples onto the old ones and turns the sum down only if it would clip.
 
+A recorded take never exceeds the peak of the input that made it, and it never goes above 0.98. The tuner’s make-up lift is held to that ceiling so a tuned take does not clip on playback or in a WAV export.
+
 ## State
 
 The song state is a pure reducer. It holds the tempo, the master length in samples, the play position, and each track's buffer, mute, and bar count. Record, mute, clear, play, and stop return a new state and do not touch the audio devices. The Web Audio graph applies that state. A separate decision says whether a take may stop the microphone or close the context. That decision is always no until the looper is closed.
