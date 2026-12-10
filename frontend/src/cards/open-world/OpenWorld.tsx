@@ -190,7 +190,7 @@ export default function OpenWorld(): JSX.Element {
                     return true
                 }
                 if (event.type === 'talk') {
-                    const npc = resolveNpc(specRef.current, event.npcId, event.name)
+                    const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, event.npcId, event.name))
                     const opened = startTurn(npc, talkContext(specRef.current, npc, 0, 'greeting'))
                     setHint(false)
                     worldRef.current?.focusSpeaker(npc.id)
@@ -355,7 +355,7 @@ export default function OpenWorld(): JSX.Element {
     chooseRef.current = (index: number): void => {
         const current = dialogueRef.current
         if (current == null) return
-        const npc = resolveNpc(specRef.current, current.npcId, current.name)
+        const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, current.npcId, current.name))
         const next = chooseLine(npc, talkContext(specRef.current, npc, current.turn, current.topic), index)
         if (next.closed) {
             closeDialogue()
@@ -457,6 +457,12 @@ export default function OpenWorld(): JSX.Element {
             ),
             landmarks: (): { id: string, kind: string, x: number, z: number }[] => (
                 worldRef.current == null ? [] : worldRef.current.landmarks()
+            ),
+            biome: () => (worldRef.current == null ? null : worldRef.current.biome()),
+            project: (x: number, z: number, lift?: number) => (
+                worldRef.current == null
+                    ? { x: 0, y: 0, inView: false }
+                    : worldRef.current.project(x, z, lift)
             ),
             presented: (): number => (worldRef.current == null ? 0 : worldRef.current.presented()),
             seed: (): number => (worldRef.current == null ? 0 : worldRef.current.seed()),
@@ -784,10 +790,14 @@ export default function OpenWorld(): JSX.Element {
                 {touch && <Chip
                     type="button"
                     data-control="biomes"
+                    data-place={session.spec.name}
                     aria-expanded={biomesOpen}
                     onPointerDown={stopHud}
                     onClick={() => setBiomesOpen(open => !open)}
                 >
+                    {session.spec.name}
+                </Chip>}
+                {!touch && <Chip type="button" data-control="place" data-place={session.spec.name} onPointerDown={stopHud}>
                     {session.spec.name}
                 </Chip>}
                 {(!touch || biomesOpen) && practiceWorlds().map(world =>
@@ -969,6 +979,18 @@ function panelStyle(rect: { left: number, bottom: number, width: number, height:
 
 function currentName(dialogue: Dialogue | null): string {
     return dialogue == null ? '' : dialogue.name
+}
+
+function withCastIndex(spec: WorldSpec, npc: NpcSpec): NpcSpec {
+    const list = spec.npcs == null ? [] : spec.npcs
+    let index = 0
+    for (let i = 0; i < list.length; i++) {
+        if (list[i].id === npc.id) {
+            index = i
+            break
+        }
+    }
+    return Object.assign({}, npc, { index: index })
 }
 
 function resolveNpc(spec: WorldSpec, npcId: string, name: string): NpcSpec {

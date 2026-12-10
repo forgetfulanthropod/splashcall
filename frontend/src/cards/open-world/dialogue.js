@@ -265,14 +265,31 @@ function fill(template, slots) {
     return text.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim()
 }
 
+function shuffledPick(seed, archetype, topic, index, turn, length) {
+    const mixed = fnv1a32(String(seed >>> 0) + ':' + archetype + ':' + topic) || 1
+    const rand = mulberry32(mixed)
+    const order = []
+    for (let i = 0; i < length; i++) order.push(i)
+    for (let i = length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1))
+        const swap = order[i]
+        order[i] = order[j]
+        order[j] = swap
+    }
+    const slot = ((Math.max(0, index) % length) + (Math.max(0, turn) % length)) % length
+    return order[slot]
+}
+
 function speakLine(npc, topic, seed, turn, slots) {
     const who = npc && typeof npc === 'object' ? npc : { id: 'npc-friend', archetype: 'keeper', name: 'Friend' }
     const archetype = archetypeOf(who.archetype)
     const safeTopic = TOPICS.indexOf(topic) >= 0 ? topic : 'greeting'
     const numericTurn = Number.isFinite(Number(turn)) ? Math.max(0, Math.floor(Number(turn))) : 0
-    const rand = talkRand(seed, who.id, numericTurn, safeTopic)
+    const numericSeed = Number(seed) >>> 0 || 1
+    const castIndex = Number.isFinite(Number(who.index)) ? Math.max(0, Math.floor(Number(who.index))) : 0
+    const rand = talkRand(numericSeed, who.id, numericTurn, safeTopic)
     const bank = bankFor(archetype)
-    const index = Math.floor(rand() * bank.length)
+    const index = shuffledPick(numericSeed, archetype, safeTopic, castIndex, numericTurn, bank.length)
     const filled = fill(bank[index], slotMap(who, Object.assign({}, slots, { name: who.name }), rand))
     if (lintLine(filled, archetype) === '' && acceptable(filled)) return filled
     const plain = 'I am ' + firstText(who.name, 'a friend') + ', and I wish you a quiet day.'

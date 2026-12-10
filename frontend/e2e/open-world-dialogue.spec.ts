@@ -78,6 +78,44 @@ async function talkTo(page: Page, id: string): Promise<void> {
     await expect(page.locator('[data-dialogue-panel]')).toBeVisible({ timeout: 15000 })
 }
 
+async function assertFramingSettles(page: Page, npcId: string): Promise<void> {
+    const opened = await page.evaluate((id) => {
+        const canvas = document.querySelector('canvas')
+        if (canvas instanceof HTMLCanvasElement) delete canvas.dataset.talkAt
+        const hook = (window as unknown as { __openWorld?: { talkTo: (who: string) => boolean } }).__openWorld
+        return hook != null && hook.talkTo(id)
+    }, npcId)
+    expect(opened).toBe(true)
+    await expect.poll(async () => page.evaluate(() => {
+        const canvas = document.querySelector('canvas')
+        return canvas instanceof HTMLCanvasElement ? canvas.dataset.talkAt || '' : ''
+    }), { timeout: 5000 }).not.toBe('')
+    await page.waitForTimeout(500)
+    await page.evaluate(() => new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    const mid = await page.evaluate(() => {
+        const hook = (window as unknown as { __openWorld?: { speakerScreen: () => SpeakerScreen } }).__openWorld
+        return hook == null || hook.speakerScreen == null ? null : hook.speakerScreen()
+    })
+    await page.waitForTimeout(800)
+    const late = await page.evaluate(() => {
+        const hook = (window as unknown as { __openWorld?: { speakerScreen: () => SpeakerScreen } }).__openWorld
+        return hook == null || hook.speakerScreen == null ? null : hook.speakerScreen()
+    })
+    expect(mid).not.toBeNull()
+    expect(late).not.toBeNull()
+    const box = page.viewportSize()
+    const width = box == null ? 800 : box.width
+    const height = box == null ? 600 : box.height
+    const limitX = width * 0.03
+    const limitY = height * 0.03
+    expect(Math.abs(mid!.head.x - late!.head.x)).toBeLessThanOrEqual(limitX)
+    expect(Math.abs(mid!.head.y - late!.head.y)).toBeLessThanOrEqual(limitY)
+    expect(Math.abs(mid!.feet.x - late!.feet.x)).toBeLessThanOrEqual(limitX)
+    expect(Math.abs(mid!.feet.y - late!.feet.y)).toBeLessThanOrEqual(limitY)
+}
+
 async function assertSpeakerAbovePanel(page: Page): Promise<void> {
     let last = ''
     try {
@@ -180,7 +218,7 @@ for (const size of viewports) {
             expect(lina.relationships.length).toBeGreaterThanOrEqual(1)
             await page.screenshot({ path: '/opt/cursor/artifacts/dialogue-lina-before-' + size.slug + '.png' })
 
-            await talkTo(page, 'npc-lina')
+            await assertFramingSettles(page, 'npc-lina')
             await assertSpeakerAbovePanel(page)
             await assertChoices(page)
             await expect(page.locator('[data-speaker="Lina"]')).toBeVisible()
@@ -225,16 +263,36 @@ for (const size of viewports) {
                     pose: hook == null || hook.pose == null ? null : hook.pose(),
                 }
             })
-            await page.locator('[data-control="attack"]').click({ force: true })
-            await paint(page)
-            await paint(page)
-            await paint(page)
-            const after = (await npcs(page)).filter(npc => npc.id === 'npc-lina')[0]
             const linaNow = layout.people.filter(npc => npc.id === 'npc-lina')[0]
             const linaDist = layout.pose == null || linaNow == null
                 ? 0
                 : Math.hypot(linaNow.x - layout.pose.x, linaNow.z - layout.pose.z)
             expect(linaDist).toBeGreaterThan(2.4)
+            const bramPin = layout.people.filter(npc => npc.id === 'npc-bram')[0]
+            await page.waitForTimeout(1200)
+            const bramHeld = await page.evaluate(() => {
+                const hook = (window as unknown as {
+                    __openWorld?: { npcs: () => NpcPin[], pose?: () => { x: number, z: number } }
+                }).__openWorld
+                return {
+                    people: hook == null ? [] : hook.npcs(),
+                    pose: hook == null || hook.pose == null ? null : hook.pose(),
+                }
+            })
+            const bramNow = bramHeld.people.filter(npc => npc.id === 'npc-bram')[0]
+            expect(bramPin).toBeTruthy()
+            expect(bramNow).toBeTruthy()
+            expect(Math.hypot(bramNow.x - bramPin.x, bramNow.z - bramPin.z)).toBeLessThan(0.4)
+            const bramDist = bramHeld.pose == null
+                ? 99
+                : Math.hypot(bramNow.x - bramHeld.pose.x, bramNow.z - bramHeld.pose.z)
+            expect(bramDist).toBeLessThanOrEqual(2.3)
+            expect(bramNow.mood === 'peaceful' || bramNow.mood === 'neutral').toBe(true)
+            await page.locator('[data-control="attack"]').click({ force: true })
+            await paint(page)
+            await paint(page)
+            await paint(page)
+            const after = (await npcs(page)).filter(npc => npc.id === 'npc-lina')[0]
             expect(after.health).toBe(before.health)
             expect(after.mood === 'peaceful' || after.mood === 'neutral').toBe(true)
 

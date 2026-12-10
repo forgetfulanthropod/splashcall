@@ -150,6 +150,13 @@ export type WorldHandle = {
     pickups: () => { id: string, item: string, alive: boolean, visible: boolean }[]
     gems: () => { total: number, spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] }
     landmarks: () => { id: string, kind: string, x: number, z: number }[]
+    biome: () => {
+        fog: { color: string, near: number, far: number, density: number }
+        palette: { ground: string, foliage: string, sky: string, rock: string, fog: string }
+        kits: string[]
+        props: { id: string, kind: string, x: number, z: number, yaw: number, scale: number, collide: number, color: string, accent: string }[]
+    } | null
+    project: (x: number, z: number, lift?: number) => { x: number, y: number, inView: boolean }
     presented: () => number
     seed: () => number
 }
@@ -213,8 +220,9 @@ export function mountWorld(
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFSoftShadowMap
     const scene = new THREE.Scene()
-    const fogColor = new THREE.Color(spec.palette.fog).convertSRGBToLinear()
-    scene.fog = new THREE.Fog(fogColor, 36, 92)
+    const dressFog = spec.dressing != null ? spec.dressing.fog : null
+    const fogColor = new THREE.Color(dressFog != null ? dressFog.color : spec.palette.fog).convertSRGBToLinear()
+    scene.fog = new THREE.Fog(fogColor, dressFog != null ? dressFog.near : 36, dressFog != null ? dressFog.far : 92)
     scene.background = fogColor
 
     const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 280)
@@ -340,6 +348,7 @@ export function mountWorld(
     const landmarkList = Array.isArray(spec.landmarks) ? spec.landmarks : []
     const landmarks: { id: string, kind: string, x: number, z: number }[] = []
     for (let i = 0; i < landmarkList.length; i++) spawnLandmark(landmarkList[i])
+    spawnDressing(spec, scene, colliders, heightAt)
 
     loader.load(assetUrl('props.glb'), (gltf) => {
         if (disposed) return
@@ -592,7 +601,11 @@ export function mountWorld(
             camLook.lerp(talkLook, blend)
         }
         resolveOcclusion(camLook)
-        if (snapCam) {
+        // The talk pose eases over 300 ms. Copy that pose directly for the
+        // ease and a short hold after it, so a late frame cannot lerp
+        // onward from a half-eased camera.
+        const talkAge = talkStamp > 0 ? performance.now() - talkStamp : 1e9
+        if (snapCam || talkAge < 1000) {
             camera.position.copy(desiredCam)
             snapCam = false
         } else {
@@ -1033,6 +1046,18 @@ export function mountWorld(
         })
     }
 
+    // A peaceful person you are facing, or the one framed for talk, waits
+    // instead of wandering out of a swing.
+    function heldForPlayer(enemy: Enemy, dist: number): boolean {
+        if (enemy.mood === 'aggro' || enemy.mood === 'provoked') return false
+        if (!(dist <= 3) || dist < 0.05) return false
+        const dx = enemy.x - pos.x
+        const dz = enemy.z - pos.z
+        const fx = Math.sin(facing)
+        const fz = Math.cos(facing)
+        return (dx / dist) * fx + (dz / dist) * fz >= Math.cos(Math.PI / 6)
+    }
+
     function stepEnemy(enemy: Enemy, dt: number, index: number): void {
         if (!enemy.alive) {
             if (enemy.dying > 0) {
@@ -1094,10 +1119,11 @@ export function mountWorld(
         } else if (enemy.mood === 'provoked') {
             enemy.yaw = Math.atan2(dx, dz)
             enemy.windup = Math.max(enemy.windup, 0.16)
-        } else if (enemy === talkEnemy) {
+        } else if (enemy === talkEnemy || heldForPlayer(enemy, dist)) {
             enemy.goalX = enemy.x
             enemy.goalZ = enemy.z
             enemy.goalT = 30
+            enemy.yaw = Math.atan2(dx, dz)
         } else {
             if (enemy.goalT <= 0) {
                 const ang = Math.random() * Math.PI * 2
@@ -1904,6 +1930,59 @@ export function mountWorld(
         landmarks(): { id: string, kind: string, x: number, z: number }[] {
             return landmarks.map(mark => ({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z }))
         },
+        biome(): {
+            fog: { color: string, near: number, far: number, density: number }
+            palette: { ground: string, foliage: string, sky: string, rock: string, fog: string }
+            kits: string[]
+            props: { id: string, kind: string, x: number, z: number, yaw: number, scale: number, collide: number, color: string, accent: string }[]
+        } | null {
+            const dressing = spec.dressing
+            if (dressing == null) return null
+            const props = []
+            for (let i = 0; i < dressing.props.length; i++) {
+                const prop = dressing.props[i]
+                props.push({
+                    id: prop.id,
+                    kind: prop.kind,
+                    x: prop.x,
+                    z: prop.z,
+                    yaw: prop.yaw,
+                    scale: prop.scale,
+                    collide: prop.collide,
+                    color: prop.color,
+                    accent: prop.accent,
+                })
+            }
+            return {
+                fog: {
+                    color: dressing.fog.color,
+                    near: dressing.fog.near,
+                    far: dressing.fog.far,
+                    density: dressing.fog.density,
+                },
+                palette: {
+                    ground: dressing.palette.ground,
+                    foliage: dressing.palette.foliage,
+                    sky: dressing.palette.sky,
+                    rock: dressing.palette.rock,
+                    fog: dressing.palette.fog,
+                },
+                kits: dressing.kits.slice(),
+                props,
+            }
+        },
+        project(x: number, z: number, lift = 1.1): { x: number, y: number, inView: boolean } {
+            const point = new THREE.Vector3(x, heightAt(x, z) + lift, z)
+            camera.updateMatrixWorld()
+            const ndc = point.project(camera)
+            const rect = canvas.getBoundingClientRect()
+            const inView = ndc.z >= -1 && ndc.z <= 1 && ndc.x >= -1 && ndc.x <= 1 && ndc.y >= -1 && ndc.y <= 1
+            return {
+                x: round2((ndc.x * 0.5 + 0.5) * rect.width + rect.left),
+                y: round2((-ndc.y * 0.5 + 0.5) * rect.height + rect.top),
+                inView,
+            }
+        },
         presented(): number {
             return presented
         },
@@ -2004,6 +2083,7 @@ export function mountWorld(
             }
             talkFrom = talkBlend
             talkStamp = performance.now()
+            canvas.dataset.talkAt = String(talkStamp)
         },
         speakerScreen(): { npcId: string, name: string, head: { x: number, y: number }, feet: { x: number, y: number } } | null {
             const enemy = talkEnemy
@@ -2560,11 +2640,11 @@ function disposeOnce(seen: Set<unknown>, resource: { dispose?: () => void }): vo
 
 function landmarkStyle(kind: string): { fill: string, rim: string, water: boolean } {
     if (kind === 'pond' || kind === 'dock') return { fill: '#0b3e52', rim: '#041820', water: true }
-    if (kind === 'grove') return { fill: '#314a36', rim: '#1b2820', water: false }
-    if (kind === 'well' || kind === 'shrine') return { fill: '#5c4e34', rim: '#2e2818', water: false }
-    if (kind === 'camp') return { fill: '#5a382e', rim: '#2c1c18', water: false }
-    if (kind === 'bridge') return { fill: '#4e3c2e', rim: '#261910', water: false }
-    return { fill: '#4a453c', rim: '#241f1a', water: false }
+    if (kind === 'grove') return { fill: '#1e2822', rim: '#101612', water: false }
+    if (kind === 'well' || kind === 'shrine') return { fill: '#26221c', rim: '#12100c', water: false }
+    if (kind === 'camp') return { fill: '#241c18', rim: '#100c0a', water: false }
+    if (kind === 'bridge') return { fill: '#221c16', rim: '#100c08', water: false }
+    return { fill: '#201e1a', rim: '#0e0c0a', water: false }
 }
 
 function assetUrl(file: string): string {
@@ -2594,4 +2674,96 @@ function clamp(value: number, min: number, max: number): number {
 
 function round2(value: number): number {
     return Math.round(value * 100) / 100
+}
+
+type DressPart = {
+    shape: 'box' | 'cyl'
+    ox: number
+    oy: number
+    oz: number
+    sx: number
+    sy: number
+    sz: number
+    color: string
+}
+
+function dressParts(kind: string, color: string, accent: string): DressPart[] {
+    if (kind === 'hut') {
+        return [
+            { shape: 'box', ox: 0, oy: 0, oz: 0, sx: 1.7, sy: 1.45, sz: 1.45, color },
+            { shape: 'box', ox: 0, oy: 1.45, oz: 0, sx: 2.0, sy: 0.42, sz: 1.7, color: accent },
+        ]
+    }
+    if (kind === 'stall') {
+        return [
+            { shape: 'box', ox: 0, oy: 0, oz: 0, sx: 1.4, sy: 0.85, sz: 0.85, color },
+            { shape: 'box', ox: 0, oy: 1.02, oz: 0.12, sx: 1.9, sy: 0.1, sz: 1.2, color: accent },
+        ]
+    }
+    if (kind === 'dock') {
+        return [
+            { shape: 'box', ox: 0, oy: 0, oz: 0, sx: 0.95, sy: 0.12, sz: 2.2, color },
+            { shape: 'box', ox: -0.38, oy: 0.12, oz: 0.9, sx: 0.12, sy: 0.48, sz: 0.12, color: accent },
+            { shape: 'box', ox: 0.38, oy: 0.12, oz: 0.9, sx: 0.12, sy: 0.48, sz: 0.12, color: accent },
+        ]
+    }
+    return [{ shape: 'cyl', ox: 0, oy: 0, oz: 0, sx: 0.28, sy: 0.42, sz: 0.28, color }]
+}
+
+function appendDressPart(
+    positions: number[],
+    colors: number[],
+    part: DressPart,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    scale: number,
+): void {
+    const geo = part.shape === 'cyl'
+        ? new THREE.CylinderGeometry(part.sx * scale, part.sx * scale * 0.85, part.sy * scale, 6)
+        : new THREE.BoxGeometry(part.sx * scale, part.sy * scale, part.sz * scale)
+    geo.translate(part.ox * scale, part.oy * scale + (part.sy * scale) / 2, part.oz * scale)
+    geo.rotateY(yaw)
+    geo.translate(x, y, z)
+    const flat = geo.toNonIndexed()
+    const pos = flat.getAttribute('position')
+    const tint = new THREE.Color(part.color).convertSRGBToLinear()
+    for (let i = 0; i < pos.count; i++) {
+        positions.push(pos.getX(i), pos.getY(i), pos.getZ(i))
+        colors.push(tint.r, tint.g, tint.b)
+    }
+    geo.dispose()
+    flat.dispose()
+}
+
+function spawnDressing(
+    spec: WorldSpec,
+    scene: THREE.Scene,
+    colliders: Circle[],
+    heightAt: (x: number, z: number) => number,
+): void {
+    const props = spec.dressing != null ? spec.dressing.props : null
+    if (props == null || props.length === 0) return
+    const positions: number[] = []
+    const colors: number[] = []
+    for (let i = 0; i < props.length; i++) {
+        const prop = props[i]
+        colliders.push({ x: prop.x, z: prop.z, r: prop.collide })
+        const parts = dressParts(prop.kind, prop.color, prop.accent)
+        const y = heightAt(prop.x, prop.z)
+        for (let p = 0; p < parts.length; p++) {
+            appendDressPart(positions, colors, parts[p], prop.x, y, prop.z, prop.yaw, prop.scale)
+        }
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+    geo.computeVertexNormals()
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 })
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.name = 'dressing'
+    scene.add(mesh)
 }

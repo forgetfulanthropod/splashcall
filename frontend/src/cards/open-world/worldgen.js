@@ -3,6 +3,7 @@
  * Quests and gear stay on later forks so this one does not reshuffle them.
  */
 
+const { dressWorld, placeName } = require('./biome')
 const { generateContent } = require('./game')
 const { placeGems } = require('./gems')
 const { generateCast, practicePersonas, toEnemySpec } = require('./npc')
@@ -174,12 +175,43 @@ function decorateWorld(spec, seed) {
 }
 
 function generateWorld(idea) {
-    return decorateWorld(offlineBase(idea), worldSeed(idea))
+    return applyDressing(decorateWorld(offlineBase(idea), worldSeed(idea)), idea)
+}
+
+function applyDressing(world, idea) {
+    const clean = sanitizeWorld(world)
+    const name = placeName(idea)
+    if (clean.dressing != null) {
+        if (clean.name === name) return clean
+        return sanitizeWorld(Object.assign({}, clean, { name: name }))
+    }
+    const dressed = dressWorld(idea, clean)
+    const fog = dressed.dressing.fog
+    const palette = dressed.dressing.palette
+    const sky = dressed.dressing.sky
+    const next = Object.assign({}, clean, {
+        name: name,
+        dressing: dressed.dressing,
+        palette: {
+            low: palette.ground,
+            high: palette.foliage,
+            rock: palette.rock,
+            fog: fog.color,
+        },
+        sky: {
+            top: sky.top,
+            horizon: sky.horizon,
+            ground: sky.ground,
+        },
+    })
+    if (dressed.landmarks.length > 0) next.landmarks = dressed.landmarks
+    return sanitizeWorld(next)
 }
 
 module.exports = {
     LANDMARK_KINDS,
     decorateWorld,
     generateWorld,
+    applyDressing,
     placeLandmarks,
 }
