@@ -197,6 +197,21 @@ const ANIM_INDEX: Record<AnimName, number> = { idle: 0, walk: 1, run: 2, jump: 3
 
 const PLAYER_MAX_HEALTH = 100
 
+let keptRenderer: { canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer } | null = null
+
+function rendererFor(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
+    if (keptRenderer != null && keptRenderer.canvas === canvas) return keptRenderer.renderer
+    if (keptRenderer != null) keptRenderer.renderer.dispose()
+    const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false,
+        alpha: false,
+        powerPreference: 'high-performance',
+    })
+    keptRenderer = { canvas, renderer }
+    return renderer
+}
+
 export function mountWorld(
     canvas: HTMLCanvasElement,
     input: WorldInput,
@@ -220,13 +235,9 @@ export function mountWorld(
     let disposed = false
     let raf = 0
     let pendingLoads = 2
+    delete canvas.dataset.ready
 
-    const renderer = new THREE.WebGLRenderer({
-        canvas,
-        antialias: false,
-        alpha: false,
-        powerPreference: 'high-performance',
-    })
+    const renderer = rendererFor(canvas)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap()))
     renderer.outputEncoding = THREE.sRGBEncoding
     renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -1959,7 +1970,6 @@ export function mountWorld(
             disposed = true
             cancelAnimationFrame(raf)
             observer.disconnect()
-            renderer.dispose()
             const leftover = scene
             // Free the old meshes after the replacement world has a frame.
             // Doing it inline was stalling the first paint of the new place.

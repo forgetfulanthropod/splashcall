@@ -817,7 +817,7 @@ export default function OpenWorld(): JSX.Element {
         onPointerCancel={onPointerUp}
         onContextMenu={(event) => event.preventDefault()}
     >
-        <Canvas key={session.revision} ref={canvasRef} />
+        <Canvas ref={canvasRef} />
         {!ready && <Loading>Opening {session.spec.name}…</Loading>}
         <Hud data-control="hud" data-game-ui>
             <Prompt onSubmit={onImagine}>
