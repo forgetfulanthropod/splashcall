@@ -9,7 +9,13 @@ const {
     sanitizeWorld,
     TEXTURE_SIZE,
 } = require('../src/cards/open-world/spec')
-const { createWorldFromIdea, createRateLimiter } = require('./world')
+const { createWorldFromIdea, createRateLimiter, capability, sanitizeLayer } = require('./world')
+const { createTalkReply } = require('./talk')
+const { generateWorld } = require('../src/cards/open-world/worldgen')
+const { skeletonFromWorld } = require('../src/cards/open-world/merge')
+const talkHandler = require('../api/world-talk')
+const layerFixture = require('./fixtures/world-layer-v2.json')
+const invalidLayer = require('./fixtures/world-layer-invalid.json')
 const { createAssetStore, memoryDb } = require('../src/cards/open-world/asset-store')
 const { collectBuildEnv, all_keys } = require('../esbuild')
 const cardHandler = require('../api/imagine')
@@ -375,6 +381,194 @@ test('vercel card and world routes share the limits and hide the key', async fun
             body: '{',
         }, bad)
         assert.equal(bad.statusCode, 400)
+    } finally {
+        if (previous == null) delete process.env.XAI_API_KEY
+        else process.env.XAI_API_KEY = previous
+    }
+})
+
+function v2Payload(idea) {
+    const world = generateWorld(idea)
+    return {
+        idea: idea,
+        schemaVersion: 2,
+        seed: world.seed,
+        skeleton: skeletonFromWorld(world),
+        art: true,
+    }
+}
+
+test('GET capability turns AI and art on when a key is present', async function () {
+    const previous = process.env.XAI_API_KEY
+    const previousArt = process.env.OW_ART_ENABLED
+    const previousAi = process.env.OW_AI_ENABLED
+    process.env.XAI_API_KEY = 'sk-capability-test'
+    delete process.env.OW_ART_ENABLED
+    delete process.env.OW_AI_ENABLED
+    try {
+        const flags = capability(process.env.XAI_API_KEY, process.env)
+        assert.equal(flags.ai, true)
+        assert.equal(flags.art, true)
+        assert.deepEqual(flags.schemaVersions, [1, 2])
+        const health = mockRes()
+        await worldHandler({ method: 'GET', headers: {} }, health)
+        assert.equal(health.statusCode, 200)
+        assert.equal(health.body.ai, true)
+        assert.equal(health.body.art, true)
+        assert.equal(JSON.stringify(health.body).includes('sk-capability-test'), false)
+        process.env.OW_ART_ENABLED = '0'
+        const quiet = capability(process.env.XAI_API_KEY, process.env)
+        assert.equal(quiet.art, false)
+        process.env.XAI_API_KEY = ''
+        const mock = mockRes()
+        await worldHandler({ method: 'GET', headers: {} }, mock)
+        assert.equal(mock.body.ai, false)
+        assert.equal(mock.body.art, false)
+        assert.equal(mock.body.mock, true)
+    } finally {
+        if (previous == null) delete process.env.XAI_API_KEY
+        else process.env.XAI_API_KEY = previous
+        if (previousArt == null) delete process.env.OW_ART_ENABLED
+        else process.env.OW_ART_ENABLED = previousArt
+        if (previousAi == null) delete process.env.OW_AI_ENABLED
+        else process.env.OW_AI_ENABLED = previousAi
+    }
+})
+
+test('a v2 403 passes through and hides the key', async function () {
+    const secret = 'sk-layer-secret-value'
+    const result = await createWorldFromIdea('a lantern meadow', {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.9.2.1',
+        payload: v2Payload('a lantern meadow'),
+        fetchImpl: async function () {
+            return {
+                ok: false,
+                status: 403,
+                text: async function () {
+                    return JSON.stringify({ error: 'Your team has used all of its credits. ' + secret })
+                },
+            }
+        },
+    })
+    assert.equal(result.status, 403)
+    assert.equal(result.body.error.includes('Your team has used all of its credits'), true)
+    assert.equal(JSON.stringify(result).includes(secret), false)
+})
+
+test('malformed v2 JSON is a 502 and an old idea-only body still builds a v1 world', async function () {
+    const secret = 'sk-layer-json'
+    const broken = await createWorldFromIdea('a lantern meadow', {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.9.2.2',
+        payload: v2Payload('a lantern meadow'),
+        fetchImpl: async function () {
+            return {
+                ok: true,
+                text: async function () {
+                    return JSON.stringify({ choices: [{ message: { content: 'not-json' } }] })
+                },
+            }
+        },
+    })
+    assert.equal(broken.status, 502)
+
+    const previous = process.env.XAI_API_KEY
+    process.env.XAI_API_KEY = ''
+    try {
+        const world = mockRes()
+        await worldHandler({
+            method: 'POST',
+            headers: { 'x-forwarded-for': '10.9.2.3' },
+            body: { idea: 'ice caves' },
+        }, world)
+        assert.equal(world.statusCode, 200)
+        assert.equal(world.body.world.biome, 'snow')
+        assert.equal(world.body.schemaVersion, undefined)
+    } finally {
+        if (previous == null) delete process.env.XAI_API_KEY
+        else process.env.XAI_API_KEY = previous
+    }
+})
+
+test('layer validation repairs fields and discards a layer under half the cast', async function () {
+    const idea = 'a lantern meadow'
+    const world = generateWorld(idea)
+    const skeleton = skeletonFromWorld(world)
+    const good = sanitizeLayer(layerFixture, idea, skeleton)
+    assert.equal(good.ok, true)
+    assert.equal(good.layer.npcs.filter(npc => npc.id === 'npc-lina')[0].name, 'Liora')
+    const bad = sanitizeLayer(invalidLayer, idea, skeleton)
+    assert.equal(bad.ok, false)
+    assert.equal(bad.reason, 'layer-invalid')
+
+    const secret = 'sk-layer-repair'
+    const result = await createWorldFromIdea(idea, {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.9.2.4',
+        payload: v2Payload(idea),
+        env: { OW_ART_ENABLED: '0' },
+        fetchImpl: async function () {
+            return {
+                ok: true,
+                text: async function () {
+                    return JSON.stringify({ choices: [{ message: { content: JSON.stringify(layerFixture) } }] })
+                },
+            }
+        },
+    })
+    assert.equal(result.status, 200)
+    assert.equal(result.body.schemaVersion, 2)
+    assert.equal(result.body.world.npcs[0].name, 'Liora')
+    assert.equal(result.body.art, null)
+    assert.equal(JSON.stringify(result).includes(secret), false)
+})
+
+test('talk route limits callers and drops unsafe lines', async function () {
+    const limiter = createRateLimiter()
+    for (let i = 0; i < 8; i++) {
+        const ok = await createTalkReply({ npcId: 'npc-lina', name: 'Lina' }, { apiKey: '', limiter, ip: '10.9.3.1' })
+        assert.equal(ok.status, 200)
+        assert.ok(ok.body.lines.length >= 1)
+        assert.ok(ok.body.lines.length <= 3)
+    }
+    const blocked = await createTalkReply({ npcId: 'npc-lina', name: 'Lina' }, { apiKey: '', limiter, ip: '10.9.3.1' })
+    assert.equal(blocked.status, 429)
+
+    const secret = 'sk-talk-secret'
+    const spoken = await createTalkReply({ npcId: 'npc-lina', name: 'Lina', idea: 'a meadow' }, {
+        apiKey: secret,
+        limiter: createRateLimiter(),
+        ip: '10.9.3.2',
+        fetchImpl: async function () {
+            return {
+                ok: true,
+                text: async function () {
+                    return JSON.stringify({
+                        choices: [{ message: { content: JSON.stringify({ lines: ['The path is kind.', 'I will murder the grove.', 'Stay a while.'] }) } }],
+                    })
+                },
+            }
+        },
+    })
+    assert.equal(spoken.status, 200)
+    assert.equal(spoken.body.lines.indexOf('I will murder the grove.') < 0, true)
+    assert.equal(JSON.stringify(spoken).includes(secret), false)
+
+    const previous = process.env.XAI_API_KEY
+    process.env.XAI_API_KEY = ''
+    try {
+        const reply = mockRes()
+        await talkHandler({
+            method: 'POST',
+            headers: { 'x-forwarded-for': '10.9.3.3' },
+            body: { npcId: 'npc-lina', name: 'Lina' },
+        }, reply)
+        assert.equal(reply.statusCode, 200)
+        assert.ok(reply.body.lines.length >= 1)
     } finally {
         if (previous == null) delete process.env.XAI_API_KEY
         else process.env.XAI_API_KEY = previous

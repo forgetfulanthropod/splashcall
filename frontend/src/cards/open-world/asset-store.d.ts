@@ -22,6 +22,8 @@ export type WorldProgress = {
         gemsSince?: { [id: string]: number }
         gemsTaken?: number
     } | null
+    bag?: import('./game').Bag | null
+    loadout?: import('./game').Loadout | null
 }
 
 export type WorldSave = {
@@ -48,6 +50,9 @@ export type AssetStore = {
     listSaves(): Promise<WorldSave[]>
     writeSave(save: WorldSave): Promise<unknown>
     deleteSave(id: string): Promise<unknown>
+    getKv(key: string): Promise<{ key: string, value: string } | null>
+    putKv(key: string, value: string): Promise<unknown>
+    deleteKv(key: string): Promise<unknown>
 }
 
 export function deviceStore(): Promise<AssetStore>

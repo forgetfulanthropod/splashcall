@@ -1,4 +1,5 @@
 import { deviceStore, WorldProgress, WorldSave } from './asset-store'
+import { normalizeBag, normalizeLoadout } from './save-progress'
 import { emptyWallet } from './gems'
 import {
     buildGrassPixels,
@@ -55,7 +56,9 @@ export function normalizeProgress(progress: WorldProgress | null | undefined): W
         ? progress.relations
         : null
     const quests = progress != null && progress.quests != null ? progress.quests : null
-    return { wallet: { gems, lifetime }, collectedGems: collected, relations, quests }
+    const bag = progress != null ? normalizeBag(progress.bag) : null
+    const loadout = progress != null ? normalizeLoadout(progress.loadout) : null
+    return { wallet: { gems, lifetime }, collectedGems: collected, relations, quests, bag, loadout }
 }
 
 export async function writeWorldSave(spec: WorldSpec, player: PlayerState, progress?: WorldProgress | null): Promise<WorldSave> {

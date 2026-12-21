@@ -24,6 +24,10 @@ export function imagineWandApiUrl(): string {
     return imagineEndpoint('/api/imagine-wand')
 }
 
+export function worldTalkApiUrl(): string {
+    return imagineEndpoint('/api/world-talk')
+}
+
 function imagineEndpoint(path: string): string {
     const configured = process.env.REACT_APP_IMAGINE_URL
     if (configured != null && configured.trim() !== '') {

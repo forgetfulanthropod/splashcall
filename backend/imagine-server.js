@@ -19,7 +19,8 @@
 const http = require('http')
 const { allowedOrigin } = require('../frontend/server/cors')
 const { MODEL, createFromIdea, createRateLimiter } = require('./imagine')
-const { MODEL: WORLD_MODEL, createWorldFromIdea } = require('../frontend/server/world')
+const { MODEL: WORLD_MODEL, capability, createWorldFromIdea } = require('../frontend/server/world')
+const { createTalkReply } = require('../frontend/server/talk')
 
 const MAX_BODY = 8 * 1024
 
@@ -87,7 +88,8 @@ function createImagineServer(options) {
         const url = new URL(req.url || '/', 'http://127.0.0.1')
         const worldRoute = url.pathname === '/api/imagine-world'
         const cardRoute = url.pathname === '/api/imagine'
-        if (!worldRoute && !cardRoute) {
+        const talkRoute = url.pathname === '/api/world-talk'
+        if (!worldRoute && !cardRoute && !talkRoute) {
             send(req, res, 404, { error: 'Not found.' })
             return
         }
@@ -97,7 +99,11 @@ function createImagineServer(options) {
         }
         if (req.method === 'GET') {
             const apiKey = getApiKey()
-            send(req, res, 200, { ok: true, mock: apiKey.length === 0, model: worldRoute ? WORLD_MODEL : MODEL })
+            if (worldRoute) {
+                send(req, res, 200, capability(apiKey, process.env))
+                return
+            }
+            send(req, res, 200, { ok: true, mock: apiKey.length === 0, model: talkRoute ? WORLD_MODEL : MODEL })
             return
         }
         if (req.method !== 'POST') {
@@ -123,13 +129,30 @@ function createImagineServer(options) {
             return
         }
         const idea = payload && typeof payload.idea === 'string' ? payload.idea : payload && payload.idea
-        const run = worldRoute ? createWorldFromIdea : createFromIdea
-        const result = await run(idea, {
-            apiKey: getApiKey(),
-            limiter: worldRoute ? worldLimiter : limiter,
-            ip: clientIp(req),
-            fetchImpl,
-        })
+        let result
+        if (talkRoute) {
+            result = await createTalkReply(payload, {
+                apiKey: getApiKey(),
+                limiter: worldLimiter,
+                ip: clientIp(req),
+                fetchImpl,
+            })
+        } else if (worldRoute) {
+            result = await createWorldFromIdea(idea, {
+                apiKey: getApiKey(),
+                limiter: worldLimiter,
+                ip: clientIp(req),
+                fetchImpl,
+                payload,
+            })
+        } else {
+            result = await createFromIdea(idea, {
+                apiKey: getApiKey(),
+                limiter,
+                ip: clientIp(req),
+                fetchImpl,
+            })
+        }
         const extra = result.status === 429 ? { 'Retry-After': '30' } : null
         send(req, res, result.status, result.body, extra)
     })
@@ -142,7 +165,7 @@ function main() {
     server.listen(port, host, function () {
         const live = (process.env.XAI_API_KEY || '').trim().length > 0
         const mode = live ? 'live, model ' + MODEL : 'mock, XAI_API_KEY is not set'
-        console.log('Card creator on http://' + host + ':' + port + '/api/imagine and /api/imagine-world (' + mode + ')')
+        console.log('Card creator on http://' + host + ':' + port + '/api/imagine, /api/imagine-world, and /api/world-talk (' + mode + ')')
     })
 }
 

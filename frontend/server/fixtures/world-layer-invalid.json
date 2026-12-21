@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 2,
+  "palette": { "low": "nope", "high": "nope", "rock": "nope", "fog": "nope" },
+  "npcs": [
+    { "id": "npc-lina", "name": "", "role": "", "tint": "bad", "accessory": "jetpack", "lines": [], "barks": [] },
+    { "id": "npc-unknown", "name": "Ghost", "role": "None", "tint": "#ffffff", "accessory": "none", "lines": ["Hello"], "barks": ["Hi"] }
+  ],
+  "quests": [
+    { "id": "bad", "title": "", "summary": "", "type": "fetch", "giver": "nobody", "turnIn": "nobody", "objectives": [] }
+  ]
+}

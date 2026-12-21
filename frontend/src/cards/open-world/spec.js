@@ -697,6 +697,180 @@ function buildWorldChatRequest(idea) {
     }
 }
 
+const LAYER_ACCESSORIES = ['none', 'hat', 'cape', 'horns', 'halo', 'scarf', 'pack']
+
+const WORLD_LAYER_SCHEMA = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['schemaVersion', 'npcs', 'quests', 'palette'],
+    properties: {
+        schemaVersion: { type: 'integer', enum: [2] },
+        name: { type: 'string', maxLength: MAX_NAME },
+        palette: colorGroup(['low', 'high', 'rock', 'fog']),
+        npcs: {
+            type: 'array',
+            maxItems: 8,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['id', 'name', 'role', 'tint', 'accessory', 'lines', 'barks'],
+                properties: {
+                    id: { type: 'string', maxLength: 24 },
+                    name: { type: 'string', maxLength: 18 },
+                    role: { type: 'string', maxLength: 28 },
+                    tint: { type: 'string', maxLength: 16 },
+                    accessory: { type: 'string', enum: LAYER_ACCESSORIES },
+                    lines: {
+                        type: 'array',
+                        maxItems: 3,
+                        items: { type: 'string', maxLength: 80 },
+                    },
+                    barks: {
+                        type: 'array',
+                        maxItems: 2,
+                        items: { type: 'string', maxLength: 80 },
+                    },
+                },
+            },
+        },
+        landmarks: {
+            type: 'array',
+            maxItems: 5,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['id', 'name'],
+                properties: {
+                    id: { type: 'string', maxLength: 16 },
+                    name: { type: 'string', maxLength: 20 },
+                },
+            },
+        },
+        items: {
+            type: 'array',
+            maxItems: 16,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['id', 'name'],
+                properties: {
+                    id: { type: 'string', maxLength: 16 },
+                    name: { type: 'string', maxLength: 18 },
+                },
+            },
+        },
+        quests: {
+            type: 'array',
+            maxItems: 3,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['id', 'title', 'summary', 'type', 'giver', 'turnIn', 'objectives'],
+                properties: {
+                    id: { type: 'string', maxLength: 24 },
+                    title: { type: 'string', maxLength: 40 },
+                    summary: { type: 'string', maxLength: 160 },
+                    type: { type: 'string', maxLength: 16 },
+                    giver: { type: 'string', maxLength: 24 },
+                    turnIn: { type: 'string', maxLength: 24 },
+                    template: { type: 'string', maxLength: 24 },
+                    objectives: {
+                        type: 'array',
+                        maxItems: 4,
+                        items: {
+                            type: 'object',
+                            additionalProperties: false,
+                            required: ['id', 'text', 'kind'],
+                            properties: {
+                                id: { type: 'string', maxLength: 16 },
+                                text: { type: 'string', maxLength: 80 },
+                                kind: { type: 'string', maxLength: 16 },
+                                item: { type: 'string', maxLength: 16 },
+                                n: { type: 'integer', minimum: 1, maximum: 8 },
+                                npc: { type: 'string', maxLength: 24 },
+                                landmark: { type: 'string', maxLength: 16 },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
+}
+
+const WORLD_LAYER_PROMPT = [
+    'You add names, talk, and small jobs on top of a world that is already built.',
+    'schemaVersion is 2.',
+    'Use only the npc ids, landmark ids, and item ids listed in the skeleton.',
+    'Do not invent new people, places, or items. Do not move anyone.',
+    'Each npc keeps the same id. Give a short friendly name, a role, a hex tint, and an accessory.',
+    'accessory is none, hat, cape, horns, halo, scarf, or pack.',
+    'lines are one to three short spoken sentences. barks are one or two short greetings.',
+    'palette colors are hex, like #4e9a3c.',
+    'landmarks and items may rename the listed ids. Keep names short.',
+    'quests are 1 or 2 small peaceful jobs. giver and turnIn are npc ids from the skeleton.',
+    'objective.kind is has, gave, talked, reach, gems, or equip.',
+    'item, npc, and landmark on an objective must be ids from the skeleton.',
+    'Keep every line kind. No fighting, no fear, no romance, no secrets.',
+    'No code, no URLs.',
+].join(' ')
+
+function skeletonOf(raw) {
+    const source = raw && typeof raw === 'object' ? raw : {}
+    const biome = oneOf(BIOMES, source.biome, 'meadow')
+    function ids(list, max, cap) {
+        const sourceList = Array.isArray(list) ? list : []
+        const out = []
+        const seen = {}
+        for (let i = 0; i < sourceList.length && out.length < cap; i++) {
+            const id = sanitizeSlug(sourceList[i], max, '')
+            if (id.length === 0 || seen[id] === true) continue
+            seen[id] = true
+            out.push(id)
+        }
+        return out
+    }
+    const archetypes = []
+    const rawArch = Array.isArray(source.archetypes) ? source.archetypes : []
+    for (let i = 0; i < rawArch.length && archetypes.length < 8; i++) {
+        const value = typeof rawArch[i] === 'string' ? rawArch[i] : ''
+        if (value.length === 0) continue
+        archetypes.push(value.slice(0, 16))
+    }
+    return {
+        biome: biome,
+        landmarkIds: ids(source.landmarkIds, 16, 5),
+        npcIds: ids(source.npcIds, 24, 8),
+        archetypes: archetypes,
+        itemIds: ids(source.itemIds, 16, 24),
+    }
+}
+
+function buildWorldLayerRequest(idea, skeleton) {
+    const bones = skeletonOf(skeleton)
+    return {
+        model: 'grok-4.7',
+        reasoning_effort: 'low',
+        temperature: 0.7,
+        max_tokens: 4000,
+        messages: [
+            { role: 'system', content: WORLD_LAYER_PROMPT },
+            {
+                role: 'user',
+                content: 'Idea:\n' + String(idea || '') + '\nSkeleton:\n' + JSON.stringify(bones),
+            },
+        ],
+        response_format: {
+            type: 'json_schema',
+            json_schema: {
+                name: 'splash_world_layer',
+                strict: true,
+                schema: WORLD_LAYER_SCHEMA,
+            },
+        },
+    }
+}
+
 function practiceTemplate(biome) {
     if (biome === 'desert' || biome === 'beach' || biome === 'volcanic') return dunes()
     if (biome === 'snow') return frost()
@@ -1151,9 +1325,13 @@ module.exports = {
     ASSET_INFO,
     WORLD_SCHEMA,
     WORLD_PROMPT,
+    WORLD_LAYER_SCHEMA,
+    WORLD_LAYER_PROMPT,
     hashString,
     sanitizeWorld,
     buildWorldChatRequest,
+    buildWorldLayerRequest,
+    skeletonOf,
     practiceWorlds,
     practiceWorldFor,
     seededWorld,

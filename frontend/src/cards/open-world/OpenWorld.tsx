@@ -3,7 +3,8 @@ import { Haptics, ImpactStyle } from '@capacitor/haptics'
 import React, { FormEvent, useEffect, useRef, useState } from 'react'
 import styled from 'styled-components'
 import { clearDataEvent, emitDataEvent, onDataEvent } from '../../connection/dataConn'
-import { imagineWorld } from './api'
+import { aiState, imagineWorld, prefetchTalk } from './api'
+import { mergeLayer } from './merge'
 import { WorldProgress, WorldSave } from './asset-store'
 import { choose as chooseLine, startTurn } from './dialogue'
 import {
@@ -166,6 +167,9 @@ export default function OpenWorld(): JSX.Element {
     const talkAnchor = useRef<{ x: number, z: number } | null>(null)
     const [idea, setIdea] = useState('')
     const [imagining, setImagining] = useState(false)
+    const talkPrefetch = useRef<{ [id: string]: string[] }>({})
+    const offlineNoticeShown = useRef(false)
+    const aiLive = useRef(false)
     const [error, setError] = useState<string | null>(null)
     const [savesOpen, setSavesOpen] = useState(false)
     const [saves, setSaves] = useState<WorldSave[]>([])
@@ -287,7 +291,9 @@ export default function OpenWorld(): JSX.Element {
             world.dispose()
             worldRef.current = null
         }
-    }, [session])
+        // Remount only when a new world is shown. AI details call applyLayer in place.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session.revision])
 
     useEffect(() => {
         if (session.pixels != null) return undefined
@@ -525,6 +531,30 @@ export default function OpenWorld(): JSX.Element {
     }, [ready, session.revision])
 
     useEffect(() => {
+        if (!ready || !aiLive.current) return undefined
+        const timer = window.setInterval(() => {
+            const world = worldRef.current
+            if (world == null || !aiLive.current) return
+            const pose = world.getPose()
+            const people = world.npcs()
+            for (let i = 0; i < people.length; i++) {
+                const npc = people[i]
+                if (talkPrefetch.current[npc.id] != null) continue
+                if (Math.hypot(npc.x - pose.x, npc.z - pose.z) > 8) continue
+                talkPrefetch.current[npc.id] = []
+                void prefetchTalk({
+                    npcId: npc.id,
+                    name: npc.name,
+                    idea: specRef.current.name,
+                }).then((lines) => {
+                    if (lines != null) talkPrefetch.current[npc.id] = lines
+                })
+            }
+        }, 700)
+        return () => window.clearInterval(timer)
+    }, [ready, session.revision])
+
+    useEffect(() => {
         if ((specRef.current.quests || []).length === 0) return
         if (questRef.current.length > 0) return
         const rows = startProgress(specRef.current.quests || [])
@@ -629,6 +659,21 @@ export default function OpenWorld(): JSX.Element {
                 if (tab === 'bag' || tab === 'gear' || tab === 'people' || tab === 'done' || tab === 'active' || tab === 'quests') {
                     setJournalTab(tab)
                 } else setJournalTab('quests')
+            },
+            getPose: () => (worldRef.current == null ? null : worldRef.current.getPose()),
+            aiState: () => aiState(),
+            applyLayerFixture: (json: unknown): boolean => {
+                if (!owtestRequested()) return false
+                const merged = mergeLayer(specRef.current, json, {
+                    bag: bagRef.current,
+                    loadout: loadoutRef.current,
+                    progress: questRef.current,
+                })
+                specRef.current = merged
+                setSession(current => Object.assign({}, current, { spec: merged }))
+                worldRef.current?.applyLayer(merged)
+                setBanner('✨ Details added')
+                return true
             },
             bag: (): Bag => bagRef.current,
             loadout: (): Loadout => loadoutRef.current,
@@ -926,7 +971,7 @@ export default function OpenWorld(): JSX.Element {
         progress: WorldProgress | null,
     ): void {
         const kept = progress == null
-            ? { wallet: emptyWallet(), collectedGems: [] as string[], relations: null as RelationMap | null, quests: null }
+            ? { wallet: emptyWallet(), collectedGems: [] as string[], relations: null as RelationMap | null, quests: null, bag: null, loadout: null }
             : progress
         walletRef.current = kept.wallet
         collectedRef.current = kept.collectedGems.slice()
@@ -951,6 +996,19 @@ export default function OpenWorld(): JSX.Element {
         setRespawned(false)
         setError(null)
         resetKit(spec)
+        if (kept.bag != null) {
+            bagRef.current = kept.bag
+            setBag(kept.bag)
+        }
+        if (kept.loadout != null) {
+            loadoutRef.current = kept.loadout
+            setLoadout(kept.loadout)
+            const stats = statTotals(baseStats(spec.weapon.damage), kept.loadout, catalogFrom(spec))
+            kitRef.current.attack = stats.attack
+            kitRef.current.defense = stats.defense
+            kitRef.current.speed = stats.speed
+            kitRef.current.maxHp = stats.hp
+        }
         setSession(current => ({
             spec,
             player,
@@ -1053,7 +1111,10 @@ export default function OpenWorld(): JSX.Element {
         // The seeded world is playable before the creator answers. A 403 keeps it.
         const preview = generateWorld(trimmed)
         setPlayingLocal(true)
-        setBanner('Practice world. The creator is offline.')
+        setBanner('Offline world ready · AI details arriving…')
+        offlineNoticeShown.current = false
+        aiLive.current = false
+        talkPrefetch.current = {}
         showWorld(preview, null, null, null, null, null)
         try {
             const result = await imagineWorld(trimmed)
@@ -1062,26 +1123,34 @@ export default function OpenWorld(): JSX.Element {
                 ? await imageToTexturePixels(result.art.ground)
                 : null
             if (mine !== request.current) return
-            const painted = result.art != null
-            const local = result.offline || (result.notice != null && result.notice.length > 0)
-            setPlayingLocal(local)
-            const line = result.notice != null && result.notice.length > 0
-                ? result.notice
-                : result.offline
-                    ? 'Practice world. The creator is offline.'
-                    : result.mock
-                        ? 'Practice world. No creator key is set on the server.'
-                        : painted
-                            ? result.world.name + ' · painted'
-                            : result.world.name
-            if (local) {
-                setBanner(line)
-                setToast(null)
-            } else {
-                setBanner(null)
+            const detailed = result.source === 'ai' || result.source === 'ai-cached'
+            if (detailed) {
+                const merged = mergeLayer(preview, result.layer != null ? result.layer : result.world, {
+                    bag: bagRef.current,
+                    loadout: loadoutRef.current,
+                    progress: questRef.current,
+                })
+                specRef.current = merged
+                setSession(current => Object.assign({}, current, {
+                    spec: merged,
+                    pixels: pixels,
+                    art: result.art,
+                }))
+                worldRef.current?.applyLayer(merged)
                 setPlayingLocal(false)
-                setToast(line)
-                showWorld(result.world, null, pixels, null, result.art, null)
+                setBanner('✨ Details added')
+                setToast(null)
+                aiLive.current = true
+            } else {
+                setPlayingLocal(true)
+                const line = result.notice != null && result.notice.length > 0
+                    ? result.notice
+                    : 'Practice world. The creator is offline.'
+                if (!offlineNoticeShown.current) {
+                    setBanner(line)
+                    offlineNoticeShown.current = true
+                }
+                setToast(null)
             }
             setIdea('')
         } catch (err) {
@@ -1121,6 +1190,8 @@ export default function OpenWorld(): JSX.Element {
                 wallet: walletRef.current,
                 collectedGems: collectedRef.current.slice(),
                 relations: worldRef.current == null ? null : worldRef.current.relations(),
+                bag: bagRef.current,
+                loadout: loadoutRef.current,
                 quests: {
                     progress: questRef.current,
                     talkLog: talkLogRef.current,
@@ -1298,7 +1369,7 @@ export default function OpenWorld(): JSX.Element {
                 onDelete={onDelete}
             />}
         </Hud>
-        {!bagOpen && !journalOpen && <QuestTracker
+        {!bagOpen && !journalOpen && dialogue == null && <QuestTracker
             quests={session.spec.quests || []}
             rows={questRows}
             snapshot={liveSnapshot()}

@@ -489,12 +489,14 @@ async function callModel(idea, apiKey, fetchImpl) {
     return completeStructured(buildChatRequest(idea), apiKey, fetchImpl)
 }
 
-async function completeStructured(requestBody, apiKey, fetchImpl) {
+async function completeStructured(requestBody, apiKey, fetchImpl, options) {
     const fetchFn = fetchImpl || globalThis.fetch
+    const settings = options && typeof options === 'object' ? options : {}
+    const timeoutMs = Number(settings.timeoutMs) > 0 ? Number(settings.timeoutMs) : 45000
     const controller = typeof AbortController === 'function' ? new AbortController() : null
     const timer = setTimeout(function () {
         if (controller) controller.abort()
-    }, 45000)
+    }, timeoutMs)
     let response
     try {
         response = await fetchFn('https://api.x.ai/v1/chat/completions', {
@@ -507,6 +509,8 @@ async function completeStructured(requestBody, apiKey, fetchImpl) {
             signal: controller ? controller.signal : undefined,
         })
     } catch (err) {
+        const aborted = err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')
+        if (aborted) throw publicError(504, 'The creator took too long. Try again.')
         throw publicError(502, 'The creator could not reach xAI. Try again in a moment.')
     } finally {
         clearTimeout(timer)

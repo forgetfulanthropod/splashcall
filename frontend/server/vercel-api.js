@@ -58,12 +58,18 @@ function send(res, status, body, extra) {
     res.status(status).json(body)
 }
 
+const worldLimiter = require('./world').createRateLimiter()
+const talkLimiter = worldLimiter
+const cardLimiter = require('./imagine').createRateLimiter()
+
 function createApiHandler(kind) {
+    const talk = kind === 'talk'
     const card = kind === 'world'
-    const imagine = card ? null : require('./imagine')
+    const imagine = talk || card ? null : require('./imagine')
     const world = card ? require('./world') : null
-    const limiter = card ? world.createRateLimiter() : imagine.createRateLimiter()
-    const model = card ? world.MODEL : imagine.MODEL
+    const talkLib = talk ? require('./talk') : null
+    const limiter = talk ? talkLimiter : card ? worldLimiter : cardLimiter
+    const model = talk ? talkLib.MODEL : card ? world.MODEL : imagine.MODEL
 
     return async function handler(req, res) {
         applyCors(req, res)
@@ -76,6 +82,10 @@ function createApiHandler(kind) {
         }
         if (method === 'GET') {
             const apiKey = (process.env.XAI_API_KEY || '').trim()
+            if (card) {
+                send(res, 200, world.capability(apiKey, process.env))
+                return
+            }
             send(res, 200, { ok: true, mock: apiKey.length === 0, model })
             return
         }
@@ -93,13 +103,30 @@ function createApiHandler(kind) {
             return
         }
         const payload = read.payload
-        const idea = payload && typeof payload.idea === 'string' ? payload.idea : payload && payload.idea
-        const run = card ? world.createWorldFromIdea : imagine.createFromIdea
-        const result = await run(idea, {
-            apiKey: (process.env.XAI_API_KEY || '').trim(),
-            limiter,
-            ip: clientIp(req),
-        })
+        const apiKey = (process.env.XAI_API_KEY || '').trim()
+        let result
+        if (talk) {
+            result = await talkLib.createTalkReply(payload, {
+                apiKey,
+                limiter,
+                ip: clientIp(req),
+            })
+        } else if (card) {
+            const idea = payload && typeof payload.idea === 'string' ? payload.idea : payload && payload.idea
+            result = await world.createWorldFromIdea(idea, {
+                apiKey,
+                limiter,
+                ip: clientIp(req),
+                payload,
+            })
+        } else {
+            const idea = payload && typeof payload.idea === 'string' ? payload.idea : payload && payload.idea
+            result = await imagine.createFromIdea(idea, {
+                apiKey,
+                limiter,
+                ip: clientIp(req),
+            })
+        }
         const extra = result.status === 429 ? { 'Retry-After': '30' } : null
         send(res, result.status, result.body, extra)
     }

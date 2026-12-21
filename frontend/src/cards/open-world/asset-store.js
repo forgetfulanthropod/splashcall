@@ -64,12 +64,22 @@ function createAssetStore(db) {
         deleteSave(id) {
             return db.deleteSave(id)
         },
+        getKv(key) {
+            return db.getKv(key)
+        },
+        putKv(key, value) {
+            return db.putKv(key, value)
+        },
+        deleteKv(key) {
+            return db.deleteKv(key)
+        },
     }
 }
 
 function memoryDb() {
     const assets = new Map()
     const saves = new Map()
+    const kv = new Map()
     return {
         async getAsset(hash) { return assets.get(hash) || null },
         async addAsset(record) {
@@ -84,6 +94,9 @@ function memoryDb() {
         async allSaves() { return Array.from(saves.values()) },
         async putSave(save) { saves.set(save.id, save) },
         async deleteSave(id) { saves.delete(id) },
+        async getKv(key) { return kv.has(key) ? { key: key, value: kv.get(key) } : null },
+        async putKv(key, value) { kv.set(key, value) },
+        async deleteKv(key) { kv.delete(key) },
     }
 }
 
@@ -93,11 +106,12 @@ function openIndexedDb() {
             reject(new Error('This browser blocked local saves.'))
             return
         }
-        const request = indexedDB.open('splashcall-assets', 1)
+        const request = indexedDB.open('splashcall-assets', 2)
         request.onupgradeneeded = function () {
             const db = request.result
             if (!db.objectStoreNames.contains('assets')) db.createObjectStore('assets', { keyPath: 'hash' })
             if (!db.objectStoreNames.contains('saves')) db.createObjectStore('saves', { keyPath: 'id' })
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv', { keyPath: 'key' })
         }
         request.onsuccess = function () { resolve(request.result) }
         request.onerror = function () { reject(request.error || new Error('Could not open saves.')) }
@@ -136,6 +150,16 @@ function idbBackend(db) {
         },
         deleteSave(id) {
             return run('saves', 'readwrite', function (store) { return requestToPromise(store.delete(id)) })
+        },
+        getKv(key) {
+            return run('kv', 'readonly', function (store) { return requestToPromise(store.get(key)) })
+                .then(function (row) { return row || null })
+        },
+        putKv(key, value) {
+            return run('kv', 'readwrite', function (store) { return requestToPromise(store.put({ key: key, value: value })) })
+        },
+        deleteKv(key) {
+            return run('kv', 'readwrite', function (store) { return requestToPromise(store.delete(key)) })
         },
     }
 }
