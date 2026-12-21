@@ -11,6 +11,9 @@ const STORE_KEY = 'splashcall.ow.ai'
 
 export function localAiFlag(): boolean {
     if (typeof window === 'undefined') return true
+    const remembered = (window as Window & { __owAi?: string }).__owAi
+    if (remembered === '0') return false
+    if (remembered === '1') return true
     const search = window.location.search || ''
     if (/(?:\?|&)ai=0(?:&|$)/.test(search)) return false
     if (/(?:\?|&)ai=1(?:&|$)/.test(search)) return true

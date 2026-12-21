@@ -35,6 +35,11 @@ const LANDMARK_NAMES = {
     bridge: 'Low bridge',
 }
 
+const BIOME_LANDMARK_NAMES = {
+    beach: { dock: 'Tide dock', camp: 'Shell camp', pond: 'Tide pool' },
+    volcanic: { ruin: 'Ash ruin', rock: 'Cinder rock', camp: 'Warm camp' },
+}
+
 const LANDMARK_R = {
     grove: 4,
     pond: 3.5,
@@ -74,8 +79,17 @@ function tooCloseTo(placed, x, z) {
     return false
 }
 
+let landmarkBiome = 'meadow'
+
+function landmarkName(kind, biome) {
+    const table = BIOME_LANDMARK_NAMES[biome]
+    if (table != null && typeof table[kind] === 'string') return table[kind]
+    return LANDMARK_NAMES[kind]
+}
+
 function placeLandmarks(spec, rand) {
     const roll = typeof rand === 'function' ? rand : function half() { return 0.5 }
+    landmarkBiome = spec != null && typeof spec.biome === 'string' ? spec.biome : 'meadow'
     const table = landmarkTable(spec)
     const count = 2 + Math.floor(roll() * 4)
     const placed = []
@@ -109,7 +123,7 @@ function pushLandmark(placed, used, kind, x, z) {
     used[safe] = n
     placed.push({
         id: n === 1 ? 'lm-' + safe : 'lm-' + safe + '-' + n,
-        name: LANDMARK_NAMES[safe],
+        name: landmarkName(safe, landmarkBiome),
         kind: safe,
         x: round3(x),
         z: round3(z),

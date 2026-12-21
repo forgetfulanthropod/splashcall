@@ -16,7 +16,7 @@ export type PropAsset =
     | 'Clover_1'
 
 export type Biome = 'meadow' | 'desert' | 'snow' | 'swamp' | 'volcanic' | 'beach'
-export type Accessory = 'none' | 'hat' | 'cape' | 'horns' | 'halo'
+export type Accessory = 'none' | 'hat' | 'cape' | 'horns' | 'halo' | 'scarf' | 'pack'
 export type WeaponType = 'sword' | 'staff' | 'bow' | 'blaster'
 export type EnemyBehavior = 'wander' | 'chase' | 'ranged'
 export type EnemyModel = 'character' | 'procedural' | 'rock'

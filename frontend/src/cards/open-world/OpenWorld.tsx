@@ -133,6 +133,7 @@ export default function OpenWorld(): JSX.Element {
     const [toast, setToast] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
     const [plates, setPlates] = useState<{ id: string, name: string, tag: string, x: number, y: number }[]>([])
+    const [bark, setBark] = useState<{ id: string, name: string, line: string, x: number, y: number } | null>(null)
     const [banner, setBanner] = useState<string | null>(null)
     const [wallet, setWallet] = useState<Wallet>(() => emptyWallet())
     const [questRows, setQuestRows] = useState<QuestProgress[]>(() => startProgress(withCurrency(practiceWorlds()[0]).quests || []))
@@ -520,12 +521,23 @@ export default function OpenWorld(): JSX.Element {
 
     useEffect(() => {
         worldRef.current?.setWeaponEquipped(weaponEquipped(loadout))
-    }, [loadout, ready, session.revision])
+        const colors: { [slot: string]: string } = {}
+        const slots: Slot[] = ['head', 'body', 'weapon', 'offhand', 'accessory']
+        for (let i = 0; i < slots.length; i++) {
+            const id = loadout[slots[i]]
+            const entry = id != null ? catalog[id] : null
+            const def = entry == null ? null : findDef(session.spec.itemDefs || [], entry.id)
+            colors[slots[i]] = (def && def.icon && def.icon.color) || '#d7dde6'
+        }
+        worldRef.current?.setLoadout(loadout, colors)
+    }, [loadout, ready, session.revision, catalog, session.spec.itemDefs])
 
     useEffect(() => {
         if (!ready) return undefined
         const timer = window.setInterval(() => {
             setPlates(worldRef.current == null ? [] : worldRef.current.nameplates())
+            const nextBark = dialogueRef.current != null || worldRef.current == null ? null : worldRef.current.bark()
+            setBark(nextBark)
         }, 100)
         return () => window.clearInterval(timer)
     }, [ready, session.revision])
@@ -675,6 +687,13 @@ export default function OpenWorld(): JSX.Element {
                 setBanner('✨ Details added')
                 return true
             },
+            humans: (): number => (worldRef.current == null || worldRef.current.humans == null ? 0 : worldRef.current.humans()),
+            perf: (): { calls: number, triangles: number, frame: number } => (
+                worldRef.current == null || worldRef.current.perf == null
+                    ? { calls: 0, triangles: 0, frame: 0 }
+                    : worldRef.current.perf()
+            ),
+            bark: () => (worldRef.current == null || worldRef.current.bark == null ? null : worldRef.current.bark()),
             bag: (): Bag => bagRef.current,
             loadout: (): Loadout => loadoutRef.current,
             wallet: (): Wallet => walletRef.current,
@@ -687,6 +706,7 @@ export default function OpenWorld(): JSX.Element {
                 setLoadout(result.loadout)
                 loadoutRef.current = result.loadout
                 applyQuest({ type: 'equip', itemId: id })
+                buzz()
             },
             unequip: (slot: Slot): void => {
                 const catalogNow = catalogFrom(specRef.current)
@@ -846,7 +866,10 @@ export default function OpenWorld(): JSX.Element {
                 world.addGem(gem.x, gem.z, gem.value)
             }
             if (effect.type === 'escort' && world != null) world.setEscort(typeof effect.npcId === 'string' ? effect.npcId : null)
-            if (effect.type === 'completed') setToast('Quest done · ' + String(effect.title || ''))
+            if (effect.type === 'completed') {
+                setToast('Quest done · ' + String(effect.title || ''))
+                buzz()
+            }
         }
         const rewardsQuest = specRef.current.quests || []
         for (let i = 0; i < result.progress.length; i++) {
@@ -1036,6 +1059,7 @@ export default function OpenWorld(): JSX.Element {
         setLoadout(result.loadout)
         loadoutRef.current = result.loadout
         applyQuest({ type: 'equip', itemId: id })
+        buzz()
     }
 
     function onUnequip(slot: Slot): void {
@@ -1215,7 +1239,7 @@ export default function OpenWorld(): JSX.Element {
             const loaded = await loadWorldSave(save)
             setBanner(null)
             setToast(loaded.spec.name)
-            showWorld(loaded.spec, loaded.player, loaded.pixels, loaded.placements, null, loaded.progress)
+            showWorld(withCurrency(loaded.spec), loaded.player, loaded.pixels, loaded.placements, null, loaded.progress)
             setSavesOpen(false)
             setSaveError(null)
         } catch (err) {
@@ -1302,6 +1326,7 @@ export default function OpenWorld(): JSX.Element {
                 <Chip
                     type="button"
                     data-control="quests"
+                    title="Quests"
                     onPointerDown={stopHud}
                     onClick={() => { setJournalOpen(true); setJournalTab(touch ? 'active' : 'quests') }}
                     style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
@@ -1349,6 +1374,12 @@ export default function OpenWorld(): JSX.Element {
                     {plate.name + ' · ' + plate.tag}
                 </NameTag>
             ))}
+            {bark != null && dialogue == null && <BarkBubble
+                data-ambient-bark={bark.id}
+                style={{ left: bark.x, top: bark.y }}
+            >
+                {bark.line}
+            </BarkBubble>}
             {dialogue != null && dialogue.panel !== true && <Speech
                 data-game-dialogue
                 data-game-ui
@@ -1640,31 +1671,70 @@ function stopHud(event: React.PointerEvent): void {
     event.stopPropagation()
 }
 
+function soundMuted(): boolean {
+    try {
+        const stored = window.localStorage.getItem('feedbackVolume')
+        if (stored == null) return false
+        return Number(stored) <= 0
+    } catch (err) {
+        return false
+    }
+}
+
+function prefersReducedMotion(): boolean {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    try {
+        return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    } catch (err) {
+        return false
+    }
+}
+
 function chime(): void {
+    if (soundMuted()) return
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
     if (Ctx == null) return
     try {
         const ctx = new Ctx()
-        const osc = ctx.createOscillator()
+        const now = ctx.currentTime
         const gain = ctx.createGain()
-        osc.type = 'sine'
-        osc.frequency.value = 880
-        gain.gain.setValueAtTime(0.0001, ctx.currentTime)
-        gain.gain.exponentialRampToValueAtTime(0.05, ctx.currentTime + 0.02)
-        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18)
-        osc.connect(gain)
+        const peak = prefersReducedMotion() ? 0.03 : 0.06
+        gain.gain.setValueAtTime(0.0001, now)
+        gain.gain.exponentialRampToValueAtTime(peak, now + 0.02)
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28)
         gain.connect(ctx.destination)
-        osc.start()
-        osc.stop(ctx.currentTime + 0.2)
-        osc.onended = () => { void ctx.close() }
+        const first = ctx.createOscillator()
+        first.type = 'sine'
+        first.frequency.value = 784
+        first.connect(gain)
+        first.start(now)
+        first.stop(now + 0.16)
+        const second = ctx.createOscillator()
+        second.type = 'triangle'
+        second.frequency.value = 1174
+        second.connect(gain)
+        second.start(now + 0.07)
+        second.stop(now + 0.28)
+        second.onended = () => { void ctx.close() }
     } catch (err) {
         return
     }
 }
 
 function buzz(): void {
-    if (!Capacitor.isNativePlatform()) return
-    void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined)
+    try {
+        if (Capacitor.isNativePlatform()) {
+            void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined)
+            return
+        }
+    } catch (err) {
+        // Native haptics are optional.
+    }
+    try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate(12)
+    } catch (err) {
+        return
+    }
 }
 
 function QuestTracker({
@@ -1902,6 +1972,7 @@ function RoundButton({
         data-control={control}
         data-talk-pill={label === 'Talk' ? '1' : '0'}
         aria-label={label}
+        title={label}
         aria-hidden={concealed}
         $hidden={concealed}
         $dim={dim === true}
@@ -1963,6 +2034,12 @@ function GearBagBody({
 }): JSX.Element {
     const [picked, setPicked] = useState<string | null>(null)
     const slots = Object.keys(SLOT_LABEL) as Slot[]
+    const wornIds: { [id: string]: true } = {}
+    for (let i = 0; i < slots.length; i++) {
+        const worn = loadout[slots[i]]
+        if (typeof worn === 'string' && worn.length > 0) wornIds[worn] = true
+    }
+    const bagStacks = bag.stacks.filter(stack => wornIds[stack.id] !== true)
     const selected = picked != null ? catalog[picked] : null
     const selectedDef = defOf(itemDefs, selected)
     const wornId = selected != null && selected.slot != null ? loadout[selected.slot] : null
@@ -1973,7 +2050,7 @@ function GearBagBody({
         </Stats>
         {tab === 'bag' && <>
             <ItemGrid data-bag-grid>
-                {bag.stacks.map((stack, index) => {
+                {bagStacks.map((stack, index) => {
                     const entry = catalog[stack.id]
                     if (entry == null) return null
                     const def = defOf(itemDefs, entry)
@@ -1993,8 +2070,8 @@ function GearBagBody({
                     </ItemCell>
                 })}
             </ItemGrid>
-            {bag.stacks.length === 0 && <Note>Nothing in the bag yet. Take what is lying in the grass.</Note>}
-            {bag.stacks.map((stack, index) => {
+            {bagStacks.length === 0 && <Note>Nothing in the bag yet. Take what is lying in the grass.</Note>}
+            {bagStacks.map((stack, index) => {
                 const entry = catalog[stack.id]
                 if (entry == null || entry.kind !== 'equipable') return null
                 return <Chip
@@ -2031,7 +2108,6 @@ function GearBagBody({
                     const rarity = (def && def.rarity) || (entry && entry.rarity) || 'common'
                     return <DollSlot
                         key={slot}
-                        type="button"
                         data-gear-slot={slot}
                         data-equipped={id == null ? '0' : '1'}
                         onPointerDown={stopHud}
@@ -2041,7 +2117,17 @@ function GearBagBody({
                         <CellName>{SLOT_LABEL[slot]}</CellName>
                         {entry != null && <ItemIcon spec={(def && def.icon) || entry.icon || { shape: 'band', color: '#6ea2e0' }} size={28} />}
                         <CellName>{entry == null ? 'Empty' : entry.name}</CellName>
-                        {id != null && <Chip as="span" data-control="unequip" data-slot={slot}>Unequip</Chip>}
+                        {id != null && <Chip
+                            type="button"
+                            data-control="unequip"
+                            data-slot={slot}
+                            onPointerDown={stopHud}
+                            onClick={(event) => {
+                                event.stopPropagation()
+                                onUnequip(slot)
+                            }}
+                            style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
+                        >Unequip</Chip>}
                     </DollSlot>
                 })}
             </PaperDoll>
@@ -2052,7 +2138,7 @@ function GearBagBody({
                 <span data-gear-delta="hp">{'HP ' + totals.hp + ' (' + deltaText(totals.hp - base.hp) + ')'}</span>
             </TotalsRow>
             <ItemGrid data-gear-bag>
-                {bag.stacks.map((stack, index) => {
+                {bagStacks.map((stack, index) => {
                     const entry = catalog[stack.id]
                     if (entry == null || entry.kind !== 'equipable') return null
                     const def = defOf(itemDefs, entry)
@@ -2134,14 +2220,16 @@ function BagPanel({
     onClose: () => void
 }): JSX.Element {
     return <BagBox data-control="bag-panel" data-game-ui data-bag-tab={tab}>
-        <BagHead>
-            <StoreSize>{tab === 'gear' ? 'Gear' : 'Bag'}</StoreSize>
-            <Chip type="button" data-control="bag-close" onPointerDown={stopHud} onClick={onClose} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Close</Chip>
-        </BagHead>
-        <TabRow>
-            <Chip type="button" data-control="bag-tab" data-bag-tab="bag" onPointerDown={stopHud} onClick={() => onTab('bag')} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Bag</Chip>
-            <Chip type="button" data-control="gear-tab" data-bag-tab="gear" onPointerDown={stopHud} onClick={() => onTab('gear')} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Gear</Chip>
-        </TabRow>
+        <SheetPin data-sheet-pin>
+            <BagHead>
+                <StoreSize>{tab === 'gear' ? 'Gear' : 'Bag'}</StoreSize>
+                <Chip type="button" data-control="bag-close" onPointerDown={stopHud} onClick={onClose} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Close</Chip>
+            </BagHead>
+            <TabRow>
+                <Chip type="button" data-control="bag-tab" data-bag-tab="bag" onPointerDown={stopHud} onClick={() => onTab('bag')} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Bag</Chip>
+                <Chip type="button" data-control="gear-tab" data-bag-tab="gear" onPointerDown={stopHud} onClick={() => onTab('gear')} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Gear</Chip>
+            </TabRow>
+        </SheetPin>
         <GearBagBody
             bag={bag}
             loadout={loadout}
@@ -2515,11 +2603,36 @@ const BagBox = styled.div`
     pointer-events: auto;
 `
 
+const SheetPin = styled.div`
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 4px;
+    background: rgba(255, 255, 255, 0.98);
+`
+
 const BagHead = styled.div`
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+`
+
+const BarkBubble = styled.div`
+    position: absolute;
+    z-index: 4;
+    transform: translate(-50%, -120%);
+    max-width: 180px;
+    padding: 6px 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.92);
+    color: #163524;
+    font-size: 12px;
+    pointer-events: none;
+    box-shadow: 0 6px 16px rgba(20, 40, 24, 0.16);
 `
 
 const Stick = styled.div`
@@ -2791,7 +2904,7 @@ const PaperDoll = styled.div`
     gap: 6px;
 `
 
-const DollSlot = styled.button`
+const DollSlot = styled.div`
     box-sizing: border-box;
     display: flex;
     flex-direction: column;

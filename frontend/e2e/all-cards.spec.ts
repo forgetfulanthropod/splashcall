@@ -65,6 +65,13 @@ async function switcherCardIds(page: Page): Promise<string[]> {
         .map(button => button.id))
 }
 
+async function openSaveControls(page: Page): Promise<void> {
+    const save = page.locator('[data-control="save"]')
+    if (await save.isVisible()) return
+    await page.locator('[data-control="world"]').click({ force: true })
+    await expect(save).toBeVisible({ timeout: 10000 })
+}
+
 async function openEveryCard(page: Page): Promise<void> {
     const errors = watch(page)
     await stubApis(page)
@@ -101,6 +108,64 @@ for (const size of sizes) {
         test('every card opens with a stale stored Maze setting', async ({ page }) => {
             await page.addInitScript(STALE_MAZE)
             await openEveryCard(page)
+        })
+
+        test('Open World opens a saved v1 world without errors', async ({ page }) => {
+            const errors = watch(page)
+            await stubApis(page)
+            await page.goto('/?owtest=1')
+            await expect(page.getByRole('button', { name: 'Cards' })).toBeVisible()
+            await openSwitcher(page)
+            await page.locator('#OpenWorld').click({ force: true })
+            await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })
+            await openSaveControls(page)
+            await page.locator('[data-control="save"]').click({ force: true })
+            await expect(page.locator('[data-game-toast]')).toContainText('Saved', { timeout: 10000 })
+            await page.evaluate(async () => {
+                const db: IDBDatabase = await new Promise((resolve, reject) => {
+                    const request = indexedDB.open('splashcall-assets', 2)
+                    request.onsuccess = () => resolve(request.result)
+                    request.onerror = () => reject(request.error)
+                })
+                const saves: { id: string, specHash: string }[] = await new Promise((resolve, reject) => {
+                    const tx = db.transaction('saves', 'readonly')
+                    const req = tx.objectStore('saves').getAll()
+                    req.onsuccess = () => resolve(req.result)
+                    req.onerror = () => reject(req.error)
+                })
+                if (saves.length === 0) throw new Error('no save')
+                const save = saves[0]
+                const asset: { hash: string, data: string } = await new Promise((resolve, reject) => {
+                    const tx = db.transaction('assets', 'readonly')
+                    const req = tx.objectStore('assets').get(save.specHash)
+                    req.onsuccess = () => resolve(req.result)
+                    req.onerror = () => reject(req.error)
+                })
+                const spec = JSON.parse(asset.data)
+                delete spec.npcs
+                delete spec.gems
+                delete spec.landmarks
+                delete spec.quests
+                delete spec.itemDefs
+                delete spec.dressing
+                asset.data = JSON.stringify(spec)
+                await new Promise<void>((resolve, reject) => {
+                    const tx = db.transaction('assets', 'readwrite')
+                    tx.objectStore('assets').put(asset)
+                    tx.oncomplete = () => resolve()
+                    tx.onerror = () => reject(tx.error)
+                })
+                db.close()
+            })
+            const load = page.locator('[data-control="load-save"]').first()
+            if (!(await load.isVisible())) {
+                await openSaveControls(page)
+                await page.locator('[data-control="saves"]').click({ force: true })
+            }
+            await load.click({ force: true })
+            await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })
+            await expect(page.getByText('Card has crashed')).toHaveCount(0)
+            expect(errors, errors.join('\n')).toEqual([])
         })
     })
 }

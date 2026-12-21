@@ -8,6 +8,12 @@ import App from './App'
 if (typeof window !== 'undefined' && /(?:\?|&)owtest=1(?:&|$)/.test(window.location.search)) {
     (window as Window & { __owtest?: boolean }).__owtest = true
 }
+// Connector rewrites the address bar on startup. Remember ?ai=0 / ?ai=1 first.
+if (typeof window !== 'undefined') {
+    const search = window.location.search || ''
+    if (/(?:\?|&)ai=0(?:&|$)/.test(search)) (window as Window & { __owAi?: string }).__owAi = '0'
+    if (/(?:\?|&)ai=1(?:&|$)/.test(search)) (window as Window & { __owAi?: string }).__owAi = '1'
+}
 
 ReactDOM.render(
     <React.StrictMode>

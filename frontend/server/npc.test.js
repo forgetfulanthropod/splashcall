@@ -73,7 +73,8 @@ test('seeded worlds and the meadow practice cast keep the same rules', function 
         assert.deepEqual(sanitizeWorld(world), world)
         assertCast(world.npcs, world.landmarks)
         assert.ok(world.enemies.length >= 4 && world.enemies.length <= 6)
-        assert.equal(world.enemies.filter(enemy => enemy.model === 'character').length, 1)
+        assert.equal(world.enemies.filter(enemy => enemy.model === 'character').length, world.enemies.length)
+        assert.ok(world.enemies.length >= 4 && world.enemies.length <= 6)
         for (let i = 0; i < world.enemies.length; i++) {
             assert.equal(world.enemies[i].npcId, world.npcs[i].id)
             assert.equal(world.enemies[i].count, 1)

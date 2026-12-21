@@ -11,6 +11,8 @@ const MEADOW_FOG = { color: '#d7eefc', near: 36, far: 92, density: 1 }
 const MIST_FOG = { color: '#e7eef2', near: 6, far: 20, density: 4.6 }
 const DUSK_FOG = { color: '#2a3344', near: 10, far: 34, density: 2.7 }
 const DESERT_FOG = { color: '#f0d2a0', near: 16, far: 46, density: 2 }
+const BEACH_FOG = { color: '#d4eef2', near: 18, far: 52, density: 1.6 }
+const EMBER_FOG = { color: '#c46a48', near: 12, far: 40, density: 2.2 }
 
 const DESERT_GROUND = '#c4a15a'
 const COAST_GROUND = '#7d8c78'
@@ -36,10 +38,26 @@ const DUSK_PALETTE = {
     rock: '#4a463c',
     fog: DUSK_FOG.color,
 }
+const BEACH_PALETTE = {
+    ground: '#d8c48a',
+    foliage: '#7aa070',
+    sky: '#6eb8e8',
+    rock: '#8aa0a4',
+    fog: BEACH_FOG.color,
+}
+const EMBER_PALETTE = {
+    ground: '#5a3a32',
+    foliage: '#8a4a32',
+    sky: '#6a3a48',
+    rock: '#3a2a28',
+    fog: EMBER_FOG.color,
+}
 
 const DESERT_SKY = { top: '#e8b56a', horizon: '#f6e2bc', ground: '#c4a15a' }
 const COAST_SKY = { top: '#8fafb8', horizon: '#d5e4e6', ground: '#8a9484' }
 const DUSK_SKY = { top: '#1b2436', horizon: '#3c4a5e', ground: '#241e18' }
+const BEACH_SKY = { top: '#6eb8e8', horizon: '#e8f6f4', ground: '#d8c48a' }
+const EMBER_SKY = { top: '#6a3a48', horizon: '#e08a58', ground: '#5a3a32' }
 
 const KIND = {
     hut: { collide: 1.05, color: '#c4a07a', accent: '#8d5a3c' },
@@ -89,6 +107,8 @@ function readKeywords(idea) {
         mist: /mist|fog/.test(text),
         dusk: /dusk|night|midnight/.test(text),
         desert: /desert|dune|sand|arid/.test(text),
+        beach: /beach|shore|seaside|sandbar/.test(text),
+        ember: /ember|volcanic|volcano|lava/.test(text),
         coast: /coast|harbour|harbor|fishing|ocean|island|bay/.test(text),
         village: /village|hamlet|fishing/.test(text),
         bazaar: /bazaar|market/.test(text),
@@ -106,6 +126,8 @@ function pickKits(keys) {
 function fogFor(keys, world) {
     if (keys.mist) return copyFog(MIST_FOG)
     if (keys.dusk) return copyFog(DUSK_FOG)
+    if (keys.ember) return copyFog(EMBER_FOG)
+    if (keys.beach) return copyFog(BEACH_FOG)
     if (keys.desert) return copyFog(DESERT_FOG)
     const color = world != null && world.palette != null && typeof world.palette.fog === 'string'
         ? world.palette.fog
@@ -118,6 +140,8 @@ function copyFog(fog) {
 }
 
 function paletteFor(keys, world) {
+    if (keys.ember) return copyPalette(EMBER_PALETTE)
+    if (keys.beach) return copyPalette(BEACH_PALETTE)
     if (keys.desert) return copyPalette(DESERT_PALETTE)
     if (keys.coast) return copyPalette(COAST_PALETTE)
     if (keys.dusk) return copyPalette(DUSK_PALETTE)
@@ -143,6 +167,8 @@ function copyPalette(palette) {
 }
 
 function skyFor(keys, world) {
+    if (keys.ember) return { top: EMBER_SKY.top, horizon: EMBER_SKY.horizon, ground: EMBER_SKY.ground }
+    if (keys.beach) return { top: BEACH_SKY.top, horizon: BEACH_SKY.horizon, ground: BEACH_SKY.ground }
     if (keys.desert) return { top: DESERT_SKY.top, horizon: DESERT_SKY.horizon, ground: DESERT_SKY.ground }
     if (keys.coast) return { top: COAST_SKY.top, horizon: COAST_SKY.horizon, ground: COAST_SKY.ground }
     if (keys.dusk) return { top: DUSK_SKY.top, horizon: DUSK_SKY.horizon, ground: DUSK_SKY.ground }

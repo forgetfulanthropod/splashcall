@@ -330,23 +330,26 @@ test('generated JSON is clamped, and garbage falls back to a stable seeded world
         assert.ok(['calm', 'wary', 'loyal', 'pack'].indexOf(meadow.enemies[i].temperament) >= 0)
     }
 
-    const credits = 'The creator needs xAI credits. Your team has used all of its credits.'
-    assert.equal(offlineNotice(403, credits), credits)
-    assert.equal(offlineNotice(403, credits).includes('Your team has used all of its credits'), true)
+    const credits = 'The creator needs xAI credits. Your team 65c1abcd has used all of its credits.'
+    assert.equal(offlineNotice(403, credits), 'The creator needs xAI credits. Playing offline instead.')
+    assert.equal(offlineNotice(403, credits).includes('65c1abcd'), false)
+    assert.equal(offlineNotice(403, credits).includes('team'), false)
     assert.equal(offlineNotice(0, credits).includes('offline'), true)
     assert.equal(offlineNotice(404, '').includes('offline'), true)
     assert.equal(offlineNotice(200, credits).includes('could not use'), true)
 })
 
 test('offline notices distinguish network, 404, 500, 403, and bad JSON', function () {
-    const credits = 'Your team has used all of its credits. Buy more at x.ai.'
+    const credits = 'Your team 65c1abcd has used all of its credits. Buy more at x.ai.'
     assert.equal(offlineNotice(404, ''), 'Practice world. The creator is offline.')
     assert.equal(offlineNotice(0, ''), 'Practice world. The creator is offline.')
     assert.equal(offlineNotice(500, 'internal'), 'The world creator hit an error. Playing an offline world.')
     assert.equal(offlineNotice(503, 'sk-live-secret'), 'The world creator hit an error. Playing an offline world.')
     assert.equal(offlineNotice(500, 'sk-live-secret').includes('sk-'), false)
-    assert.equal(offlineNotice(403, credits), credits)
+    assert.equal(offlineNotice(403, credits), 'The creator needs xAI credits. Playing offline instead.')
     assert.equal(offlineNotice(403, credits).includes('credits'), true)
+    assert.equal(offlineNotice(403, credits).includes('65c1abcd'), false)
+    assert.equal(offlineNotice(403, credits).includes('team'), false)
     assert.equal(offlineNotice(200, ''), 'Practice world. The creator sent a world I could not use.')
     assert.equal(offlineNotice(200, 'not json').includes('could not use'), true)
 })
