@@ -3,6 +3,7 @@
  * trader purchases, and the SVG icon renderer. No network and no API key.
  */
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
 const React = require('react')
 
 const RARITIES = ['common', 'uncommon', 'rare', 'epic', 'legendary']
