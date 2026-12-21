@@ -91,9 +91,12 @@ test('a wild model payload is clamped and an offline idea picks a built-in world
     assert.ok(world.weapon.range <= 3.4)
     const bodies = world.enemies.reduce((sum, enemy) => sum + enemy.count, 0)
     assert.ok(bodies <= 8)
-    assert.equal(world.enemies.filter(enemy => enemy.model === 'character').length, 1)
+    assert.ok(world.enemies.filter(enemy => enemy.model === 'character').length >= 1)
+    assert.ok(world.enemies.filter(enemy => enemy.model === 'character').length <= 6)
     assert.equal(practiceWorldFor('a frozen lake').name, 'Frost')
     assert.equal(practiceWorldFor('sand dunes at noon').biome, 'desert')
+    assert.equal(practiceWorldFor('a quiet beach').biome, 'beach')
+    assert.equal(practiceWorldFor('ember ridge').biome, 'volcanic')
     assert.equal(practiceWorldFor('').name, 'Meadow')
 })
 

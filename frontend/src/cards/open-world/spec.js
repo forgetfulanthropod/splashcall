@@ -36,7 +36,7 @@ const PROP_ASSETS = [
 
 const BIOMES = ['meadow', 'desert', 'snow', 'swamp', 'volcanic', 'beach']
 const LANDMARK_KINDS = ['grove', 'pond', 'rock', 'ruin', 'well', 'camp', 'shrine', 'dock', 'bridge']
-const ACCESSORIES = ['none', 'hat', 'cape', 'horns', 'halo']
+const ACCESSORIES = ['none', 'hat', 'cape', 'horns', 'halo', 'scarf', 'pack']
 const WEAPONS = ['sword', 'staff', 'bow', 'blaster']
 const BEHAVIORS = ['wander', 'chase', 'ranged']
 const ENEMY_MODELS = ['character', 'procedural', 'rock']
@@ -209,7 +209,7 @@ const WORLD_PROMPT = [
     'Use 4 to 6 prop groups. Include ground cover (grass, clover, or flowers) and a couple of larger shapes.',
     'count is how many copies. scale is near 1.',
     'player.model is always character. tint is the body color. scale is near 1.',
-    'accessory is none, hat, cape, horns, or halo. Pick one that fits.',
+    'accessory is none, hat, cape, horns, halo, scarf, or pack. Pick one that fits.',
     'weapon.type is sword, staff, bow, or blaster. The mesh is built in code. Do not name a file.',
     'Sword and staff damage is 8 to 16 and range is about 2. Bow and blaster damage is 6 to 12 and range is 8 to 12.',
     'enemies are the people in the world. They start peaceful and never attack first.',
@@ -217,7 +217,7 @@ const WORLD_PROMPT = [
     'behavior is how they fight back after the player hits them: chase or ranged. wander is allowed and still will not attack first.',
     'temperament is calm, wary, loyal, or pack. group is one short word such as grove.',
     'dialogue is one short friendly line. loot is an item or equipable id, or an empty string.',
-    'model is procedural, rock, or character. Prefer procedural. Use character at most once.',
+    'model is procedural, rock, or character. Prefer character so people read as humanoids.',
     'tint and scale near 1.',
     'items are food. 1 or 2. id is a short slug. stack is 4 to 12. hp is the heal, 6 to 18.',
     'equipables are 2 pieces. slot is head, body, weapon, offhand, or accessory.',
@@ -354,11 +354,11 @@ function sanitizeEnemies(value, ids) {
         if (item == null || typeof item !== 'object') continue
         let model = oneOf(ENEMY_MODELS, item.model, 'procedural')
         if (model === 'character') {
-            if (characters >= 1) model = 'procedural'
+            if (characters >= 6) model = 'procedural'
             else characters += 1
         }
         let count = clampInt(item.count, 1, 4, 2)
-        if (model === 'character') count = Math.min(count, 3)
+        if (model === 'character') count = Math.min(count, 6)
         const room = MAX_ENEMIES - bodies
         if (room <= 0) break
         if (count > room) count = room
@@ -872,7 +872,9 @@ function buildWorldLayerRequest(idea, skeleton) {
 }
 
 function practiceTemplate(biome) {
-    if (biome === 'desert' || biome === 'beach' || biome === 'volcanic') return dunes()
+    if (biome === 'desert') return dunes()
+    if (biome === 'beach') return beach()
+    if (biome === 'volcanic') return ember()
     if (biome === 'snow') return frost()
     if (biome === 'swamp') return swamp()
     return meadow()
@@ -1099,6 +1101,198 @@ function frost() {
     }
 }
 
+function beach() {
+    return {
+        name: 'Beach',
+        biome: 'beach',
+        palette: { low: '#d8c48a', high: '#efe0b0', rock: '#8aa0a4', fog: '#d4eef2' },
+        sky: { top: '#6eb8e8', horizon: '#e8f6f4', ground: '#d8c48a' },
+        hills: 0.18,
+        props: [
+            prop('Rock_Medium_1', 7, 0.95),
+            prop('Rock_Medium_3', 6, 0.85),
+            prop('CommonTree_5', 5, 0.9),
+            prop('Grass_Common_Short', 10, 0.75),
+        ],
+        player: { model: 'character', tint: '#e6c98a', scale: 1, accessory: 'hat' },
+        weapon: { type: 'staff', damage: 11, range: 2.3, color: '#c4a15a' },
+        enemies: [
+            {
+                name: 'Coral',
+                count: 1,
+                health: 20,
+                speed: 1.5,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#3aa8b8',
+                scale: 1,
+                damage: 5,
+                temperament: 'calm',
+                group: 'shore',
+                dialogue: ['The tide is kind. Nobody here swings first.'],
+                loot: '',
+                x: -1.15,
+                z: -1.6,
+            },
+            {
+                name: 'Tide',
+                count: 1,
+                health: 18,
+                speed: 1.6,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#e08a4a',
+                scale: 1,
+                damage: 6,
+                temperament: 'loyal',
+                group: 'cove',
+                dialogue: ['We keep to the cove unless someone starts a fight.'],
+                loot: '',
+            },
+            {
+                name: 'Pearl',
+                count: 1,
+                health: 16,
+                speed: 1.4,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#d46ad4',
+                scale: 0.95,
+                damage: 4,
+                temperament: 'wary',
+                group: 'pearl',
+                dialogue: ['I watch the shells. I do not strike first.'],
+                loot: '',
+            },
+            {
+                name: 'Kai',
+                count: 1,
+                health: 16,
+                speed: 1.3,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#6ea2e0',
+                scale: 1,
+                damage: 4,
+                temperament: 'calm',
+                group: 'kai',
+                dialogue: ['I trade fair beside the dock.'],
+                loot: '',
+                x: 5.4,
+                z: -3.2,
+            },
+        ],
+        items: [
+            { id: 'coconut', name: 'Coconut', stack: 6, hp: 10 },
+        ],
+        equipables: [
+            { id: 'shell-cap', name: 'Shell cap', slot: 'head', attack: 0, defense: 2, speed: 0, hp: 0 },
+            { id: 'tide-blade', name: 'Tide blade', slot: 'weapon', attack: 3, defense: 0, speed: 0, hp: 0 },
+        ],
+        pickups: [
+            { item: 'tide-blade', x: -0.7, z: -1 },
+            { item: 'shell-cap', x: 3.1, z: 2.2 },
+            { item: 'coconut', x: 2.6, z: -2.1 },
+        ],
+    }
+}
+
+function ember() {
+    return {
+        name: 'Ember',
+        biome: 'volcanic',
+        palette: { low: '#5a3a32', high: '#8a4a32', rock: '#3a2a28', fog: '#c46a48' },
+        sky: { top: '#6a3a48', horizon: '#e08a58', ground: '#5a3a32' },
+        hills: 0.48,
+        props: [
+            prop('Rock_Medium_1', 10, 1.1),
+            prop('Rock_Medium_3', 8, 0.95),
+            prop('CommonTree_5', 3, 0.75),
+            prop('Grass_Common_Short', 6, 0.65),
+        ],
+        player: { model: 'character', tint: '#c46a48', scale: 1, accessory: 'cape' },
+        weapon: { type: 'sword', damage: 13, range: 2.2, color: '#e08a58' },
+        enemies: [
+            {
+                name: 'Ember',
+                count: 1,
+                health: 22,
+                speed: 1.5,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#e06a3a',
+                scale: 1,
+                damage: 6,
+                temperament: 'calm',
+                group: 'hearth',
+                dialogue: ['The ash is quiet. Nobody here swings first.'],
+                loot: '',
+                x: -1.15,
+                z: -1.6,
+            },
+            {
+                name: 'Flint',
+                count: 1,
+                health: 20,
+                speed: 1.6,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#6a8eae',
+                scale: 1.05,
+                damage: 7,
+                temperament: 'loyal',
+                group: 'ridge',
+                dialogue: ['We keep to the ridge unless someone starts a fight.'],
+                loot: '',
+            },
+            {
+                name: 'Soot',
+                count: 1,
+                health: 16,
+                speed: 1.4,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#8a6bb5',
+                scale: 0.95,
+                damage: 5,
+                temperament: 'wary',
+                group: 'soot',
+                dialogue: ['I watch the vents. I do not strike first.'],
+                loot: '',
+            },
+            {
+                name: 'Hearth',
+                count: 1,
+                health: 18,
+                speed: 1.3,
+                behavior: 'chase',
+                model: 'character',
+                tint: '#e6b15a',
+                scale: 1,
+                damage: 4,
+                temperament: 'calm',
+                group: 'hearth',
+                dialogue: ['I trade fair beside the warm stones.'],
+                loot: '',
+                x: 5.4,
+                z: -3.2,
+            },
+        ],
+        items: [
+            { id: 'roast', name: 'Roast', stack: 4, hp: 14 },
+        ],
+        equipables: [
+            { id: 'cinder-hood', name: 'Cinder hood', slot: 'head', attack: 0, defense: 3, speed: 0, hp: 0 },
+            { id: 'ember-blade', name: 'Ember blade', slot: 'weapon', attack: 4, defense: 0, speed: 0, hp: 0 },
+        ],
+        pickups: [
+            { item: 'ember-blade', x: -0.7, z: -1 },
+            { item: 'cinder-hood', x: 3.1, z: 2.2 },
+            { item: 'roast', x: 2.6, z: -2.1 },
+        ],
+    }
+}
+
 function swamp() {
     return {
         name: 'Swamp',
@@ -1150,7 +1344,11 @@ function practiceWorlds() {
 function practiceWorldFor(idea) {
     const text = String(idea || '').toLowerCase()
     if (/snow|ice|frost|winter|frozen|tundra/.test(text)) return sanitizeWorld(clone(frost()))
-    if (/desert|dune|sand|cactus|arid|beach|island|volcano|lava|ash/.test(text)) return sanitizeWorld(clone(dunes()))
+    // Beach and Ember use explicit keywords. Unmatched ideas still hash onto
+    // the original three worlds so existing seeds and landmarks stay put.
+    if (/ember|volcanic|volcano|lava/.test(text)) return sanitizeWorld(clone(ember()))
+    if (/beach|shore|seaside|sandbar/.test(text)) return sanitizeWorld(clone(beach()))
+    if (/desert|dune|sand|cactus|arid|island|ash/.test(text)) return sanitizeWorld(clone(dunes()))
     if (/swamp|bog|marsh|murk/.test(text)) return sanitizeWorld(clone(swamp()))
     if (/meadow|forest|grass|wood|garden|practice/.test(text) || text.trim().length === 0) return sanitizeWorld(clone(meadow()))
     const worlds = [meadow(), dunes(), frost()]

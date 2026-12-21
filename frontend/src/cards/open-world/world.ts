@@ -8,6 +8,7 @@ import {
     makeAccessory,
     makeBolt,
     makeCreature,
+    makeGearPiece,
     makeHealthBar,
     makeSlash,
     makeWeapon,
@@ -132,6 +133,10 @@ export type WorldHandle = {
     pose: () => { x: number, z: number, yaw: number }
     heal: (amount: number) => void
     setWeaponEquipped: (equipped: boolean) => void
+    setLoadout: (worn: { head?: string | null, body?: string | null, weapon?: string | null, offhand?: string | null, accessory?: string | null }, colors?: { [slot: string]: string }) => void
+    bark: () => { id: string, name: string, line: string, x: number, y: number } | null
+    humans: () => number
+    perf: () => { calls: number, triangles: number, frame: number }
     frameTree: () => boolean
     frameTalk: (id?: string) => boolean
     frameBody: (id: string) => boolean
@@ -309,6 +314,10 @@ export function mountWorld(
     placeWeaponInHand(weaponPivot)
     weaponPivot.visible = false
     let weaponEquipped = false
+    let playerRoot: THREE.Object3D | null = null
+    const wornGear: { [slot: string]: THREE.Object3D | null } = { head: null, body: null, weapon: null, offhand: null, accessory: null }
+    const reduceMotion = prefersReducedMotion()
+    let dayClock = 0
     if (options.art != null && options.art.weapon) dressWeapon(weaponPivot, options.art.weapon)
     const slash = makeSlash('#ffcc33')
     let playerFlashed = false
@@ -405,6 +414,7 @@ export function mountWorld(
         const look = playerLook(spec)
         const built = adoptCharacter(gltf.scene, gltf.animations, look)
         localRoot.add(built.root)
+        playerRoot = built.root
         localMixer = built.mixer
         localClips = built.clips
         localClips.idle.play()
@@ -583,6 +593,7 @@ export function mountWorld(
         collectGemsUnderfoot()
         stepCombat(dt)
         placeCamera(dt)
+        tintDay(dt)
         sun.position.set(pos.x + 14, pos.y + 22, pos.z + 8)
         sun.target.position.set(pos.x, pos.y, pos.z)
         sun.target.updateMatrixWorld()
@@ -648,9 +659,10 @@ export function mountWorld(
             if (y > heightAt(x, z) + 0.4) break
             dist *= 0.75
         }
+        const bob = reduceMotion || anim === 'idle' ? 0 : Math.sin(clock.elapsedTime * (anim === 'run' ? 10 : 7)) * 0.035
         desiredCam.set(
             pos.x + Math.sin(camYaw) * cp * dist,
-            lookY + sp * dist,
+            lookY + sp * dist + bob,
             pos.z + Math.cos(camYaw) * cp * dist
         )
         camLook.set(pos.x, lookY, pos.z)
@@ -1138,21 +1150,27 @@ export function mountWorld(
             if (enemy.dying > 0) {
                 enemy.dying -= dt
                 const fall = 1 - Math.max(0, enemy.dying / 2.6)
-                const squash = Math.min(1, fall * 1.5)
                 enemy.root.visible = true
-                enemy.root.rotation.x = Math.min(1.2, fall * 2.2)
-                enemy.root.rotation.z = Math.sin(fall * 8) * (1 - fall * 0.4) * 1.05
-                enemy.root.scale.set(
-                    enemy.scale * (1 + squash * 0.18),
-                    enemy.scale * (1 - squash * 0.28),
-                    enemy.scale
-                )
+                // Lie the humanoid on its side so the tumble reads as a person,
+                // not a squashed blob. Stars orbit above the head.
+                enemy.root.rotation.x = Math.min(1.35, fall * 1.45)
+                enemy.root.rotation.z = Math.min(0.55, fall * 0.7)
+                enemy.root.rotation.y = enemy.yaw
+                enemy.root.scale.set(enemy.scale, enemy.scale, enemy.scale)
                 const ground = heightAt(enemy.x, enemy.z)
-                enemy.root.position.y = ground + Math.sin(Math.min(1, fall) * Math.PI) * 0.22
+                let drawX = enemy.x
+                let drawZ = enemy.z
+                const behind = Math.hypot(enemy.x - pos.x, enemy.z - pos.z)
+                if (behind < 1.35) {
+                    drawX += Math.sin(facing + Math.PI / 2) * 0.85
+                    drawZ += Math.cos(facing + Math.PI / 2) * 0.85
+                }
+                enemy.root.position.set(drawX, ground + 0.18 + Math.sin(Math.min(1, fall) * Math.PI) * 0.12, drawZ)
                 if (enemy.stars != null) {
                     enemy.stars.visible = true
-                    enemy.stars.position.set(enemy.x, ground + 0.85, enemy.z)
-                    enemy.stars.rotation.y += dt * 6
+                    enemy.stars.position.set(drawX, ground + 1.35, drawZ)
+                    enemy.stars.rotation.y += reduceMotion ? 0 : dt * 6
+                    enemy.stars.scale.setScalar(1.35)
                 }
                 enemy.bar.visible = false
                 if (enemy.dying <= 0) standBackUp(enemy)
@@ -1260,7 +1278,7 @@ export function mountWorld(
             setFlash(enemy.root, showFlash ? 1 : 0)
         }
         const y = heightAt(enemy.x, enemy.z)
-        const bob = enemy.model === 'procedural' ? Math.sin(clock.elapsedTime * 3 + index) * 0.06 : 0
+        const bob = !reduceMotion && enemy.model === 'procedural' ? Math.sin(clock.elapsedTime * 3 + index) * 0.06 : 0
         const lunge = enemy.windup > 0 ? Math.sin((0.42 - enemy.windup) / 0.42 * Math.PI) * 0.12 : 0
         enemy.root.position.set(
             enemy.x + Math.sin(enemy.yaw) * lunge,
@@ -1541,7 +1559,7 @@ export function mountWorld(
                 let enemyWeapon: THREE.Group | null = null
                 if (options.art != null && options.art.enemy) {
                     root.add(makeArtSprite(options.art.enemy, 1.7, 2.15))
-                } else if (kind.model === 'character' && characterTemplate != null) {
+                } else if ((kind.model === 'character' || kind.model === 'procedural') && characterTemplate != null) {
                     const built = adoptCharacter(
                         SkeletonUtils.clone(characterTemplate.scene),
                         characterTemplate.animations,
@@ -1570,7 +1588,8 @@ export function mountWorld(
                 for (let s = 0; s < 3; s++) {
                     const star = new THREE.Mesh(starGeo, starMat)
                     const ang = s / 3 * Math.PI * 2
-                    star.position.set(Math.cos(ang) * 0.28, 0.05 * s, Math.sin(ang) * 0.28)
+                    star.position.set(Math.cos(ang) * 0.42, 0.08 * s, Math.sin(ang) * 0.42)
+                    star.scale.setScalar(1.25)
                     stars.add(star)
                 }
                 scene.add(stars)
@@ -1746,6 +1765,13 @@ export function mountWorld(
         mesh.castShadow = true
         mesh.visible = !collected
         mesh.position.set(gem.x, heightAt(gem.x, gem.z) + 0.55, gem.z)
+        const glint = new THREE.Mesh(
+            new THREE.OctahedronGeometry(gemRadius(gem.value) * 0.38, 0),
+            new THREE.MeshBasicMaterial({ color: '#f4ffff', transparent: true, opacity: 0.72, depthWrite: false })
+        )
+        glint.name = 'gem-glint'
+        glint.position.set(0.08, 0.12, 0.06)
+        mesh.add(glint)
         scene.add(mesh)
         const value = gem.value >= 5 ? 5 : gem.value >= 3 ? 3 : 1
         gems.push({
@@ -1804,16 +1830,25 @@ export function mountWorld(
         for (let i = 0; i < pickups.length; i++) {
             const pickup = pickups[i]
             if (!pickup.alive) continue
-            const y = heightAt(pickup.x, pickup.z) + 0.55 + Math.sin(clock.elapsedTime * 3 + pickup.phase) * 0.08
+            const bob = reduceMotion ? 0 : Math.sin(clock.elapsedTime * 3 + pickup.phase) * 0.08
+            const y = heightAt(pickup.x, pickup.z) + 0.55 + bob
             pickup.mesh.position.set(pickup.x, y, pickup.z)
-            pickup.mesh.rotation.y += dt * 1.4
+            if (!reduceMotion) pickup.mesh.rotation.y += dt * 1.4
         }
         for (let i = 0; i < gems.length; i++) {
             const gem = gems[i]
             if (!gem.alive) continue
-            const y = heightAt(gem.x, gem.z) + 0.55 + Math.sin(clock.elapsedTime * 3 + gem.phase) * 0.08
+            const bob = reduceMotion ? 0 : Math.sin(clock.elapsedTime * 3 + gem.phase) * 0.08
+            const y = heightAt(gem.x, gem.z) + 0.55 + bob
             gem.mesh.position.set(gem.x, y, gem.z)
-            gem.mesh.rotation.y += dt * 1.6
+            if (!reduceMotion) gem.mesh.rotation.y += dt * 1.6
+            const glint = gem.mesh.getObjectByName('gem-glint')
+            if (glint != null) {
+                const pulse = reduceMotion ? 0.7 : 0.45 + Math.sin(clock.elapsedTime * 5 + gem.phase) * 0.35
+                glint.scale.setScalar(0.7 + pulse * 0.5)
+                const mat = (glint as THREE.Mesh).material as THREE.MeshBasicMaterial
+                if (mat != null) mat.opacity = 0.35 + pulse * 0.5
+            }
         }
     }
 
@@ -1990,6 +2025,90 @@ export function mountWorld(
         return { hostile, peaceful, nearby, radar: bits.join(' ') }
     }
 
+    function applyPlayerGear(
+        worn: { head?: string | null, body?: string | null, weapon?: string | null, offhand?: string | null, accessory?: string | null },
+        colors?: { [slot: string]: string }
+    ): void {
+        if (playerRoot == null) return
+        const slots: Array<'head' | 'body' | 'weapon' | 'offhand' | 'accessory'> = ['head', 'body', 'weapon', 'offhand', 'accessory']
+        for (let i = 0; i < slots.length; i++) {
+            const slot = slots[i]
+            const previous = wornGear[slot]
+            if (previous != null && previous.parent != null) previous.parent.remove(previous)
+            wornGear[slot] = null
+            const id = worn == null ? null : worn[slot]
+            if (id == null || id.length === 0) continue
+            const color = colors != null && typeof colors[slot] === 'string' ? colors[slot] : '#d7dde6'
+            const piece = makeGearPiece(slot, color)
+            if (slot === 'weapon') {
+                const hand = findBone(playerRoot, 'hand_r')
+                placeWeaponInHand(piece)
+                ;(hand == null ? playerRoot : hand).add(piece)
+            } else if (slot === 'offhand') {
+                const hand = findBone(playerRoot, 'hand_l')
+                ;(hand == null ? playerRoot : hand).add(piece)
+            } else if (slot === 'head') {
+                const bone = findBone(playerRoot, 'Head')
+                ;(bone == null ? playerRoot : bone).add(piece)
+            } else if (slot === 'accessory') {
+                const bone = findBone(playerRoot, 'hand_l') || findBone(playerRoot, 'spine_03')
+                ;(bone == null ? playerRoot : bone).add(piece)
+            } else {
+                const bone = findBone(playerRoot, 'spine_03')
+                ;(bone == null ? playerRoot : bone).add(piece)
+            }
+            wornGear[slot] = piece
+        }
+        if (worn != null && worn.weapon != null && worn.weapon.length > 0) {
+            weaponPivot.visible = false
+        } else {
+            weaponPivot.visible = weaponEquipped
+        }
+    }
+
+    function nearestBark(): { id: string, name: string, line: string, x: number, y: number } | null {
+        let best: Enemy | null = null
+        let bestDist = 7.5
+        for (let i = 0; i < enemies.length; i++) {
+            const enemy = enemies[i]
+            if (!enemy.alive || enemy.dying > 0) continue
+            if (enemy.mood !== 'peaceful' && enemy.mood !== 'neutral') continue
+            const dist = Math.hypot(enemy.x - pos.x, enemy.z - pos.z)
+            if (dist < 1.6 || dist >= bestDist) continue
+            best = enemy
+            bestDist = dist
+        }
+        if (best == null) return null
+        const line = best.dialogue.length > 0 ? best.dialogue[0] : 'The day is quiet.'
+        const spot = projectSpeaker(best, heightAt(best.x, best.z) + 2.05)
+        return { id: best.npcId, name: best.name, line: line, x: spot.x, y: spot.y }
+    }
+
+    function tintDay(dt: number): void {
+        dayClock += dt
+        const cycle = (Math.sin(dayClock * 0.035) + 1) * 0.5
+        const dawn = new THREE.Color('#f0b27a')
+        const noon = new THREE.Color(spec.sky.top)
+        const dusk = new THREE.Color('#c46a78')
+        const skyTint = cycle < 0.5
+            ? dawn.clone().lerp(noon, cycle * 2)
+            : noon.clone().lerp(dusk, (cycle - 0.5) * 2)
+        hemi.color.copy(skyTint).convertSRGBToLinear()
+        hemi.intensity = 0.62 + cycle * 0.16
+        sun.intensity = 1.05 + cycle * 0.28
+        paintSky(sky, {
+            top: '#' + skyTint.getHexString(),
+            horizon: spec.sky.horizon,
+            ground: spec.sky.ground,
+        })
+        const fog = scene.fog as THREE.Fog
+        if (fog != null) {
+            const fogTint = new THREE.Color(spec.dressing != null ? spec.dressing.fog.color : spec.palette.fog)
+            fog.color.copy(fogTint.lerp(skyTint, 0.18)).convertSRGBToLinear()
+            scene.background = fog.color
+        }
+    }
+
     return {
         dispose(): void {
             if (disposed) return
@@ -2029,6 +2148,26 @@ export function mountWorld(
         setWeaponEquipped(equipped: boolean): void {
             weaponEquipped = equipped
             weaponPivot.visible = equipped
+        },
+        setLoadout(worn, colors): void {
+            applyPlayerGear(worn, colors)
+        },
+        bark(): { id: string, name: string, line: string, x: number, y: number } | null {
+            return nearestBark()
+        },
+        humans(): number {
+            let count = playerRoot != null ? 1 : 0
+            for (let i = 0; i < enemies.length; i++) {
+                if (enemies[i].mixer != null) count += 1
+            }
+            return count
+        },
+        perf(): { calls: number, triangles: number, frame: number } {
+            return {
+                calls: renderer.info.render.calls,
+                triangles: renderer.info.render.triangles,
+                frame: presented,
+            }
         },
         frameTree(): boolean {
             const tree = canopies.length > 0 ? canopies[0] : null
@@ -2590,21 +2729,23 @@ function npcAccessory(spec: WorldSpec, npcId: string): string {
     return 'none'
 }
 
-function accessoryKind(kind: string): 'none' | 'hat' | 'cape' | 'horns' | 'halo' {
-    if (kind === 'hat' || kind === 'cape' || kind === 'horns' || kind === 'halo') return kind
-    if (kind === 'scarf') return 'cape'
-    if (kind === 'pack') return 'hat'
+function accessoryKind(kind: string): 'none' | 'hat' | 'cape' | 'horns' | 'halo' | 'scarf' | 'pack' {
+    if (kind === 'hat' || kind === 'cape' || kind === 'horns' || kind === 'halo' || kind === 'scarf' || kind === 'pack') return kind
     return 'none'
 }
 
 function attachNpcAccessory(root: THREE.Group, kind: string, tint: string): void {
     const previous = root.getObjectByName('accessory')
-    if (previous != null) root.remove(previous)
+    if (previous != null && previous.parent != null) previous.parent.remove(previous)
     const mapped = accessoryKind(kind)
     const accessory = makeAccessory(mapped, tint)
     if (accessory == null) return
-    accessory.position.y = 1.15
-    root.add(accessory)
+    const bone = findBone(root, accessoryBone(mapped))
+    if (bone != null) bone.add(accessory)
+    else {
+        accessory.position.y = 1.15
+        root.add(accessory)
+    }
 }
 
 function recolorRoot(root: THREE.Object3D, tint: string): void {
@@ -2731,10 +2872,23 @@ function textureFromPixels(pixels: Uint8Array): THREE.DataTexture {
     return tex
 }
 
-function makeSky(sky: WorldSpec['sky']): THREE.Mesh {
-    const geo = new THREE.SphereGeometry(180, 20, 12)
+function prefersReducedMotion(): boolean {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+    try {
+        return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    } catch (err) {
+        return false
+    }
+}
+
+function paintSky(mesh: THREE.Mesh, sky: WorldSpec['sky']): void {
+    const geo = mesh.geometry
     const pos = geo.attributes.position
-    const colors = new Float32Array(pos.count * 3)
+    let colors = geo.attributes.color
+    if (colors == null) {
+        colors = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3)
+        geo.setAttribute('color', colors)
+    }
     const top = new THREE.Color(sky.top)
     const horizon = new THREE.Color(sky.horizon)
     const ground = new THREE.Color(sky.ground)
@@ -2746,15 +2900,18 @@ function makeSky(sky: WorldSpec['sky']): THREE.Mesh {
         const y = pos.getY(i) / 180
         if (y > 0) tint.copy(horizon).lerp(top, clamp(y / 0.55, 0, 1))
         else tint.copy(ground).lerp(horizon, clamp((y + 0.25) / 0.25, 0, 1))
-        colors[i * 3] = tint.r
-        colors[i * 3 + 1] = tint.g
-        colors[i * 3 + 2] = tint.b
+        colors.setXYZ(i, tint.r, tint.g, tint.b)
     }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    colors.needsUpdate = true
+}
+
+function makeSky(sky: WorldSpec['sky']): THREE.Mesh {
+    const geo = new THREE.SphereGeometry(180, 20, 12)
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false })
     const mesh = new THREE.Mesh(geo, mat)
     mesh.frustumCulled = false
     mesh.renderOrder = -1
+    paintSky(mesh, sky)
     return mesh
 }
 
@@ -3089,7 +3246,7 @@ function readCanvas(renderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement, x:
 
 function landmarkStyle(kind: string): { fill: string, rim: string, water: boolean } {
     if (kind === 'pond' || kind === 'dock') return { fill: '#0b3e52', rim: '#041820', water: true }
-    if (kind === 'grove') return { fill: '#1e2822', rim: '#101612', water: false }
+    if (kind === 'grove') return { fill: '#121814', rim: '#0a0e0c', water: false }
     if (kind === 'well' || kind === 'shrine') return { fill: '#26221c', rim: '#12100c', water: false }
     if (kind === 'camp') return { fill: '#241c18', rim: '#100c0a', water: false }
     if (kind === 'bridge') return { fill: '#221c16', rim: '#100c08', water: false }

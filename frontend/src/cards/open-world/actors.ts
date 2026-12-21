@@ -7,7 +7,8 @@ export function findBone(root: THREE.Object3D, name: string): THREE.Object3D | n
 }
 
 export function accessoryBone(kind: Accessory): string {
-    return kind === 'cape' ? 'spine_03' : 'Head'
+    if (kind === 'cape' || kind === 'scarf' || kind === 'pack') return 'spine_03'
+    return 'Head'
 }
 
 function punchy(hex: string): THREE.Color {
@@ -133,6 +134,19 @@ export function makeAccessory(kind: Accessory, tint: string): THREE.Group | null
         right.position.set(0.1, 0.16, 0.02)
         right.rotation.z = -0.45
         group.add(left, right)
+    } else if (kind === 'scarf') {
+        const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.035, 6, 14), mat)
+        wrap.rotation.x = Math.PI / 2
+        wrap.position.y = 0.02
+        const tail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.22, 0.03), mat)
+        tail.position.set(0.08, -0.12, 0.08)
+        group.add(wrap, tail)
+    } else if (kind === 'pack') {
+        const bag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 0.12), mat)
+        bag.position.set(0, -0.04, -0.16)
+        const flap = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.13), mat)
+        flap.position.set(0, 0.1, -0.16)
+        group.add(bag, flap)
     } else {
         const halo = new THREE.Mesh(
             new THREE.TorusGeometry(0.16, 0.018, 6, 18),
@@ -150,6 +164,54 @@ export function makeAccessory(kind: Accessory, tint: string): THREE.Group | null
     group.traverse((obj) => {
         const mesh = obj as THREE.Mesh
         if (mesh.isMesh === true) mesh.frustumCulled = false
+    })
+    return group
+}
+
+export type WornGear = {
+    head?: { name: string, color: string } | null
+    weapon?: { name: string, color: string } | null
+    offhand?: { name: string, color: string } | null
+    accessory?: { name: string, color: string } | null
+    body?: { name: string, color: string } | null
+}
+
+export function makeGearPiece(slot: 'head' | 'weapon' | 'offhand' | 'accessory' | 'body', color: string): THREE.Group {
+    const mat = litMaterial(color, slot === 'weapon' ? 0.35 : 0.08)
+    const group = new THREE.Group()
+    group.name = 'gear-' + slot
+    if (slot === 'head') {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), mat)
+        cap.position.y = 0.16
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.02, 12), mat)
+        brim.position.y = 0.12
+        group.add(cap, brim)
+    } else if (slot === 'weapon') {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.52), mat)
+        blade.position.z = 0.36
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 0.14, 6), litMaterial('#6b4a2e', 0.05))
+        handle.rotation.x = Math.PI / 2
+        handle.position.z = 0.06
+        group.add(blade, handle)
+    } else if (slot === 'offhand') {
+        const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.04, 12), mat)
+        shield.rotation.x = Math.PI / 2
+        shield.position.set(0, 0.02, 0.04)
+        group.add(shield)
+    } else if (slot === 'body') {
+        const coat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 0.08), mat)
+        coat.position.set(0, -0.02, 0.02)
+        group.add(coat)
+    } else {
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.018, 6, 12), mat)
+        band.rotation.x = Math.PI / 2
+        group.add(band)
+    }
+    group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (mesh.isMesh !== true) return
+        mesh.castShadow = false
+        mesh.frustumCulled = false
     })
     return group
 }

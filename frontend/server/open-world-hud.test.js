@@ -37,6 +37,7 @@ const {
     joystickRect,
     panelOutOfReach,
     phoneActions,
+    sheetRect,
 } = require('../src/cards/open-world/layout')
 
 const WIDE_CHROME = [44, 64, 72]
@@ -164,6 +165,14 @@ test('ground cover does not fade and tree canopies do', function () {
     assert.equal(shouldFadeKind('cover'), false)
     assert.equal(shouldFadeKind('tree'), true)
     assert.equal(shouldFadeKind('solid'), true)
+})
+
+test('the gear sheet stays above the phone chrome and keeps 44px actions', function () {
+    const sheet = sheetRect(390, 844, true)
+    assert.ok(sheet.bottom >= 240)
+    assert.ok(sheet.right <= 390 - BAG_GUTTER)
+    assert.ok(TOUCH_MIN >= 44)
+    assert.equal(anyOverlap([sheet], chromeButtons(true, WIDE_CHROME)), false)
 })
 
 test('coarse touch targets and the disabled imagine button stay readable', function () {

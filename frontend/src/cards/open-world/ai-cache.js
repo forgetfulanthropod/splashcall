@@ -39,7 +39,7 @@ function withTimeout(promise, ms) {
 
 async function readCachedLayer(seed) {
     try {
-        const store = await withTimeout(deviceStore(), 400)
+        const store = await withTimeout(deviceStore(), 8000)
         if (store == null) return null
         const key = cacheKey(seed)
         const row = await store.getKv(key)
@@ -60,7 +60,7 @@ async function readCachedLayer(seed) {
 
 async function writeCachedLayer(seed, payload) {
     try {
-        const store = await withTimeout(deviceStore(), 400)
+        const store = await withTimeout(deviceStore(), 8000)
         if (store == null) return ''
         const text = JSON.stringify(payload)
         const hash = await store.putAsset(text, 'ai-layer')

@@ -438,7 +438,7 @@ function catalogFrom(world) {
 function offlineNotice(status, serverMessage) {
     const message = typeof serverMessage === 'string' ? serverMessage.trim() : ''
     const code = Number(status)
-    if (code === 403 && message.length > 0) return message
+    if (code === 403) return 'The creator needs xAI credits. Playing offline instead.'
     if (code === 0 || code === 404) return 'Practice world. The creator is offline.'
     if (code >= 500 && code <= 599) return 'The world creator hit an error. Playing an offline world.'
     return 'Practice world. The creator sent a world I could not use.'

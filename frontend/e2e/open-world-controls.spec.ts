@@ -239,3 +239,35 @@ test('phone controls stay clear of the Cards label and still receive taps under 
 
     expect(errors).toEqual([])
 })
+
+test('gear sheet unequip stays tappable and clear of Reload', async ({ page }) => {
+    test.setTimeout(90_000)
+    const errors = watchConsole(page)
+    await openWorld(page)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await clickControl(page, '[data-control="bag"]')
+    await expect(page.locator('[data-control="bag-panel"]')).toBeVisible({ timeout: STEP_MS })
+    await clickControl(page, '[data-control="gear-tab"]')
+    const layout = await page.evaluate(() => {
+        const sheet = document.querySelector('[data-control="bag-panel"]')
+        const close = document.querySelector('[data-control="bag-close"]')
+        const reload = Array.from(document.querySelectorAll('button, [role="button"]')).find(node => (node.textContent || '').trim() === 'Reload')
+        if (!(sheet instanceof HTMLElement) || !(close instanceof HTMLElement)) return null
+        const sheetBox = sheet.getBoundingClientRect()
+        const closeBox = close.getBoundingClientRect()
+        const reloadBox = reload instanceof HTMLElement ? reload.getBoundingClientRect() : null
+        return {
+            closeH: closeBox.height,
+            closeW: closeBox.width,
+            sheetRight: sheetBox.right,
+            width: window.innerWidth,
+            closeReload: reloadBox == null ? false : closeBox.left < reloadBox.right && closeBox.right > reloadBox.left && closeBox.top < reloadBox.bottom && closeBox.bottom > reloadBox.top,
+        }
+    })
+    expect(layout).not.toBeNull()
+    expect(layout!.closeH).toBeGreaterThanOrEqual(44)
+    expect(layout!.closeW).toBeGreaterThanOrEqual(44)
+    expect(layout!.sheetRight).toBeLessThanOrEqual(layout!.width - 112 + 0.5)
+    expect(layout!.closeReload).toBe(false)
+    expect(errors).toEqual([])
+})
