@@ -255,7 +255,7 @@ test('equip respects slots, swaps the old piece, and totals the stats', function
 
     const huge = gear('huge', 'weapon', { attack: 100 })
     const clamped = statTotals(base, Object.assign(emptyLoadout(), { weapon: 'huge' }), { huge })
-    assert.equal(clamped.attack, 60)
+    assert.equal(clamped.attack, 42)
 
     const used = consumeItem(bag, catalog, 'berry')
     assert.equal(used.ok, true)
@@ -489,6 +489,35 @@ test('no NPC turns provoked or aggro without a hit across 200 seeds', function (
             }
         }
     }
+})
+
+test('global stat caps keep attack, defense, speed, and HP inside the play limits', function () {
+    const stacked = {
+        weapon: gear('w', 'weapon', { attack: 20 }),
+        head: gear('h', 'head', { defense: 10, hp: 25 }),
+        body: gear('b', 'body', { defense: 10, hp: 25 }),
+        offhand: gear('o', 'offhand', { defense: 10, speed: 4 }),
+        accessory: gear('a', 'accessory', { speed: 4, attack: 20 }),
+    }
+    const catalog = {
+        w: stacked.weapon,
+        h: stacked.head,
+        b: stacked.body,
+        o: stacked.offhand,
+        a: stacked.accessory,
+    }
+    const totals = statTotals(base, Object.assign(emptyLoadout(), {
+        weapon: 'w', head: 'h', body: 'b', offhand: 'o', accessory: 'a',
+    }), catalog)
+    assert.equal(totals.attack, 42)
+    assert.equal(totals.defense, 24)
+    assert.equal(totals.speed, 8)
+    assert.equal(totals.hp, 150)
+    const overHp = statTotals(base, Object.assign(emptyLoadout(), { body: 'b', head: 'h' }), {
+        b: gear('b', 'body', { hp: 80 }),
+        h: gear('h', 'head', { hp: 80 }),
+    })
+    assert.equal(overHp.hp, 160)
 })
 
 test('a respawn calms the fight and leaves affinity where it was', function () {

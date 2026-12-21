@@ -196,6 +196,7 @@ function generateCast(seed, biome, landmarks) {
     const marks = marksOf(landmarks)
     const count = 4 + Math.floor(rand() * 3)
     const kinds = pickArchetypes(rand, count)
+    if (kinds.indexOf('trader') < 0) kinds[kinds.length - 1] = 'trader'
     const names = drawNames(rand, biomeName, count)
     const tints = shuffle(rand, TINTS)
     const rels = relate(rand, names.map(function (name) { return slugId(name, 0) }))
@@ -389,6 +390,32 @@ function practicePersonas(worldName, landmarks) {
             affinity: 0,
             x: pip.x,
             z: pip.z,
+        },
+        {
+            id: 'npc-tess',
+            name: 'Tess',
+            archetype: 'trader',
+            role: 'Gem trader',
+            traits: ['cheerful', 'curious'],
+            voice: { register: 'plain', quirk: 'counts on fingers', catchphrase: 'Fair trade beats loud talk.' },
+            goals: ['Make a fair trade'],
+            likes: ['bread'],
+            dislikes: ['hurry'],
+            schedule: [],
+            home: well,
+            relationships: [
+                { npcId: 'npc-lina', kind: 'friend', strength: 2 },
+            ],
+            temperament: 'calm',
+            fight: 'chase',
+            look: { model: 'procedural', tint: '#e6b15a', accessory: 'pack', scale: 1 },
+            stats: { health: 16, speed: 1.3, damage: 4 },
+            inventory: [],
+            questHooks: [],
+            barks: ['I trade fair near the well.'],
+            affinity: 0,
+            x: 5.4,
+            z: -3.2,
         },
     ], marks)
 }

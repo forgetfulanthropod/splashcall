@@ -33,6 +33,11 @@ export type CatalogEntry = {
     slot?: Slot
     stack: number
     stats: Stats
+    rarity?: string
+    value?: number
+    desc?: string
+    itemKind?: string
+    icon?: import('./items').IconSpec
 }
 
 export type Bag = { stacks: { id: string, qty: number }[] }
@@ -76,5 +81,6 @@ export function baseStats(weaponDamage: number): Stats
 export function catalogFrom(world: {
     items?: { id: string, name: string, stack: number, hp: number }[]
     equipables?: { id: string, name: string, slot: Slot, attack: number, defense: number, speed: number, hp: number }[]
+    itemDefs?: import('./items').ItemDef[]
 }): Record<string, CatalogEntry>
 export function offlineNotice(status: number, serverMessage: string): string

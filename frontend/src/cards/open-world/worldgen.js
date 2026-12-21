@@ -6,6 +6,7 @@
 const { dressWorld, placeName } = require('./biome')
 const { generateContent } = require('./game')
 const { placeGems } = require('./gems')
+const { goodsFromDefs, legacyToItemDefs, rollGear, sanitizeItemDefs, traderStock } = require('./items')
 const { generateCast, practicePersonas, toEnemySpec } = require('./npc')
 const { fork, worldSeed } = require('./rng')
 const { attachQuests } = require('./quests')
@@ -151,7 +152,9 @@ function decorateWorld(spec, seed) {
         && Array.isArray(clean.landmarks) && clean.landmarks.length >= 2
         && clean.seed === stable
         && castReady(clean)
-        && Array.isArray(clean.quests) && clean.quests.length >= 3) {
+        && Array.isArray(clean.quests) && clean.quests.length >= 3
+        && Array.isArray(clean.itemDefs) && clean.itemDefs.length >= 2
+        && Array.isArray(clean.traderStock) && clean.traderStock.length >= 1) {
         return clean
     }
     const landmarks = Array.isArray(clean.landmarks) && clean.landmarks.length >= 2
@@ -174,7 +177,96 @@ function decorateWorld(spec, seed) {
         enemies: enemies,
         seed: stable,
     }))
-    return sanitizeWorld(attachQuests(built, fork(stable, 'quests')))
+    const storied = sanitizeWorld(attachQuests(built, fork(stable, 'quests')))
+    return sanitizeWorld(attachItems(storied, stable))
+}
+
+function meadowLeafCap() {
+    return {
+        id: 'leaf-cap',
+        name: 'Leaf cap',
+        kind: 'gear',
+        rarity: 'common',
+        slot: 'head',
+        mods: { attack: 0, defense: 3, speed: 0, hp: 0 },
+        stack: 1,
+        value: 4,
+        icon: { shape: 'cap', color: '#6ea2e0', accent: '#8bc85a' },
+        desc: 'A light cap of meadow leaves. Defense rises by 3.',
+        tags: ['gear', 'meadow'],
+    }
+}
+
+function meadowBlade() {
+    return {
+        id: 'meadow-blade',
+        name: 'Meadow blade',
+        kind: 'gear',
+        rarity: 'uncommon',
+        slot: 'weapon',
+        mods: { attack: 4, defense: 0, speed: 0, hp: 0 },
+        stack: 1,
+        value: 8,
+        icon: { shape: 'sword', color: '#d7dde6', accent: '#8a5a32' },
+        desc: 'A simple meadow blade. Attack rises by 4.',
+        tags: ['gear', 'meadow'],
+    }
+}
+
+function attachItems(world, seed) {
+    const rand = fork(seed, 'items')
+    const palette = world.palette
+    let defs = Array.isArray(world.itemDefs) && world.itemDefs.length > 0
+        ? sanitizeItemDefs(world.itemDefs, palette)
+        : legacyToItemDefs(world)
+    const seen = {}
+    for (let i = 0; i < defs.length; i++) seen[defs[i].id] = true
+    const extras = legacyToItemDefs(world)
+    for (let i = 0; i < extras.length; i++) {
+        if (seen[extras[i].id] === true) continue
+        seen[extras[i].id] = true
+        defs.push(extras[i])
+    }
+    if (world.name === 'Meadow') {
+        if (seen['leaf-cap'] !== true) {
+            defs.push(meadowLeafCap())
+            seen['leaf-cap'] = true
+        }
+        if (seen['meadow-blade'] !== true) {
+            defs.push(meadowBlade())
+            seen['meadow-blade'] = true
+        }
+    }
+    const stock = traderStock(rand, palette, 3)
+    for (let i = 0; i < stock.length; i++) {
+        const rolled = rollGear(fork(seed, 'stock-' + i), palette, i === 0 ? 'common' : (i === 1 ? 'uncommon' : 'rare'))
+        if (rolled == null) continue
+        rolled.id = ('ware-' + i + '-' + rolled.id).replace(/[^a-z0-9-]/g, '').slice(0, 16)
+        if (seen[rolled.id] === true) continue
+        seen[rolled.id] = true
+        defs.push(rolled)
+        stock[i] = { id: rolled.id, price: rolled.value }
+    }
+    const cleanDefs = sanitizeItemDefs(defs, palette)
+    const goods = goodsFromDefs(cleanDefs)
+    const pickups = Array.isArray(world.pickups) ? world.pickups.slice() : []
+    if (world.name === 'Meadow') {
+        let hasCap = false
+        let hasBlade = false
+        for (let i = 0; i < pickups.length; i++) {
+            if (pickups[i].item === 'leaf-cap') hasCap = true
+            if (pickups[i].item === 'meadow-blade') hasBlade = true
+        }
+        if (!hasBlade) pickups.unshift({ item: 'meadow-blade', x: -0.67, z: -0.94 })
+        if (!hasCap) pickups.push({ item: 'leaf-cap', x: 3.2, z: 2.4 })
+    }
+    return Object.assign({}, world, {
+        itemDefs: cleanDefs,
+        traderStock: stock.filter(function (row) { return seen[row.id] === true }),
+        items: goods.items,
+        equipables: goods.equipables,
+        pickups: pickups,
+    })
 }
 
 function generateWorld(idea) {
@@ -217,4 +309,5 @@ module.exports = {
     generateWorld,
     applyDressing,
     placeLandmarks,
+    attachItems,
 }

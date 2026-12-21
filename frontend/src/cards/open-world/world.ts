@@ -1656,6 +1656,10 @@ export function mountWorld(
     }
 
     function itemLabel(itemId: string): string {
+        const defs = spec.itemDefs || []
+        for (let i = 0; i < defs.length; i++) {
+            if (defs[i].id === itemId) return defs[i].name
+        }
         const pieces = spec.equipables
         for (let i = 0; i < pieces.length; i++) {
             if (pieces[i].id === itemId) return pieces[i].name
@@ -1937,7 +1941,8 @@ export function mountWorld(
 
     function tryInteract(): void {
         const near = nearest()
-        if (near.gem != null) {
+        const pickupCloser = near.pickup != null && (near.gem == null || near.pickupDist <= near.gemDist)
+        if (!pickupCloser && near.gem != null) {
             takeGem(near.gem)
             return
         }
@@ -1971,10 +1976,11 @@ export function mountWorld(
         }
         const near = nearest()
         let nearby = ''
-        if (near.gem != null) {
-            nearby = 'Take ◆ Gem'
-        } else if (near.pickup != null && (near.npc == null || near.pickupDist <= near.npcDist)) {
+        const pickupCloser = near.pickup != null && (near.gem == null || near.pickupDist <= near.gemDist)
+        if (pickupCloser && (near.npc == null || near.pickupDist <= near.npcDist)) {
             nearby = 'Take ' + itemLabel(near.pickup.item)
+        } else if (near.gem != null) {
+            nearby = 'Take ◆ Gem'
         } else if (near.npc != null) {
             nearby = 'Talk to ' + near.npc.name
         }

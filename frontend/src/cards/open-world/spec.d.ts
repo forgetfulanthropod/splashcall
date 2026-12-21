@@ -118,6 +118,8 @@ export type WorldSpec = {
     seed?: number
     dressing?: Dressing
     quests?: import('./quests').Quest[]
+    itemDefs?: import('./items').ItemDef[]
+    traderStock?: { id: string, price: number }[]
 }
 
 export type Placement = {
