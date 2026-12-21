@@ -16,6 +16,7 @@ import {
     trackerRows,
 } from './quests'
 import { emptyWallet, Wallet } from './gems'
+import { budgetPoints, buyFromTrader, findDef, ItemDef, ItemIcon, RARITY_COLOR } from './items'
 import { NpcSpec } from './npc'
 import { RelationMap } from './relations'
 import {
@@ -29,6 +30,7 @@ import {
     equip,
     gearBonus,
     Loadout,
+    removeItem,
     Slot,
     statTotals,
     consumeItem,
@@ -120,6 +122,7 @@ export default function OpenWorld(): JSX.Element {
     const [bag, setBag] = useState<Bag>(() => emptyBag())
     const [loadout, setLoadout] = useState<Loadout>(() => emptyLoadout())
     const [bagOpen, setBagOpen] = useState(false)
+    const [bagTab, setBagTab] = useState<'bag' | 'gear'>('bag')
     const [dialogue, setDialogue] = useState<Dialogue | null>(null)
     const [interactTicks, setInteractTicks] = useState(0)
     const [biomesOpen, setBiomesOpen] = useState(false)
@@ -235,7 +238,7 @@ export default function OpenWorld(): JSX.Element {
                     worldRef.current?.noteTalk(npc.id)
                     applyQuest({ type: 'talk', npcId: npc.id })
                     const mood = worldRef.current == null ? null : worldRef.current.relations()[npc.id]
-                    const opened = startTurn(npc, Object.assign({}, talkContext(specRef.current, npc, 0, 'greeting'), questTalk(npc.id), {
+                    const opened = startTurn(npc, Object.assign({}, talkContext(specRef.current, npc, 0, 'greeting'), questTalk(npc.id), tradeTalk(npc), {
                         disposition: mood == null ? 'neutral' : mood.disposition,
                     }))
                     setHint(false)
@@ -416,7 +419,7 @@ export default function OpenWorld(): JSX.Element {
         }
         const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, current.npcId, current.name))
         const mood = worldRef.current == null ? null : worldRef.current.relations()[npc.id]
-        const next = chooseLine(npc, Object.assign({}, talkContext(specRef.current, npc, current.turn, current.topic), questTalk(npc.id), {
+        const next = chooseLine(npc, Object.assign({}, talkContext(specRef.current, npc, current.turn, current.topic), questTalk(npc.id), tradeTalk(npc), {
             disposition: mood == null ? 'neutral' : mood.disposition,
         }), index)
         for (let i = 0; i < next.effects.length; i++) {
@@ -424,6 +427,7 @@ export default function OpenWorld(): JSX.Element {
             if (effect.type === 'accept' && effect.questId) acceptQuest(effect.questId)
             if (effect.type === 'give' && effect.questId) giveQuestItem(npc.id, effect.questId)
             if (effect.type === 'turnIn' && effect.questId) turnInQuest(effect.questId)
+            if (effect.type === 'buy' && effect.itemId) buyWare(String(effect.itemId), Number(effect.price) || 0)
         }
         const apologized = next.effects.some(effect => effect.type === 'apologize')
         if (apologized) {
@@ -625,6 +629,28 @@ export default function OpenWorld(): JSX.Element {
                 if (tab === 'bag' || tab === 'gear' || tab === 'people' || tab === 'done' || tab === 'active' || tab === 'quests') {
                     setJournalTab(tab)
                 } else setJournalTab('quests')
+            },
+            bag: (): Bag => bagRef.current,
+            loadout: (): Loadout => loadoutRef.current,
+            wallet: (): Wallet => walletRef.current,
+            equip: (id: string): void => {
+                const catalogNow = catalogFrom(specRef.current)
+                const result = equip(bagRef.current, loadoutRef.current, catalogNow, id)
+                if (!result.ok) return
+                bagRef.current = result.bag
+                setBag(result.bag)
+                setLoadout(result.loadout)
+                loadoutRef.current = result.loadout
+                applyQuest({ type: 'equip', itemId: id })
+            },
+            unequip: (slot: Slot): void => {
+                const catalogNow = catalogFrom(specRef.current)
+                const result = unequip(bagRef.current, loadoutRef.current, catalogNow, slot)
+                if (!result.ok) return
+                bagRef.current = result.bag
+                setBag(result.bag)
+                setLoadout(result.loadout)
+                loadoutRef.current = result.loadout
             },
         }
         const host = window as Window & { __openWorld?: typeof hook }
@@ -877,6 +903,7 @@ export default function OpenWorld(): JSX.Element {
         setBag(fresh)
         setLoadout(emptyLoadout())
         setBagOpen(false)
+        setBagTab('bag')
         setJournalOpen(false)
         worldRef.current?.focusSpeaker(null)
         setDialogue(null)
@@ -969,6 +996,50 @@ export default function OpenWorld(): JSX.Element {
         worldRef.current?.heal(result.heal)
         const entry = catalog[id]
         setToast(entry == null ? 'Used.' : 'Used ' + entry.name + '.')
+    }
+
+    function onDrop(id: string): void {
+        const next = catalog[id]
+        if (next == null) return
+        const removed = removeItem(bagRef.current, id, 1)
+        if (removed.removed < 1) return
+        bagRef.current = removed.bag
+        setBag(removed.bag)
+        setToast('Dropped ' + next.name + '.')
+    }
+
+    function tradeTalk(npc: NpcSpec): { gems?: number, stock?: { id: string, name: string, price: number }[] } {
+        if (npc.archetype !== 'trader') return {}
+        const defs = specRef.current.itemDefs || []
+        const stock = specRef.current.traderStock || []
+        return {
+            gems: walletRef.current.gems,
+            stock: stock.map(row => {
+                const def = findDef(defs, row.id)
+                return { id: row.id, name: def == null ? row.id : def.name, price: row.price }
+            }),
+        }
+    }
+
+    function buyWare(id: string, price: number): void {
+        const def = findDef(specRef.current.itemDefs || [], id)
+        const entry = catalogFrom(specRef.current)[id]
+        if (def == null || entry == null) return
+        const offer = buyFromTrader(walletRef.current, bagRef.current, def, price)
+        if (!offer.ok) {
+            setToast('Not enough gems.')
+            return
+        }
+        const added = addItem(bagRef.current, entry, 1)
+        if (added.added < 1) {
+            setToast('Your bag is full.')
+            return
+        }
+        walletRef.current = offer.wallet
+        setWallet(offer.wallet)
+        bagRef.current = added.bag
+        setBag(added.bag)
+        setToast('Bought ' + def.name + '.')
     }
 
     async function onImagine(event: FormEvent): Promise<void> {
@@ -1227,7 +1298,7 @@ export default function OpenWorld(): JSX.Element {
                 onDelete={onDelete}
             />}
         </Hud>
-        <QuestTracker
+        {!bagOpen && !journalOpen && <QuestTracker
             quests={session.spec.quests || []}
             rows={questRows}
             snapshot={liveSnapshot()}
@@ -1235,7 +1306,7 @@ export default function OpenWorld(): JSX.Element {
             touch={touch}
             viewport={viewport}
             onOpen={() => { setJournalOpen(true); setJournalTab(touch ? 'active' : 'quests') }}
-        />
+        />}
         {journalOpen && <QuestLog
             quests={session.spec.quests || []}
             rows={questRows}
@@ -1257,14 +1328,26 @@ export default function OpenWorld(): JSX.Element {
             onEquip={onEquip}
             onUnequip={onUnequip}
             onUse={onUse}
+            onDrop={onDrop}
+            wallet={wallet}
+            totals={totals}
+            base={baseStats(session.spec.weapon.damage)}
+            itemDefs={session.spec.itemDefs || []}
         />}
         {bagOpen && <BagPanel
             bag={bag}
             loadout={loadout}
             catalog={catalog}
+            wallet={wallet}
+            totals={totals}
+            base={baseStats(session.spec.weapon.damage)}
+            itemDefs={session.spec.itemDefs || []}
+            tab={bagTab}
+            onTab={setBagTab}
             onEquip={onEquip}
             onUnequip={onUnequip}
             onUse={onUse}
+            onDrop={onDrop}
             onClose={() => setBagOpen(false)}
         />}
         {dialogue != null && dialogue.panel === true && <DialoguePanel
@@ -1575,6 +1658,11 @@ function QuestLog({
     onEquip,
     onUnequip,
     onUse,
+    onDrop,
+    wallet,
+    totals,
+    base,
+    itemDefs,
 }: {
     quests: Quest[]
     rows: QuestProgress[]
@@ -1592,11 +1680,16 @@ function QuestLog({
     onEquip: (id: string) => void
     onUnequip: (slot: Slot) => void
     onUse: (id: string) => void
+    onDrop: (id: string) => void
+    wallet: Wallet
+    totals: { attack: number, defense: number, speed: number, hp: number }
+    base: { attack: number, defense: number, speed: number, hp: number }
+    itemDefs: ItemDef[]
 }): JSX.Element {
     const rect = sheetRect(viewport.width, viewport.height, touch)
     const doneCount = rows.filter(row => row.state === 'completed').length
     const tabs = touch
-        ? [{ id: 'active', label: 'Active' }, { id: 'done', label: 'Done ' + doneCount }]
+        ? [{ id: 'active', label: 'Active' }, { id: 'done', label: 'Done ' + doneCount }, { id: 'bag', label: 'Bag' }, { id: 'gear', label: 'Gear' }]
         : [{ id: 'quests', label: 'Quests' }, { id: 'bag', label: 'Bag' }, { id: 'gear', label: 'Gear' }, { id: 'people', label: 'People' }]
     const showDone = tab === 'done'
     const showActive = tab === 'active' || tab === 'quests'
@@ -1638,25 +1731,20 @@ function QuestLog({
                 {row.state !== 'completed' && <Chip type="button" data-control="track-quest" onPointerDown={stopHud} onClick={() => onTrack(row.id)} style={{ minHeight: TOUCH_MIN }}>Track</Chip>}
             </SaveRow>
         })}
-        {tab === 'bag' && bag.stacks.map((stack, index) => {
-            const entry = catalog[stack.id]
-            if (entry == null) return null
-            return <SaveRow key={stack.id + '-' + index}>
-                <SaveName>{entry.name}{stack.qty > 1 ? ' × ' + stack.qty : ''}</SaveName>
-                {entry.kind === 'equipable'
-                    ? <Chip type="button" data-control="equip" onPointerDown={stopHud} onClick={() => onEquip(entry.id)} style={{ minHeight: TOUCH_MIN }}>Equip</Chip>
-                    : <Chip type="button" data-control="use" onPointerDown={stopHud} onClick={() => onUse(entry.id)} style={{ minHeight: TOUCH_MIN }}>Use</Chip>}
-            </SaveRow>
-        })}
-        {tab === 'gear' && (Object.keys(loadout) as Slot[]).map(slot => {
-            const id = loadout[slot]
-            if (id == null) return null
-            const entry = catalog[id]
-            return <SaveRow key={slot}>
-                <SaveName>{slot}: {entry == null ? id : entry.name}</SaveName>
-                <Chip type="button" data-control="unequip" onPointerDown={stopHud} onClick={() => onUnequip(slot)} style={{ minHeight: TOUCH_MIN }}>Unequip</Chip>
-            </SaveRow>
-        })}
+        {(tab === 'bag' || tab === 'gear') && <GearBagBody
+            bag={bag}
+            loadout={loadout}
+            catalog={catalog}
+            wallet={wallet}
+            totals={totals}
+            base={base}
+            itemDefs={itemDefs}
+            tab={tab === 'gear' ? 'gear' : 'bag'}
+            onEquip={onEquip}
+            onUnequip={onUnequip}
+            onUse={onUse}
+            onDrop={onDrop}
+        />}
         {tab === 'people' && people.map(person => (
             <SaveRow key={person.id}>
                 <SaveName>{person.name}{relations[person.id] ? ' · ' + relations[person.id].disposition : ''}</SaveName>
@@ -1765,59 +1853,238 @@ const SLOT_LABEL: Record<Slot, string> = {
     accessory: 'Accessory',
 }
 
+function defOf(itemDefs: ItemDef[], entry: CatalogEntry | null | undefined): ItemDef | null {
+    if (entry == null) return null
+    return findDef(itemDefs, entry.id)
+}
+
+function deltaText(value: number): string {
+    if (value > 0) return '+' + value
+    return String(value)
+}
+
+function GearBagBody({
+    bag,
+    loadout,
+    catalog,
+    wallet,
+    totals,
+    base,
+    itemDefs,
+    tab,
+    onEquip,
+    onUnequip,
+    onUse,
+    onDrop,
+}: {
+    bag: Bag
+    loadout: Loadout
+    catalog: Record<string, CatalogEntry>
+    wallet: Wallet
+    totals: { attack: number, defense: number, speed: number, hp: number }
+    base: { attack: number, defense: number, speed: number, hp: number }
+    itemDefs: ItemDef[]
+    tab: 'bag' | 'gear'
+    onEquip: (id: string) => void
+    onUnequip: (slot: Slot) => void
+    onUse: (id: string) => void
+    onDrop: (id: string) => void
+}): JSX.Element {
+    const [picked, setPicked] = useState<string | null>(null)
+    const slots = Object.keys(SLOT_LABEL) as Slot[]
+    const selected = picked != null ? catalog[picked] : null
+    const selectedDef = defOf(itemDefs, selected)
+    const wornId = selected != null && selected.slot != null ? loadout[selected.slot] : null
+    const worn = wornId != null ? catalog[wornId] : null
+    return <>
+        <Stats data-wallet data-bag-wallet>
+            {'Gems ' + wallet.gems + ' · Bag ' + bagTotal(bag)}
+        </Stats>
+        {tab === 'bag' && <>
+            <ItemGrid data-bag-grid>
+                {bag.stacks.map((stack, index) => {
+                    const entry = catalog[stack.id]
+                    if (entry == null) return null
+                    const def = defOf(itemDefs, entry)
+                    const rarity = (def && def.rarity) || entry.rarity || 'common'
+                    return <ItemCell
+                        key={stack.id + '-' + index}
+                        type="button"
+                        data-control="bag-item"
+                        data-item-id={entry.id}
+                        data-rarity={rarity}
+                        onPointerDown={stopHud}
+                        onClick={() => setPicked(entry.id)}
+                        style={{ borderColor: RARITY_COLOR[rarity as keyof typeof RARITY_COLOR] || RARITY_COLOR.common, minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
+                    >
+                        <ItemIcon spec={(def && def.icon) || entry.icon || { shape: 'berry', color: '#6ea2e0' }} size={32} />
+                        <CellName>{entry.name}{stack.qty > 1 ? ' ×' + stack.qty : ''}</CellName>
+                    </ItemCell>
+                })}
+            </ItemGrid>
+            {bag.stacks.length === 0 && <Note>Nothing in the bag yet. Take what is lying in the grass.</Note>}
+            {bag.stacks.map((stack, index) => {
+                const entry = catalog[stack.id]
+                if (entry == null || entry.kind !== 'equipable') return null
+                return <Chip
+                    key={'eq-' + stack.id + '-' + index}
+                    type="button"
+                    data-control="equip"
+                    data-item-id={entry.id}
+                    data-game-ui
+                    onPointerDown={stopHud}
+                    onClick={() => onEquip(entry.id)}
+                    style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
+                >
+                    {'Equip ' + entry.name}
+                </Chip>
+            })}
+            {selected != null && <DetailRow data-item-detail={selected.id}>
+                <SaveName>
+                    {selected.name}
+                    {gearBonus(selected) !== '' && <Bonus data-stat-bonus={gearBonus(selected)}>{gearBonus(selected)}</Bonus>}
+                </SaveName>
+                <ActionButtons>
+                    {selected.kind === 'equipable' && <Chip type="button" data-control="equip" data-item-id={selected.id} data-game-ui onPointerDown={stopHud} onClick={() => onEquip(selected.id)} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Equip</Chip>}
+                    {selected.kind === 'item' && (selected.stats.hp > 0) && <Chip type="button" data-control="use" data-item-id={selected.id} data-game-ui onPointerDown={stopHud} onClick={() => onUse(selected.id)} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Use</Chip>}
+                    <Chip type="button" data-control="drop" data-item-id={selected.id} onPointerDown={stopHud} onClick={() => onDrop(selected.id)} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Drop</Chip>
+                </ActionButtons>
+            </DetailRow>}
+        </>}
+        {tab === 'gear' && <>
+            <PaperDoll data-paper-doll>
+                {slots.map(slot => {
+                    const id = loadout[slot]
+                    const entry = id != null ? catalog[id] : null
+                    const def = defOf(itemDefs, entry)
+                    const rarity = (def && def.rarity) || (entry && entry.rarity) || 'common'
+                    return <DollSlot
+                        key={slot}
+                        type="button"
+                        data-gear-slot={slot}
+                        data-equipped={id == null ? '0' : '1'}
+                        onPointerDown={stopHud}
+                        onClick={() => { if (id != null) setPicked(id) }}
+                        style={{ borderColor: RARITY_COLOR[rarity as keyof typeof RARITY_COLOR] || RARITY_COLOR.common, minHeight: TOUCH_MIN }}
+                    >
+                        <CellName>{SLOT_LABEL[slot]}</CellName>
+                        {entry != null && <ItemIcon spec={(def && def.icon) || entry.icon || { shape: 'band', color: '#6ea2e0' }} size={28} />}
+                        <CellName>{entry == null ? 'Empty' : entry.name}</CellName>
+                        {id != null && <Chip as="span" data-control="unequip" data-slot={slot}>Unequip</Chip>}
+                    </DollSlot>
+                })}
+            </PaperDoll>
+            <TotalsRow data-gear-totals>
+                <span data-gear-delta="attack">{'ATK ' + totals.attack + ' (' + deltaText(totals.attack - base.attack) + ')'}</span>
+                <span data-gear-delta="defense">{'DEF ' + totals.defense + ' (' + deltaText(totals.defense - base.defense) + ')'}</span>
+                <span data-gear-delta="speed">{'SPD ' + totals.speed + ' (' + deltaText(totals.speed - base.speed) + ')'}</span>
+                <span data-gear-delta="hp">{'HP ' + totals.hp + ' (' + deltaText(totals.hp - base.hp) + ')'}</span>
+            </TotalsRow>
+            <ItemGrid data-gear-bag>
+                {bag.stacks.map((stack, index) => {
+                    const entry = catalog[stack.id]
+                    if (entry == null || entry.kind !== 'equipable') return null
+                    const def = defOf(itemDefs, entry)
+                    const rarity = (def && def.rarity) || entry.rarity || 'common'
+                    return <ItemCell
+                        key={stack.id + '-' + index}
+                        type="button"
+                        data-control="gear-item"
+                        data-item-id={entry.id}
+                        data-rarity={rarity}
+                        onPointerDown={stopHud}
+                        onClick={() => setPicked(entry.id)}
+                        style={{ borderColor: RARITY_COLOR[rarity as keyof typeof RARITY_COLOR] || RARITY_COLOR.common, minHeight: TOUCH_MIN }}
+                    >
+                        <ItemIcon spec={(def && def.icon) || entry.icon || { shape: 'sword', color: '#d7dde6' }} size={32} />
+                        <CellName>{entry.name}</CellName>
+                    </ItemCell>
+                })}
+            </ItemGrid>
+            {selected != null && selected.kind === 'equipable' && <CompareCard data-compare-card>
+                <SaveName>{selected.name} · {(selectedDef && selectedDef.rarity) || selected.rarity || 'common'}</SaveName>
+                <CellName>
+                    {'Budget ' + budgetPoints((selectedDef && selectedDef.mods) || selected.stats) + ' · '}
+                    {'ATK ' + deltaText(selected.stats.attack - (worn == null ? 0 : worn.stats.attack))}
+                    {' · DEF ' + deltaText(selected.stats.defense - (worn == null ? 0 : worn.stats.defense))}
+                    {' · SPD ' + deltaText(selected.stats.speed - (worn == null ? 0 : worn.stats.speed))}
+                    {' · HP ' + deltaText(selected.stats.hp - (worn == null ? 0 : worn.stats.hp))}
+                </CellName>
+                <Chip type="button" data-control="equip" data-item-id={selected.id} onPointerDown={stopHud} onClick={() => onEquip(selected.id)} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Equip</Chip>
+            </CompareCard>}
+            {slots.map(slot => {
+                const id = loadout[slot]
+                if (id == null) return null
+                return <Chip
+                    key={'off-' + slot}
+                    type="button"
+                    data-control="unequip"
+                    data-slot={slot}
+                    onPointerDown={stopHud}
+                    onClick={() => onUnequip(slot)}
+                    style={{ minHeight: TOUCH_MIN }}
+                >
+                    {'Unequip ' + SLOT_LABEL[slot]}
+                </Chip>
+            })}
+        </>}
+    </>
+}
+
 function BagPanel({
     bag,
     loadout,
     catalog,
+    wallet,
+    totals,
+    base,
+    itemDefs,
+    tab,
+    onTab,
     onEquip,
     onUnequip,
     onUse,
+    onDrop,
     onClose,
 }: {
     bag: Bag
     loadout: Loadout
     catalog: Record<string, CatalogEntry>
+    wallet: Wallet
+    totals: { attack: number, defense: number, speed: number, hp: number }
+    base: { attack: number, defense: number, speed: number, hp: number }
+    itemDefs: ItemDef[]
+    tab: 'bag' | 'gear'
+    onTab: (tab: 'bag' | 'gear') => void
     onEquip: (id: string) => void
     onUnequip: (slot: Slot) => void
     onUse: (id: string) => void
+    onDrop: (id: string) => void
     onClose: () => void
 }): JSX.Element {
-    const slots = Object.keys(SLOT_LABEL) as Slot[]
-    return <BagBox data-control="bag-panel" data-game-ui>
+    return <BagBox data-control="bag-panel" data-game-ui data-bag-tab={tab}>
         <BagHead>
-            <StoreSize>Bag</StoreSize>
-            <Chip type="button" data-control="bag-close" onPointerDown={stopHud} onClick={onClose}>Close</Chip>
+            <StoreSize>{tab === 'gear' ? 'Gear' : 'Bag'}</StoreSize>
+            <Chip type="button" data-control="bag-close" onPointerDown={stopHud} onClick={onClose} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Close</Chip>
         </BagHead>
-        {bag.stacks.length === 0 && slots.every(slot => loadout[slot] == null) &&
-            <Note>Nothing in the bag yet. Take what is lying in the grass.</Note>}
-        {bag.stacks.map((stack, index) => {
-            const entry = catalog[stack.id]
-            if (entry == null) return null
-            const bonus = gearBonus(entry)
-            return <SaveRow key={stack.id + '-' + index}>
-                <SaveName>
-                    {entry.name}{stack.qty > 1 ? ' × ' + stack.qty : ''}
-                    {bonus !== '' && <Bonus data-stat-bonus={bonus}>{bonus}</Bonus>}
-                </SaveName>
-                {entry.kind === 'equipable'
-                    ? <Chip type="button" data-control="equip" data-item-id={entry.id} data-game-ui onPointerDown={stopHud} onClick={() => onEquip(entry.id)}>Equip</Chip>
-                    : <Chip type="button" data-control="use" data-item-id={entry.id} data-game-ui onPointerDown={stopHud} onClick={() => onUse(entry.id)}>Use</Chip>}
-            </SaveRow>
-        })}
-        {slots.map(slot => {
-            const id = loadout[slot]
-            if (id == null) return null
-            const entry = catalog[id]
-            const bonus = entry == null ? '' : gearBonus(entry)
-            return <SaveRow key={slot} data-equipped="true">
-                <SaveName>
-                    {SLOT_LABEL[slot]}: {entry == null ? id : entry.name}
-                    {bonus !== '' && <Bonus data-stat-bonus={bonus}>{bonus}</Bonus>}
-                    <Badge>Equipped</Badge>
-                </SaveName>
-                <Chip type="button" data-control="unequip" data-slot={slot} data-game-ui onPointerDown={stopHud} onClick={() => onUnequip(slot)}>Unequip</Chip>
-            </SaveRow>
-        })}
+        <TabRow>
+            <Chip type="button" data-control="bag-tab" data-bag-tab="bag" onPointerDown={stopHud} onClick={() => onTab('bag')} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Bag</Chip>
+            <Chip type="button" data-control="gear-tab" data-bag-tab="gear" onPointerDown={stopHud} onClick={() => onTab('gear')} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Gear</Chip>
+        </TabRow>
+        <GearBagBody
+            bag={bag}
+            loadout={loadout}
+            catalog={catalog}
+            wallet={wallet}
+            totals={totals}
+            base={base}
+            itemDefs={itemDefs}
+            tab={tab}
+            onEquip={onEquip}
+            onUnequip={onUnequip}
+            onUse={onUse}
+            onDrop={onDrop}
+        />
     </BagBox>
 }
 
@@ -2152,11 +2419,11 @@ const Hint = styled.div`
 
 const BagBox = styled.div`
     position: absolute;
-    z-index: 4;
+    z-index: 8;
     left: ${DESKTOP_BAG_LEFT}px;
     bottom: ${DESKTOP_BAG_BOTTOM}px;
     width: min(${DESKTOP_BAG_MAX_WIDTH}px, calc(100% - ${DESKTOP_BAG_LEFT}px - ${BAG_GUTTER}px));
-    max-height: 46vh;
+    max-height: 62vh;
     box-sizing: border-box;
     @media (pointer: coarse), (max-width: 900px) {
         left: ${PHONE_BAG_LEFT}px;
@@ -2406,4 +2673,80 @@ const Arrow = styled.svg`
     width: 34px;
     height: 34px;
     fill: currentColor;
+`
+
+const ItemGrid = styled.div`
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+`
+
+const ItemCell = styled.button`
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 4px;
+    border-radius: 10px;
+    border: 2px solid #8a9388;
+    background: rgba(255, 255, 255, 0.92);
+    color: #1d2430;
+    font: inherit;
+`
+
+const CellName = styled.span`
+    font-size: 11px;
+    font-weight: 650;
+    text-align: center;
+    line-height: 1.2;
+`
+
+const DetailRow = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+`
+
+const ActionButtons = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+`
+
+const PaperDoll = styled.div`
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+`
+
+const DollSlot = styled.button`
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+    border-radius: 10px;
+    border: 2px solid #8a9388;
+    background: rgba(247, 250, 246, 0.96);
+    font: inherit;
+`
+
+const TotalsRow = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #163524;
+`
+
+const CompareCard = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 12px;
+    background: rgba(232, 244, 234, 0.96);
 `

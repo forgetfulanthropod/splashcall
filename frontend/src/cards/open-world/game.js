@@ -5,6 +5,8 @@
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { hashString, mulberry32 } = require('./rng')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { catalogEntry, legacyToItemDefs } = require('./items')
 
 const SLOTS = ['head', 'body', 'weapon', 'offhand', 'accessory']
 const TEMPERAMENTS = ['calm', 'wary', 'loyal', 'pack']
@@ -367,11 +369,12 @@ function statTotals(base, loadout, catalog) {
         totals.speed += Number(entry.stats.speed) || 0
         totals.hp += Number(entry.stats.hp) || 0
     }
+    const baseAttack = Number(base && base.attack) || 0
     return {
-        attack: clampInt(totals.attack, 0, 60, 0),
-        defense: clampInt(totals.defense, 0, 40, 0),
-        speed: clampInt(totals.speed, 0, 12, 0),
-        hp: clampInt(totals.hp, 1, 180, 100),
+        attack: clampInt(totals.attack, 0, baseAttack + 30, 0),
+        defense: clampInt(totals.defense, 0, 24, 0),
+        speed: clampInt(totals.speed, 0, 8, 0),
+        hp: clampInt(totals.hp, 1, 160, 100),
     }
 }
 
@@ -396,9 +399,18 @@ function baseStats(weaponDamage) {
 
 function catalogFrom(world) {
     const catalog = {}
+    const defs = world && Array.isArray(world.itemDefs) && world.itemDefs.length > 0
+        ? world.itemDefs
+        : legacyToItemDefs(world)
+    for (let i = 0; i < defs.length; i++) {
+        const entry = catalogEntry(defs[i])
+        if (entry == null || catalog[entry.id]) continue
+        catalog[entry.id] = entry
+    }
     const items = world && Array.isArray(world.items) ? world.items : []
     for (let i = 0; i < items.length; i++) {
         const item = items[i]
+        if (catalog[item.id]) continue
         catalog[item.id] = {
             id: item.id,
             name: item.name,
@@ -476,7 +488,7 @@ function sanitizeGoods(raw) {
     const equipables = []
     const ids = {}
     const itemList = Array.isArray(source.items) ? source.items : []
-    for (let i = 0; i < itemList.length && items.length < 8; i++) {
+    for (let i = 0; i < itemList.length && items.length < 16; i++) {
         const item = itemList[i]
         if (item == null || typeof item !== 'object') continue
         const id = slug(item.id)
@@ -490,7 +502,7 @@ function sanitizeGoods(raw) {
         })
     }
     const gearList = Array.isArray(source.equipables) ? source.equipables : []
-    for (let i = 0; i < gearList.length && equipables.length < 4; i++) {
+    for (let i = 0; i < gearList.length && equipables.length < 12; i++) {
         const item = gearList[i]
         if (item == null || typeof item !== 'object') continue
         const id = slug(item.id)
@@ -501,10 +513,10 @@ function sanitizeGoods(raw) {
             id,
             name: cleanText(item.name, 18, 'Gear'),
             slot: item.slot,
-            attack: clampInt(item.attack, 0, 12, 0),
-            defense: clampInt(item.defense, 0, 10, 0),
-            speed: clampInt(item.speed, 0, 4, 0),
-            hp: clampInt(item.hp, 0, 25, 0),
+            attack: clampInt(item.attack, -2, 12, 0),
+            defense: clampInt(item.defense, -2, 10, 0),
+            speed: clampInt(item.speed, -2, 4, 0),
+            hp: clampInt(item.hp, -2, 25, 0),
         })
     }
     const pickups = []

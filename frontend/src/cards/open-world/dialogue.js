@@ -7,7 +7,7 @@
 const { fnv1a32, mulberry32 } = require('./rng')
 
 const ARCHETYPES = ['keeper', 'guard', 'herbalist', 'trader', 'fisher', 'smith', 'bard', 'elder', 'child', 'wanderer']
-const TOPICS = ['greeting', 'smalltalk', 'questOffer', 'questProgress', 'thanks', 'wary', 'refuse', 'gossip']
+const TOPICS = ['greeting', 'smalltalk', 'questOffer', 'questProgress', 'thanks', 'wary', 'refuse', 'gossip', 'trade']
 const TIMES = ['at dawn', 'by noon', 'at dusk', 'by evening', 'in the morning']
 
 const BANKS = {
@@ -296,8 +296,30 @@ function speakLine(npc, topic, seed, turn, slots) {
     return acceptable(plain) ? plain : 'I wish you a quiet and kindly day.'
 }
 
+function tradeChoices(ctx) {
+    const context = ctx && typeof ctx === 'object' ? ctx : {}
+    const stock = Array.isArray(context.stock) ? context.stock : []
+    const gems = Math.max(0, Math.round(Number(context.gems) || 0))
+    const buys = []
+    for (let i = 0; i < stock.length && buys.length < 2; i++) {
+        const row = stock[i]
+        if (row == null || typeof row.id !== 'string') continue
+        const price = Math.max(0, Math.round(Number(row.price) || 0))
+        const name = typeof row.name === 'string' && row.name.length > 0 ? row.name : row.id
+        buys.push({
+            label: 'Buy ' + name + ' (' + price + ')',
+            kind: 'buy',
+            ref: row.id,
+            price: price,
+            gems: gems,
+        })
+    }
+    return buys
+}
+
 function choiceList(ctx) {
     const context = ctx && typeof ctx === 'object' ? ctx : {}
+    const trade = tradeChoices(context)
     const quests = []
     if (context.giveQuest && context.giveItem) {
         quests.push({
@@ -326,8 +348,8 @@ function choiceList(ctx) {
             ref: String(context.offerQuestB),
         })
     }
-    if (quests.length > 0) {
-        return quests.concat([
+    if (trade.length > 0 || quests.length > 0) {
+        return trade.concat(quests).concat([
             { label: 'How is the day?', kind: 'ask', ref: 'smalltalk' },
             { label: 'Bye', kind: 'bye', ref: '' },
         ]).slice(0, 4)
@@ -402,6 +424,28 @@ function choose(npc, ctx, index) {
             topic: current.topic,
             turn: current.turn,
             closed: true,
+        }
+    }
+    if (choice.kind === 'buy') {
+        const price = Math.max(0, Math.round(Number(choice.price) || 0))
+        const gems = Math.max(0, Math.round(Number(ctx && ctx.gems) || 0))
+        if (gems < price) {
+            return {
+                line: 'I need more gems before I can sell that.',
+                choices: choiceList(ctx),
+                effects: [],
+                topic: 'refuse',
+                turn: current.turn,
+                closed: false,
+            }
+        }
+        return {
+            line: 'A fair trade. The piece is yours.',
+            choices: choiceList(ctx),
+            effects: [{ type: 'buy', npcId: npc && npc.id ? npc.id : '', itemId: choice.ref, price: price }],
+            topic: 'trade',
+            turn: current.turn,
+            closed: false,
         }
     }
     if (choice.kind === 'accept' || choice.kind === 'give' || choice.kind === 'turnIn') {

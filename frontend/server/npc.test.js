@@ -82,7 +82,7 @@ test('seeded worlds and the meadow practice cast keep the same rules', function 
     const meadow = decorateWorld(practiceWorlds()[0], worldSeed('Meadow'))
     assert.deepEqual(sanitizeWorld(meadow), meadow)
     assertCast(meadow.npcs, meadow.landmarks)
-    assert.deepEqual(meadow.npcs.map(npc => npc.name), ['Lina', 'Bram', 'Nia', 'Pip'])
+    assert.deepEqual(meadow.npcs.map(npc => npc.name), ['Lina', 'Bram', 'Nia', 'Pip', 'Tess'])
     assert.equal(meadow.enemies[0].name, 'Lina')
     assert.equal(meadow.enemies[0].npcId, 'npc-lina')
     assert.equal(meadow.enemies[0].x, -1.15)

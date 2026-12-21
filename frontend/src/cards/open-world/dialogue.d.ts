@@ -4,12 +4,12 @@ export const ARCHETYPES: readonly string[]
 export const TOPICS: readonly string[]
 export const TIMES: readonly string[]
 
-export type DialogueChoice = { label: string, kind: string, ref: string }
+export type DialogueChoice = { label: string, kind: string, ref: string, price?: number, gems?: number }
 
 export type DialogueTurn = {
     line: string
     choices: DialogueChoice[]
-    effects: { type?: string, npcId?: string, questId?: string }[]
+    effects: { type?: string, npcId?: string, questId?: string, itemId?: string, price?: number }[]
     topic: string
     turn: number
     closed: boolean
@@ -41,6 +41,8 @@ export type DialogueContext = {
     turnInTitle?: string
     giveQuest?: string
     giveItem?: string
+    gems?: number
+    stock?: { id: string, name?: string, price: number }[]
 }
 
 export function acceptable(line: string): boolean

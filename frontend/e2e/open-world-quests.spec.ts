@@ -231,7 +231,7 @@ for (const size of viewports) {
                 return blade != null && hook.frameGem(blade.id)
             })
             expect(geared).toBe(true)
-            await expect(page.locator('[data-game-nearby]')).toContainText('Take ', { timeout: 10000 })
+            await expect(page.locator('[data-game-nearby]')).toContainText(/Take (Meadow blade|Leaf cap)/, { timeout: 10000 })
             await page.evaluate(() => {
                 const hook = (window as unknown as { __openWorld?: { interact: () => void } }).__openWorld
                 if (hook != null) hook.interact()

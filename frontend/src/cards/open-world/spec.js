@@ -8,6 +8,8 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { decorateNpc, generateContent, sanitizeGoods } = require('./game')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
+const { goodsFromDefs, legacyToItemDefs, sanitizeItemDefs } = require('./items')
+// eslint-disable-next-line @typescript-eslint/no-var-requires
 const { hashString, mulberry32 } = require('./rng')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { sanitizeCast } = require('./npc')
@@ -472,26 +474,86 @@ function sanitizeLandmarks(value) {
     return marks.length > 0 ? marks : null
 }
 
+function mergeItemDefs(source, goods, palette) {
+    const listed = sanitizeItemDefs(source && source.itemDefs, palette)
+    const seen = {}
+    for (let i = 0; i < listed.length; i++) seen[listed[i].id] = true
+    const legacy = legacyToItemDefs({
+        items: goods.items,
+        equipables: goods.equipables,
+        palette: palette,
+    })
+    for (let i = 0; i < legacy.length && listed.length < 24; i++) {
+        if (seen[legacy[i].id] === true) continue
+        seen[legacy[i].id] = true
+        listed.push(legacy[i])
+    }
+    return listed
+}
+
+function sanitizeTraderStock(raw, defs) {
+    const source = Array.isArray(raw) ? raw : []
+    const known = {}
+    const list = Array.isArray(defs) ? defs : []
+    for (let i = 0; i < list.length; i++) known[list[i].id] = list[i]
+    const stock = []
+    const seen = {}
+    for (let i = 0; i < source.length && stock.length < 6; i++) {
+        const row = source[i]
+        if (row == null || typeof row !== 'object') continue
+        const id = String(row.id == null ? '' : row.id).toLowerCase().replace(/[^a-z0-9-]+/g, '').slice(0, 16)
+        if (id.length === 0 || seen[id] === true || known[id] == null) continue
+        seen[id] = true
+        const fallback = known[id].value
+        stock.push({
+            id: id,
+            price: clampInt(row.price, 0, 40, fallback),
+        })
+    }
+    return stock
+}
+
 function sanitizeWorld(raw) {
     const source = raw && typeof raw === 'object' ? raw : {}
     const biome = oneOf(BIOMES, source.biome, 'meadow')
     const fallback = practiceTemplate(biome)
+    const palette = paletteOf(source.palette, fallback.palette)
     const goods = sanitizeGoods(source)
+    const itemDefs = mergeItemDefs(source, goods, palette)
+    const synced = goodsFromDefs(itemDefs)
+    const ids = {}
+    for (let i = 0; i < itemDefs.length; i++) ids[itemDefs[i].id] = true
+    const pickups = []
+    const spots = Array.isArray(source.pickups) ? source.pickups : goods.pickups
+    for (let i = 0; i < spots.length && pickups.length < 8; i++) {
+        const spot = spots[i]
+        if (spot == null || typeof spot !== 'object') continue
+        const item = String(spot.item == null ? '' : spot.item).toLowerCase().replace(/[^a-z0-9-]+/g, '').slice(0, 16)
+        if (ids[item] !== true) continue
+        pickups.push({
+            item: item,
+            x: round3(clamp(Number(spot.x), -16, 16, 0)),
+            z: round3(clamp(Number(spot.z), -16, 16, 0)),
+        })
+    }
     const cast = Array.isArray(source.enemies) ? source.enemies : source.npcs
     const world = {
         name: cleanName(source.name, fallback.name),
         biome,
-        palette: paletteOf(source.palette, fallback.palette),
+        palette: palette,
         sky: skyOf(source.sky, fallback.sky),
         hills: round3(clamp(source.hills, 0, 1, fallback.hills)),
         props: sanitizeProps(source.props, biome),
         player: sanitizePlayer(source.player),
         weapon: sanitizeWeapon(source.weapon),
-        enemies: sanitizeEnemies(cast, goods.ids),
-        items: goods.items,
-        equipables: goods.equipables,
-        pickups: goods.pickups,
+        enemies: sanitizeEnemies(cast, ids),
+        items: synced.items.length > 0 ? synced.items : goods.items,
+        equipables: synced.equipables.length > 0 ? synced.equipables : goods.equipables,
+        pickups: pickups.length > 0 ? pickups : goods.pickups,
+        itemDefs: itemDefs,
     }
+    const stock = sanitizeTraderStock(source.traderStock, itemDefs)
+    if (stock.length > 0) world.traderStock = stock
     const landmarks = sanitizeLandmarks(source.landmarks)
     const gems = sanitizeGems(source.gems)
     const npcs = sanitizeCast(source.npcs, landmarks)
@@ -721,6 +783,23 @@ function meadow() {
                 dialogue: ['I watch the path. I do not strike first.'],
                 loot: '',
             },
+            {
+                name: 'Tess',
+                count: 1,
+                health: 16,
+                speed: 1.3,
+                behavior: 'chase',
+                model: 'procedural',
+                tint: '#e6b15a',
+                scale: 1,
+                damage: 4,
+                temperament: 'calm',
+                group: 'tess',
+                dialogue: ['I trade fair near the well.'],
+                loot: '',
+                x: 5.4,
+                z: -3.2,
+            },
         ],
         items: [
             { id: 'berry', name: 'Berry', stack: 8, hp: 12 },
@@ -891,17 +970,17 @@ function swamp() {
 }
 
 function practiceWorlds() {
-    return [clone(meadow()), clone(dunes()), clone(frost())]
+    return [sanitizeWorld(clone(meadow())), sanitizeWorld(clone(dunes())), sanitizeWorld(clone(frost()))]
 }
 
 function practiceWorldFor(idea) {
     const text = String(idea || '').toLowerCase()
-    if (/snow|ice|frost|winter|frozen|tundra/.test(text)) return clone(frost())
-    if (/desert|dune|sand|cactus|arid|beach|island|volcano|lava|ash/.test(text)) return clone(dunes())
-    if (/swamp|bog|marsh|murk/.test(text)) return clone(swamp())
-    if (/meadow|forest|grass|wood|garden|practice/.test(text) || text.trim().length === 0) return clone(meadow())
+    if (/snow|ice|frost|winter|frozen|tundra/.test(text)) return sanitizeWorld(clone(frost()))
+    if (/desert|dune|sand|cactus|arid|beach|island|volcano|lava|ash/.test(text)) return sanitizeWorld(clone(dunes()))
+    if (/swamp|bog|marsh|murk/.test(text)) return sanitizeWorld(clone(swamp()))
+    if (/meadow|forest|grass|wood|garden|practice/.test(text) || text.trim().length === 0) return sanitizeWorld(clone(meadow()))
     const worlds = [meadow(), dunes(), frost()]
-    return clone(worlds[hashString(text) % worlds.length])
+    return sanitizeWorld(clone(worlds[hashString(text) % worlds.length]))
 }
 
 function clone(value) {
