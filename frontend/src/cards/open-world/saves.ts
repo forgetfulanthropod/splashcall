@@ -54,7 +54,8 @@ export function normalizeProgress(progress: WorldProgress | null | undefined): W
     const relations = progress != null && progress.relations != null && typeof progress.relations === 'object'
         ? progress.relations
         : null
-    return { wallet: { gems, lifetime }, collectedGems: collected, relations }
+    const quests = progress != null && progress.quests != null ? progress.quests : null
+    return { wallet: { gems, lifetime }, collectedGems: collected, relations, quests }
 }
 
 export async function writeWorldSave(spec: WorldSpec, player: PlayerState, progress?: WorldProgress | null): Promise<WorldSave> {

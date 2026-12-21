@@ -476,7 +476,7 @@ function sanitizeGoods(raw) {
     const equipables = []
     const ids = {}
     const itemList = Array.isArray(source.items) ? source.items : []
-    for (let i = 0; i < itemList.length && items.length < 4; i++) {
+    for (let i = 0; i < itemList.length && items.length < 8; i++) {
         const item = itemList[i]
         if (item == null || typeof item !== 'object') continue
         const id = slug(item.id)
@@ -509,7 +509,7 @@ function sanitizeGoods(raw) {
     }
     const pickups = []
     const spots = Array.isArray(source.pickups) ? source.pickups : []
-    for (let i = 0; i < spots.length && pickups.length < 6; i++) {
+    for (let i = 0; i < spots.length && pickups.length < 8; i++) {
         const spot = spots[i]
         if (spot == null || typeof spot !== 'object') continue
         const item = slug(spot.item)

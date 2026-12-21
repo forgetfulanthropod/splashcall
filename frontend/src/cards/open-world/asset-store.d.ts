@@ -15,6 +15,13 @@ export type WorldProgress = {
     }
     collectedGems: string[]
     relations?: import('./relations').RelationMap | null
+    quests?: import('./quests').QuestProgress[] | {
+        progress: import('./quests').QuestProgress[]
+        talkLog?: { npcId: string }[]
+        giveLog?: { npcId: string, itemId: string, n: number }[]
+        gemsSince?: { [id: string]: number }
+        gemsTaken?: number
+    } | null
 }
 
 export type WorldSave = {

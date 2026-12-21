@@ -296,7 +296,42 @@ function speakLine(npc, topic, seed, turn, slots) {
     return acceptable(plain) ? plain : 'I wish you a quiet and kindly day.'
 }
 
-function choiceList() {
+function choiceList(ctx) {
+    const context = ctx && typeof ctx === 'object' ? ctx : {}
+    const quests = []
+    if (context.giveQuest && context.giveItem) {
+        quests.push({
+            label: '★ Give ' + String(context.giveItem),
+            kind: 'give',
+            ref: String(context.giveQuest),
+        })
+    } else if (context.turnInQuest) {
+        quests.push({
+            label: '★ Hand in ' + String(context.turnInTitle || 'the job'),
+            kind: 'turnIn',
+            ref: String(context.turnInQuest),
+        })
+    }
+    if (context.offerQuest) {
+        quests.push({
+            label: '★ ' + String(context.offerTitle || 'A small job'),
+            kind: 'accept',
+            ref: String(context.offerQuest),
+        })
+    }
+    if (context.offerQuestB) {
+        quests.push({
+            label: '★ ' + String(context.offerTitleB || 'Another job'),
+            kind: 'accept',
+            ref: String(context.offerQuestB),
+        })
+    }
+    if (quests.length > 0) {
+        return quests.concat([
+            { label: 'How is the day?', kind: 'ask', ref: 'smalltalk' },
+            { label: 'Bye', kind: 'bye', ref: '' },
+        ]).slice(0, 4)
+    }
     return [
         { label: 'How is the day?', kind: 'ask', ref: 'smalltalk' },
         { label: 'Any news?', kind: 'ask', ref: 'gossip' },
@@ -312,22 +347,32 @@ function startTurn(npc, ctx) {
     const seed = Number(context.seed) >>> 0 || 1
     const who = npc && typeof npc === 'object' ? npc : { id: 'npc-friend', archetype: 'keeper', name: 'Friend' }
     if (context.disposition === 'wary' || context.disposition === 'hostile') {
+        const wary = [
+            { label: 'I am sorry.', kind: 'apologize', ref: 'apologize' },
+        ]
+        if (context.giveQuest && context.giveItem) {
+            wary.unshift({
+                label: '★ Give ' + String(context.giveItem),
+                kind: 'give',
+                ref: String(context.giveQuest),
+            })
+        }
+        wary.push({ label: 'Bye', kind: 'bye', ref: '' })
         return {
             line: 'I\'d rather not talk right now.',
-            choices: [
-                { label: 'I am sorry.', kind: 'apologize', ref: 'apologize' },
-                { label: 'Bye', kind: 'bye', ref: '' },
-            ],
+            choices: wary,
             effects: [],
             topic: 'wary',
             turn: turn,
             closed: false,
         }
     }
-    const line = speakLine(who, topic, seed, turn, context)
+    const line = context.offerLine && String(context.offerLine).length > 0
+        ? String(context.offerLine)
+        : speakLine(who, topic, seed, turn, context)
     return {
         line: line,
-        choices: choiceList(),
+        choices: choiceList(context),
         effects: [],
         topic: topic,
         turn: turn,
@@ -357,6 +402,22 @@ function choose(npc, ctx, index) {
             topic: current.topic,
             turn: current.turn,
             closed: true,
+        }
+    }
+    if (choice.kind === 'accept' || choice.kind === 'give' || choice.kind === 'turnIn') {
+        const effect = { type: choice.kind, npcId: npc && npc.id ? npc.id : '', questId: choice.ref }
+        const line = choice.kind === 'accept'
+            ? 'Thank you. I will mark it for you.'
+            : choice.kind === 'give'
+                ? 'I will take that. Thank you.'
+                : 'That finishes it. Thank you.'
+        return {
+            line: line,
+            choices: choiceList(Object.assign({}, ctx, { offerQuest: '', turnInQuest: '', giveQuest: '' })),
+            effects: [effect],
+            topic: choice.kind === 'accept' ? 'questOffer' : 'thanks',
+            turn: current.turn,
+            closed: false,
         }
     }
     const topic = TOPICS.indexOf(choice.ref) >= 0 ? choice.ref : 'smalltalk'

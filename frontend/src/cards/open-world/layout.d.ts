@@ -17,11 +17,28 @@ export const PHONE_BAG_LEFT: number
 export const PHONE_BAG_BOTTOM: number
 export const PHONE_BAG_MAX_VH: number
 
+export function desktopActions(): { id: string, left: number, bottom: number, width: number, height: number, right: number, top: number }[]
 export function showTalkCue(dialogueOpen: boolean, label: string): boolean
 export function dialogueMs(line: string): number
 export function dialogueCanClose(elapsedMs: number, line: string): boolean
 export function movedAway(x0: number, z0: number, x1: number, z1: number): boolean
 export function speakerFar(radar: string, name: string): boolean
+export function trackerRect(viewportWidth: number, touch: boolean): {
+    left: number
+    bottom: number
+    width: number
+    height: number
+    right: number
+    top: number
+}
+export function sheetRect(viewportWidth: number, viewportHeight: number, touch: boolean): {
+    left: number
+    bottom: number
+    width: number
+    height: number
+    right: number
+    top: number
+}
 export function dialogueRect(viewportWidth: number, viewportHeight: number, touch: boolean): {
     left: number
     bottom: number

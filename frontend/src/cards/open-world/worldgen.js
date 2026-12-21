@@ -1,6 +1,6 @@
 /**
  * Offline world: the seeded practice world, plus landmarks, gems, and a cast.
- * Quests and gear stay on later forks so this one does not reshuffle them.
+ * Quests attach after the cast so every world has a short list of jobs.
  */
 
 const { dressWorld, placeName } = require('./biome')
@@ -8,6 +8,7 @@ const { generateContent } = require('./game')
 const { placeGems } = require('./gems')
 const { generateCast, practicePersonas, toEnemySpec } = require('./npc')
 const { fork, worldSeed } = require('./rng')
+const { attachQuests } = require('./quests')
 const { buildPlacements, practiceWorldFor, sanitizeWorld } = require('./spec')
 
 const LANDMARK_KINDS = ['grove', 'pond', 'rock', 'ruin', 'well', 'camp', 'shrine', 'dock', 'bridge']
@@ -149,7 +150,8 @@ function decorateWorld(spec, seed) {
     if (Array.isArray(clean.gems) && clean.gems.length >= 8
         && Array.isArray(clean.landmarks) && clean.landmarks.length >= 2
         && clean.seed === stable
-        && castReady(clean)) {
+        && castReady(clean)
+        && Array.isArray(clean.quests) && clean.quests.length >= 3) {
         return clean
     }
     const landmarks = Array.isArray(clean.landmarks) && clean.landmarks.length >= 2
@@ -165,13 +167,14 @@ function decorateWorld(spec, seed) {
     const enemies = personas != null
         ? stampNpcIds(marked.enemies, npcs)
         : npcs.map(function (npc) { return toEnemySpec(npc, npcs) })
-    return sanitizeWorld(Object.assign({}, marked, {
+    const built = sanitizeWorld(Object.assign({}, marked, {
         landmarks: landmarks,
         gems: gems,
         npcs: npcs,
         enemies: enemies,
         seed: stable,
     }))
+    return sanitizeWorld(attachQuests(built, fork(stable, 'quests')))
 }
 
 function generateWorld(idea) {
