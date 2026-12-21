@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 2,
+  "name": "Lantern Meadow",
+  "palette": { "low": "#4e9a3c", "high": "#8bc85a", "rock": "#c6ae74", "fog": "#d7eefc" },
+  "npcs": [
+    { "id": "npc-lina", "name": "Liora", "role": "Grove keeper", "tint": "#6ea2e0", "accessory": "hat", "lines": ["The lanterns are lit for anyone who walks kindly."], "barks": ["Welcome to the lantern path."] },
+    { "id": "npc-mira", "name": "Mira", "role": "Tool smith", "tint": "#d08a4a", "accessory": "horns", "lines": ["I mend what the day wears down."], "barks": ["The forge stays warm."] },
+    { "id": "npc-sora", "name": "Sora", "role": "Village elder", "tint": "#7dba6a", "accessory": "halo", "lines": ["Old names still matter here."], "barks": ["Sit a moment."] },
+    { "id": "npc-bram", "name": "Bramble", "role": "Road wanderer", "tint": "#c47ad4", "accessory": "pack", "lines": ["The road stays open."], "barks": ["I walk the long path."] },
+    { "id": "npc-wren", "name": "Wren", "role": "Path guard", "tint": "#e6b15a", "accessory": "cape", "lines": ["I watch the path."], "barks": ["Stand easy."] },
+    { "id": "npc-pip", "name": "Pip", "role": "Gem trader", "tint": "#8a6bb5", "accessory": "pack", "lines": ["Fair trade beats loud talk."], "barks": ["A fair trade today."] }
+  ],
+  "landmarks": [
+    { "id": "lm-grove", "name": "Lantern grove" },
+    { "id": "lm-grove-2", "name": "Quiet hollow" }
+  ],
+  "items": [
+    { "id": "berry", "name": "Lantern berry" }
+  ],
+  "quests": [
+    {
+      "id": "ai-lantern-hello",
+      "title": "Lantern hellos",
+      "summary": "Say hello to a neighbor, then come back.",
+      "type": "talk-to",
+      "giver": "npc-lina",
+      "turnIn": "npc-lina",
+      "objectives": [
+        { "id": "talk-wren", "text": "Talk to Wren", "kind": "talked", "npc": "npc-wren" }
+      ]
+    }
+  ]
+}

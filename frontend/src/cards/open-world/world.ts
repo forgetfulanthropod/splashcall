@@ -179,6 +179,7 @@ export type WorldHandle = {
     noteTalk: (id: string) => void
     gift: (id: string, reaction?: string) => void
     help: (id: string, delta: number, text?: string) => void
+    applyLayer: (patch: WorldSpec) => void
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -226,7 +227,7 @@ export function mountWorld(
     const options: MountOptions = typeof onReadyOrOptions === 'function'
         ? { onReady: onReadyOrOptions }
         : (onReadyOrOptions == null ? {} : onReadyOrOptions)
-    const spec: WorldSpec = options.spec == null ? practiceWorlds()[0] : options.spec
+    let spec: WorldSpec = options.spec == null ? practiceWorlds()[0] : options.spec
     const mountedSeed = typeof spec.seed === 'number' ? spec.seed : 0
     const onReady = options.onReady == null ? (): void => undefined : options.onReady
     const placements = options.placements == null
@@ -1577,6 +1578,7 @@ export function mountWorld(
                 scene.add(bar.group)
                 const temperament = kind.temperament == null ? 'calm' : kind.temperament
                 const npcId = typeof kind.npcId === 'string' && kind.npcId.length > 0 ? kind.npcId : 'n' + index
+                attachNpcAccessory(root, npcAccessory(spec, npcId), kind.tint)
                 const enemy: Enemy = {
                     id: 'n' + index,
                     npcId,
@@ -1594,6 +1596,7 @@ export function mountWorld(
                     behavior: kind.behavior,
                     model: kind.model,
                     tint: kind.tint,
+                    accessory: npcAccessory(spec, npcId),
                     maxHealth: kind.health,
                     health: kind.health,
                     speed: kind.speed,
@@ -2259,6 +2262,35 @@ export function mountWorld(
         help(id: string, delta: number, text?: string): void {
             relations = applyEvent(relations, spec.npcs || [], { type: 'help', npcId: id, delta, text: text || 'The player helped.' })
         },
+        applyLayer(patch: WorldSpec): void {
+            if (patch == null || typeof patch !== 'object') return
+            spec = patch
+            const cast = spec.npcs == null ? [] : spec.npcs
+            for (let i = 0; i < enemies.length; i++) {
+                const enemy = enemies[i]
+                let npc: NonNullable<WorldSpec['npcs']>[number] | null = null
+                for (let n = 0; n < cast.length; n++) {
+                    if (cast[n].id === enemy.npcId) {
+                        npc = cast[n]
+                        break
+                    }
+                }
+                const kind = spec.enemies.filter(item => item.npcId === enemy.npcId)[0]
+                if (npc != null) {
+                    enemy.name = npc.name
+                    enemy.dialogue = npc.barks.length > 0 ? npc.barks.slice(0, 2) : enemy.dialogue
+                    enemy.tint = npc.look.tint
+                    enemy.accessory = npc.look.accessory
+                    recolorRoot(enemy.root, npc.look.tint)
+                    attachNpcAccessory(enemy.root, npc.look.accessory, npc.look.tint)
+                } else if (kind != null) {
+                    enemy.name = kind.name
+                    enemy.tint = kind.tint
+                    enemy.dialogue = kind.dialogue
+                    recolorRoot(enemy.root, kind.tint)
+                }
+            }
+        },
         frameTalk(id?: string): boolean {
             let npc: Enemy | null = null
             const wanted = typeof id === 'string' && id.length > 0
@@ -2502,6 +2534,7 @@ type Enemy = {
     behavior: WorldSpec['enemies'][number]['behavior']
     model: WorldSpec['enemies'][number]['model']
     tint: string
+    accessory: string
     maxHealth: number
     health: number
     speed: number
@@ -2547,6 +2580,45 @@ type CharacterLook = { main: string | null, joint: string | null }
 function playerLook(spec: WorldSpec): CharacterLook {
     if (spec.player.tint === 'keep') return { main: null, joint: null }
     return { main: spec.player.tint, joint: jointTint(spec.player.tint) }
+}
+
+function npcAccessory(spec: WorldSpec, npcId: string): string {
+    const cast = spec.npcs == null ? [] : spec.npcs
+    for (let i = 0; i < cast.length; i++) {
+        if (cast[i].id === npcId) return cast[i].look.accessory
+    }
+    return 'none'
+}
+
+function accessoryKind(kind: string): 'none' | 'hat' | 'cape' | 'horns' | 'halo' {
+    if (kind === 'hat' || kind === 'cape' || kind === 'horns' || kind === 'halo') return kind
+    if (kind === 'scarf') return 'cape'
+    if (kind === 'pack') return 'hat'
+    return 'none'
+}
+
+function attachNpcAccessory(root: THREE.Group, kind: string, tint: string): void {
+    const previous = root.getObjectByName('accessory')
+    if (previous != null) root.remove(previous)
+    const mapped = accessoryKind(kind)
+    const accessory = makeAccessory(mapped, tint)
+    if (accessory == null) return
+    accessory.position.y = 1.15
+    root.add(accessory)
+}
+
+function recolorRoot(root: THREE.Object3D, tint: string): void {
+    const color = new THREE.Color(tint).convertSRGBToLinear()
+    root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (mesh.isMesh !== true) return
+        const material = mesh.material
+        if (Array.isArray(material)) return
+        const standard = material as THREE.MeshStandardMaterial
+        if (standard.color == null) return
+        if (standard.color.getHex() === 0x1c1c1c) return
+        standard.color.copy(color)
+    })
 }
 
 function jointTint(tint: string): string {

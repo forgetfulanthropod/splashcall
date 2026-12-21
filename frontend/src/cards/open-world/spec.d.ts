@@ -130,8 +130,41 @@ export type Placement = {
     scale: number
 }
 
+export type WorldSkeleton = {
+    biome: Biome
+    landmarkIds: string[]
+    npcIds: string[]
+    archetypes: string[]
+    itemIds: string[]
+}
+
+export type NpcLookAccessory = 'none' | 'hat' | 'cape' | 'horns' | 'halo' | 'scarf' | 'pack'
+
+export type WorldLayerNpc = {
+    id: string
+    name: string
+    role: string
+    tint: string
+    accessory: NpcLookAccessory
+    lines: string[]
+    barks: string[]
+}
+
+export type WorldLayerV2 = {
+    schemaVersion: 2
+    name?: string
+    palette: Palette
+    npcs: WorldLayerNpc[]
+    landmarks?: { id: string, name: string }[]
+    items?: { id: string, name: string }[]
+    quests: import('./quests').Quest[]
+}
+
 export function sanitizeWorld(raw: unknown): WorldSpec
 export function buildWorldChatRequest(idea: string): unknown
+export function buildWorldLayerRequest(idea: string, skeleton: WorldSkeleton): unknown
+export function skeletonOf(raw: unknown): WorldSkeleton
+export const WORLD_LAYER_SCHEMA: unknown
 export function practiceWorlds(): WorldSpec[]
 export function practiceWorldFor(idea: string): WorldSpec
 export function seededWorld(idea: string): WorldSpec
