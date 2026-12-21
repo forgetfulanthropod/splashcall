@@ -117,6 +117,7 @@ export type WorldSpec = {
     npcs?: NpcSpec[]
     seed?: number
     dressing?: Dressing
+    quests?: import('./quests').Quest[]
 }
 
 export type Placement = {

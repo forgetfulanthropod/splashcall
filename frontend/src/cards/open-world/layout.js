@@ -65,7 +65,7 @@ function overlaps(a, b) {
 }
 
 function desktopActions() {
-    const ids = ['attack', 'interact', 'bag']
+    const ids = ['attack', 'interact', 'bag', 'quests']
     return ids.map(function (id, index) {
         return Object.assign({ id: id }, box(
             DESKTOP_STACK_LEFT,
@@ -189,6 +189,29 @@ function panelOutOfReach(x0, z0, x1, z1, radar, name) {
     return speakerFar(radar, name)
 }
 
+function trackerRect(viewportWidth, touch) {
+    const vw = Number(viewportWidth) || 0
+    const left = touch === true ? 12 : DESKTOP_BAG_LEFT
+    const width = Math.min(240, Math.max(TOUCH_MIN * 3, vw - BAG_GUTTER - left))
+    const bottom = touch === true ? 292 : 248
+    return box(left, bottom, Math.min(width, Math.max(0, vw - BAG_GUTTER - left)), touch === true ? 78 : 72)
+}
+
+function sheetRect(viewportWidth, viewportHeight, touch) {
+    const vw = Number(viewportWidth) || 0
+    const vh = Number(viewportHeight) || 0
+    if (touch === true) {
+        const left = PHONE_BAG_LEFT
+        const width = Math.max(0, vw - BAG_GUTTER - left)
+        const height = Math.min(Math.round(vh * 0.46), Math.max(TOUCH_MIN * 4, 280))
+        return box(left, PHONE_BAG_BOTTOM, width, height)
+    }
+    const left = DESKTOP_BAG_LEFT
+    const width = Math.min(360, Math.max(0, vw - left - BAG_GUTTER))
+    const height = Math.min(420, Math.max(TOUCH_MIN * 5, Math.round(vh * 0.52)))
+    return box(left, DESKTOP_BAG_BOTTOM, width, height)
+}
+
 function hintRect(viewportWidth) {
     const room = Math.max(0, viewportWidth - HINT_LEFT - HINT_RIGHT)
     const width = Math.min(HINT_MAX, room)
@@ -253,6 +276,8 @@ module.exports = {
     chromeButtons,
     joystickRect,
     bagRect,
+    trackerRect,
+    sheetRect,
     hintRect,
     dialogueRect,
     panelOutOfReach,

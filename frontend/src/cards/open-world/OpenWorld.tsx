@@ -6,7 +6,16 @@ import { clearDataEvent, emitDataEvent, onDataEvent } from '../../connection/dat
 import { imagineWorld } from './api'
 import { WorldProgress, WorldSave } from './asset-store'
 import { choose as chooseLine, startTurn } from './dialogue'
-import { collectGem, emptyWallet, Wallet } from './gems'
+import {
+    hintFor,
+    offersFor,
+    questReducer,
+    Quest,
+    QuestProgress,
+    startProgress,
+    trackerRows,
+} from './quests'
+import { emptyWallet, Wallet } from './gems'
 import { NpcSpec } from './npc'
 import { RelationMap } from './relations'
 import {
@@ -38,6 +47,8 @@ import {
     dialogueCanClose,
     dialogueMs,
     dialogueRect,
+    trackerRect,
+    sheetRect,
     movedAway,
     panelOutOfReach,
     HINT_BOTTOM,
@@ -120,12 +131,26 @@ export default function OpenWorld(): JSX.Element {
     const [plates, setPlates] = useState<{ id: string, name: string, tag: string, x: number, y: number }[]>([])
     const [banner, setBanner] = useState<string | null>(null)
     const [wallet, setWallet] = useState<Wallet>(() => emptyWallet())
+    const [questRows, setQuestRows] = useState<QuestProgress[]>(() => startProgress(withCurrency(practiceWorlds()[0]).quests || []))
+    const [journalOpen, setJournalOpen] = useState(false)
+    const [journalTab, setJournalTab] = useState<'quests' | 'bag' | 'gear' | 'people' | 'active' | 'done'>('quests')
+    const [trackerOpen, setTrackerOpen] = useState(true)
     const bagRef = useRef<Bag>(emptyBag())
     const walletRef = useRef<Wallet>(emptyWallet())
+    const questRef = useRef<QuestProgress[]>(startProgress(withCurrency(practiceWorlds()[0]).quests || []))
+    const talkLogRef = useRef<{ npcId: string }[]>([])
+    const giveLogRef = useRef<{ npcId: string, itemId: string, n: number }[]>([])
+    const gemsSinceRef = useRef<{ [id: string]: number }>({})
+    const gemsTakenRef = useRef(0)
+    const loadoutRef = useRef<Loadout>(emptyLoadout())
+    const lastQuestProgress = useRef(0)
+    const relationsRef = useRef<RelationMap | null>(null)
+    const rewardedHelp = useRef<{ [id: string]: boolean }>({})
     const collectedRef = useRef<string[]>([])
     const specRef = useRef(session.spec)
     specRef.current = session.spec
     walletRef.current = wallet
+    questRef.current = questRows
     const kitRef = useRef<CombatKit>({ attack: practiceWorlds()[0].weapon.damage, defense: 0, speed: 0, maxHp: 100 })
     const pressOrigin = useRef({ x: 0, y: 0, t: 0 })
     const nearbyRef = useRef('')
@@ -148,6 +173,7 @@ export default function OpenWorld(): JSX.Element {
     const viewport = useViewport()
     const catalog = catalogFrom(session.spec)
     const totals = statTotals(baseStats(session.spec.weapon.damage), loadout, catalog)
+    loadoutRef.current = loadout
 
     useEffect(() => {
         kitRef.current.attack = totals.attack
@@ -178,11 +204,7 @@ export default function OpenWorld(): JSX.Element {
                 if (event.type === 'gem') {
                     if (collectedRef.current.indexOf(event.id) >= 0) return false
                     collectedRef.current = collectedRef.current.concat(event.id)
-                    setWallet(current => {
-                        const next = collectGem(current, event.value).wallet
-                        walletRef.current = next
-                        return next
-                    })
+                    applyQuest({ type: 'gem', value: event.value })
                     setToast('+' + event.value + ' ◆')
                     chime()
                     buzz()
@@ -196,15 +218,24 @@ export default function OpenWorld(): JSX.Element {
                         setToast('Your bag is full.')
                         return false
                     }
-                    bagRef.current = result.bag
-                    setBag(result.bag)
+                    applyQuest({ type: 'pickup', itemId: event.id, n: 1 })
                     setToast('Picked up ' + def.name + '.')
+                    return true
+                }
+                if (event.type === 'hit') {
+                    applyQuest({ type: 'hit', npcId: event.npcId })
+                    return true
+                }
+                if (event.type === 'down') {
+                    applyQuest({ type: 'down', npcId: event.npcId })
                     return true
                 }
                 if (event.type === 'talk') {
                     const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, event.npcId, event.name))
+                    worldRef.current?.noteTalk(npc.id)
+                    applyQuest({ type: 'talk', npcId: npc.id })
                     const mood = worldRef.current == null ? null : worldRef.current.relations()[npc.id]
-                    const opened = startTurn(npc, Object.assign({}, talkContext(specRef.current, npc, 0, 'greeting'), {
+                    const opened = startTurn(npc, Object.assign({}, talkContext(specRef.current, npc, 0, 'greeting'), questTalk(npc.id), {
                         disposition: mood == null ? 'neutral' : mood.disposition,
                     }))
                     setHint(false)
@@ -329,9 +360,17 @@ export default function OpenWorld(): JSX.Element {
                 if ((event.code === 'KeyF' || event.code === 'KeyJ') && !event.repeat) return
                 if (event.code === 'KeyE' && !event.repeat) return
             }
-            if ((event.code === 'KeyF' || event.code === 'KeyJ') && !event.repeat) input.attack = true
+            if (event.code === 'KeyF' && !event.repeat) input.attack = true
             if (event.code === 'KeyE' && !event.repeat) input.interact = true
             if (event.code === 'KeyI' && !event.repeat) setBagOpen(open => !open)
+            if (event.code === 'KeyJ' && !event.repeat) {
+                setJournalOpen(open => !open)
+                setJournalTab('quests')
+            }
+            if (event.code === 'Escape' && !event.repeat) {
+                setJournalOpen(false)
+                setBagOpen(false)
+            }
             keys[event.code] = true
             sync()
             setHint(false)
@@ -377,9 +416,15 @@ export default function OpenWorld(): JSX.Element {
         }
         const npc = withCastIndex(specRef.current, resolveNpc(specRef.current, current.npcId, current.name))
         const mood = worldRef.current == null ? null : worldRef.current.relations()[npc.id]
-        const next = chooseLine(npc, Object.assign({}, talkContext(specRef.current, npc, current.turn, current.topic), {
+        const next = chooseLine(npc, Object.assign({}, talkContext(specRef.current, npc, current.turn, current.topic), questTalk(npc.id), {
             disposition: mood == null ? 'neutral' : mood.disposition,
         }), index)
+        for (let i = 0; i < next.effects.length; i++) {
+            const effect = next.effects[i]
+            if (effect.type === 'accept' && effect.questId) acceptQuest(effect.questId)
+            if (effect.type === 'give' && effect.questId) giveQuestItem(npc.id, effect.questId)
+            if (effect.type === 'turnIn' && effect.questId) turnInQuest(effect.questId)
+        }
         const apologized = next.effects.some(effect => effect.type === 'apologize')
         if (apologized) {
             const accepted = worldRef.current != null && worldRef.current.apologize(npc.id)
@@ -476,6 +521,23 @@ export default function OpenWorld(): JSX.Element {
     }, [ready, session.revision])
 
     useEffect(() => {
+        if ((specRef.current.quests || []).length === 0) return
+        if (questRef.current.length > 0) return
+        const rows = startProgress(specRef.current.quests || [])
+        questRef.current = rows
+        setQuestRows(rows)
+    }, [session.revision, ready])
+
+    useEffect(() => {
+        if (!ready) return undefined
+        const timer = window.setInterval(() => {
+            applyQuest({ type: 'tick' })
+            if (Date.now() - lastQuestProgress.current > 8000) setTrackerOpen(false)
+        }, 1000)
+        return () => window.clearInterval(timer)
+    }, [ready, session.revision])
+
+    useEffect(() => {
         const hook = {
             frameTree: (): boolean => worldRef.current != null && worldRef.current.frameTree(),
             frameTalk: (id?: string): boolean => worldRef.current != null && worldRef.current.frameTalk(id),
@@ -540,6 +602,30 @@ export default function OpenWorld(): JSX.Element {
             },
             choose: (index: number): void => { chooseRef.current(index) },
             interact: (): void => { inputRef.current.interact = true },
+            quests: (): (QuestProgress & { title: string })[] => {
+                const defs = specRef.current.quests || []
+                return questRef.current.map(row => {
+                    const quest = defs.filter(item => item.id === row.id)[0]
+                    return Object.assign({}, row, { title: quest == null ? row.id : quest.title })
+                })
+            },
+            accept: (id: string): void => { acceptQuest(id) },
+            give: (npcId: string, itemId: string, n: number): void => {
+                worldRef.current?.gift(npcId, 'liked')
+                applyQuest({ type: 'give', npcId: npcId, itemId: itemId, n: n })
+                const offers = offersFor(npcId, specRef.current.quests || [], questRef.current)
+                if (offers.turnIn != null) turnInQuest(offers.turnIn.id)
+                else {
+                    const ready = questRef.current.filter(row => row.state === 'ready')[0]
+                    if (ready != null) turnInQuest(ready.id)
+                }
+            },
+            openJournal: (tab?: string): void => {
+                setJournalOpen(true)
+                if (tab === 'bag' || tab === 'gear' || tab === 'people' || tab === 'done' || tab === 'active' || tab === 'quests') {
+                    setJournalTab(tab)
+                } else setJournalTab('quests')
+            },
         }
         const host = window as Window & { __openWorld?: typeof hook }
         host.__openWorld = hook
@@ -606,12 +692,192 @@ export default function OpenWorld(): JSX.Element {
         camPointer.current = null
     }
 
+    function liveSnapshot(): {
+        bag: Bag
+        wallet: Wallet
+        talkLog: { npcId: string }[]
+        giveLog: { npcId: string, itemId: string, n: number }[]
+        player: { x: number, z: number, yaw: number }
+        landmarks: { id: string, kind: string, x: number, z: number }[]
+        npcs: { id: string, name: string, x: number, z: number }[]
+        relations: RelationMap
+        flags: { equipped: boolean }
+        loadout: Loadout
+        gemsSince: { [id: string]: number }
+        gemsTaken: number
+        now: number
+        quests: Quest[]
+    } {
+        const world = worldRef.current
+        const pose = world == null ? { x: 0, z: 0, yaw: 0 } : world.pose()
+        const worn = loadoutRef.current
+        return {
+            bag: bagRef.current,
+            wallet: walletRef.current,
+            talkLog: talkLogRef.current,
+            giveLog: giveLogRef.current,
+            player: pose,
+            landmarks: world == null ? (specRef.current.landmarks || []) : world.landmarks(),
+            npcs: world == null ? [] : world.npcs(),
+            relations: world == null ? (relationsRef.current || {}) : world.relations(),
+            flags: { equipped: worn.head != null || worn.body != null || worn.weapon != null || worn.offhand != null || worn.accessory != null },
+            loadout: worn,
+            gemsSince: gemsSinceRef.current,
+            gemsTaken: gemsTakenRef.current,
+            now: Date.now() / 1000,
+            quests: specRef.current.quests || [],
+        }
+    }
+
+    function commitQuest(result: { progress: QuestProgress[], world: { bag?: Bag, wallet?: Wallet, talkLog?: ({ npcId: string } | string)[], giveLog?: { npcId: string, itemId: string, n: number }[], gemsSince?: { [id: string]: number }, gemsTaken?: number }, effects: { type: string, [key: string]: unknown }[] }): void {
+        questRef.current = result.progress
+        setQuestRows(result.progress)
+        if (result.world.bag != null) {
+            bagRef.current = result.world.bag
+            setBag(result.world.bag)
+        }
+        if (result.world.wallet != null) {
+            walletRef.current = result.world.wallet
+            setWallet(result.world.wallet)
+        }
+        if (result.world.talkLog != null) {
+            talkLogRef.current = result.world.talkLog.map(row => typeof row === 'string' ? { npcId: row } : row)
+        }
+        if (result.world.giveLog != null) giveLogRef.current = result.world.giveLog
+        if (result.world.gemsSince != null) gemsSinceRef.current = result.world.gemsSince
+        if (result.world.gemsTaken != null) gemsTakenRef.current = result.world.gemsTaken
+        const before = JSON.stringify(questRows)
+        if (before !== JSON.stringify(result.progress)) {
+            lastQuestProgress.current = Date.now()
+            setTrackerOpen(true)
+        }
+        const world = worldRef.current
+        for (let i = 0; i < result.effects.length; i++) {
+            const effect = result.effects[i]
+            if (effect.type === 'spawnPickup' && world != null) {
+                const item = String(effect.item || '')
+                const n = Math.max(1, Math.round(Number(effect.n) || 1))
+                if (effect.hand === true) {
+                    const def = catalogFrom(specRef.current)[item]
+                    if (def != null) {
+                        const added = addItem(bagRef.current, def, n)
+                        bagRef.current = added.bag
+                        setBag(added.bag)
+                    }
+                } else {
+                    const x = Number(effect.x)
+                    const z = Number(effect.z)
+                    for (let k = 0; k < n; k++) world.addPickup(item, Number.isFinite(x) ? x : 2, Number.isFinite(z) ? z : 2)
+                }
+            }
+            if (effect.type === 'spawnGem' && world != null && effect.gem != null && typeof effect.gem === 'object') {
+                const gem = effect.gem as { x: number, z: number, value?: number }
+                world.addGem(gem.x, gem.z, gem.value)
+            }
+            if (effect.type === 'escort' && world != null) world.setEscort(typeof effect.npcId === 'string' ? effect.npcId : null)
+            if (effect.type === 'completed') setToast('Quest done · ' + String(effect.title || ''))
+        }
+        const rewardsQuest = specRef.current.quests || []
+        for (let i = 0; i < result.progress.length; i++) {
+            const row = result.progress[i]
+            if (row.state !== 'completed' || row.rewarded !== true) continue
+            if (rewardedHelp.current[row.id] === true) continue
+            rewardedHelp.current[row.id] = true
+            const quest = rewardsQuest.filter(item => item.id === row.id)[0]
+            if (quest == null || world == null) continue
+            const affinity = quest.rewards && quest.rewards.affinity ? quest.rewards.affinity : []
+            for (let a = 0; a < affinity.length; a++) world.help(affinity[a].npc, affinity[a].delta, 'Quest reward.')
+        }
+    }
+
+    function applyQuest(event: { type: string, id?: string, npcId?: string, itemId?: string, n?: number, value?: number, slot?: string }): void {
+        const snap = liveSnapshot()
+        const result = questReducer(questRef.current, event, snap)
+        commitQuest(result)
+    }
+
+    function questTalk(npcId: string): {
+        offerQuest?: string
+        offerTitle?: string
+        offerQuestB?: string
+        offerTitleB?: string
+        offerLine?: string
+        turnInQuest?: string
+        turnInTitle?: string
+        giveQuest?: string
+        giveItem?: string
+    } {
+        const offers = offersFor(npcId, specRef.current.quests || [], questRef.current)
+        const catalogNow = catalogFrom(specRef.current)
+        const out: {
+            offerQuest?: string
+            offerTitle?: string
+            offerQuestB?: string
+            offerTitleB?: string
+            offerLine?: string
+            turnInQuest?: string
+            turnInTitle?: string
+            giveQuest?: string
+            giveItem?: string
+        } = {}
+        const available = (specRef.current.quests || []).filter(quest => {
+            const row = questRef.current.filter(item => item.id === quest.id)[0]
+            return quest.giver === npcId && row != null && (row.state === 'available' || row.state === 'abandoned')
+        })
+        if (available[0] != null) {
+            out.offerQuest = available[0].id
+            out.offerTitle = available[0].title
+            out.offerLine = available[0].summary
+        }
+        if (available[1] != null) {
+            out.offerQuestB = available[1].id
+            out.offerTitleB = available[1].title
+        }
+        if (offers.turnIn != null) {
+            out.turnInQuest = offers.turnIn.id
+            out.turnInTitle = offers.turnIn.title
+        }
+        if (offers.give != null) {
+            const have = bagRef.current.stacks.filter(stack => stack.id === offers.give!.item).reduce((sum, stack) => sum + stack.qty, 0)
+            if (have >= offers.give.n) {
+                out.giveQuest = offers.give.quest.id
+                const entry = catalogNow[offers.give.item]
+                out.giveItem = entry == null ? offers.give.item : entry.name
+            }
+        }
+        return out
+    }
+
+    function acceptQuest(id: string): void {
+        const quest = (specRef.current.quests || []).filter(item => item.id === id)[0]
+        applyQuest({ type: 'accept', id: id })
+        if (quest != null) setToast('Quest added · ' + quest.title)
+    }
+
+    function giveQuestItem(npcId: string, questId: string): void {
+        const quest = (specRef.current.quests || []).filter(item => item.id === questId)[0]
+        if (quest == null) return
+        const offers = offersFor(npcId, specRef.current.quests || [], questRef.current)
+        const item = offers.give != null ? offers.give.item : ''
+        const n = offers.give != null ? offers.give.n : 1
+        if (item.length === 0) return
+        worldRef.current?.gift(npcId, 'liked')
+        applyQuest({ type: 'give', npcId: npcId, itemId: item, n: n })
+        const row = questRef.current.filter(itemRow => itemRow.id === questId)[0]
+        if (row != null && row.state === 'ready' && quest.turnIn === npcId) turnInQuest(questId)
+    }
+
+    function turnInQuest(id: string): void {
+        applyQuest({ type: 'turnIn', id: id })
+    }
+
     function resetKit(spec: WorldSpec): void {
         const fresh = emptyBag()
         bagRef.current = fresh
         setBag(fresh)
         setLoadout(emptyLoadout())
         setBagOpen(false)
+        setJournalOpen(false)
         worldRef.current?.focusSpeaker(null)
         setDialogue(null)
         setBiomesOpen(false)
@@ -633,11 +899,26 @@ export default function OpenWorld(): JSX.Element {
         progress: WorldProgress | null,
     ): void {
         const kept = progress == null
-            ? { wallet: emptyWallet(), collectedGems: [] as string[], relations: null as RelationMap | null }
+            ? { wallet: emptyWallet(), collectedGems: [] as string[], relations: null as RelationMap | null, quests: null }
             : progress
         walletRef.current = kept.wallet
         collectedRef.current = kept.collectedGems.slice()
         setWallet(kept.wallet)
+        const saved = kept.quests
+        const savedRows = saved == null ? null : Array.isArray(saved) ? saved : saved.progress
+        const fresh = startProgress(spec.quests || [])
+        const rows = savedRows != null && savedRows.length > 0 ? savedRows : fresh
+        questRef.current = rows
+        setQuestRows(rows)
+        talkLogRef.current = saved != null && !Array.isArray(saved) && saved.talkLog ? saved.talkLog : []
+        giveLogRef.current = saved != null && !Array.isArray(saved) && saved.giveLog ? saved.giveLog : []
+        gemsSinceRef.current = saved != null && !Array.isArray(saved) && saved.gemsSince ? saved.gemsSince : {}
+        gemsTakenRef.current = saved != null && !Array.isArray(saved) && saved.gemsTaken ? saved.gemsTaken : 0
+        relationsRef.current = kept.relations
+        rewardedHelp.current = {}
+        for (let i = 0; i < rows.length; i++) {
+            if (rows[i].rewarded === true) rewardedHelp.current[rows[i].id] = true
+        }
         setHealth(player == null ? 100 : player.health)
         setMaxHealth(statTotals(baseStats(spec.weapon.damage), emptyLoadout(), catalogFrom(spec)).hp)
         setRespawned(false)
@@ -668,6 +949,8 @@ export default function OpenWorld(): JSX.Element {
         bagRef.current = result.bag
         setBag(result.bag)
         setLoadout(result.loadout)
+        loadoutRef.current = result.loadout
+        applyQuest({ type: 'equip', itemId: id })
     }
 
     function onUnequip(slot: Slot): void {
@@ -767,6 +1050,13 @@ export default function OpenWorld(): JSX.Element {
                 wallet: walletRef.current,
                 collectedGems: collectedRef.current.slice(),
                 relations: worldRef.current == null ? null : worldRef.current.relations(),
+                quests: {
+                    progress: questRef.current,
+                    talkLog: talkLogRef.current,
+                    giveLog: giveLogRef.current,
+                    gemsSince: gemsSinceRef.current,
+                    gemsTaken: gemsTakenRef.current,
+                },
             })
             await refreshSaves()
             setSavesOpen(true)
@@ -867,6 +1157,15 @@ export default function OpenWorld(): JSX.Element {
                     <Chip type="button" data-control="save" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
                     <Chip type="button" data-control="saves" onPointerDown={stopHud} onClick={toggleSaves}>Saves</Chip>
                 </>}
+                <Chip
+                    type="button"
+                    data-control="quests"
+                    onPointerDown={stopHud}
+                    onClick={() => { setJournalOpen(true); setJournalTab(touch ? 'active' : 'quests') }}
+                    style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
+                >
+                    ★ Quests
+                </Chip>
             </Practice>
             {touch && worldOpen && <WorldMenu data-control="world-menu">
                 <Chip type="button" data-control="save" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
@@ -928,6 +1227,37 @@ export default function OpenWorld(): JSX.Element {
                 onDelete={onDelete}
             />}
         </Hud>
+        <QuestTracker
+            quests={session.spec.quests || []}
+            rows={questRows}
+            snapshot={liveSnapshot()}
+            open={trackerOpen}
+            touch={touch}
+            viewport={viewport}
+            onOpen={() => { setJournalOpen(true); setJournalTab(touch ? 'active' : 'quests') }}
+        />
+        {journalOpen && <QuestLog
+            quests={session.spec.quests || []}
+            rows={questRows}
+            bag={bag}
+            loadout={loadout}
+            catalog={catalog}
+            people={worldRef.current == null ? [] : worldRef.current.npcs()}
+            relations={worldRef.current == null ? {} : worldRef.current.relations()}
+            tab={journalTab}
+            touch={touch}
+            viewport={viewport}
+            onTab={setJournalTab}
+            onClose={() => setJournalOpen(false)}
+            onTrack={(id) => {
+                const next = questRef.current.map(row => Object.assign({}, row, { tracked: row.id === id }))
+                questRef.current = next
+                setQuestRows(next)
+            }}
+            onEquip={onEquip}
+            onUnequip={onUnequip}
+            onUse={onUse}
+        />}
         {bagOpen && <BagPanel
             bag={bag}
             loadout={loadout}
@@ -960,6 +1290,7 @@ export default function OpenWorld(): JSX.Element {
                         data-dialogue-choice={index}
                         data-choice-kind={choice.kind}
                         $bye={choice.kind === 'bye'}
+                        $quest={choice.kind === 'accept' || choice.kind === 'give' || choice.kind === 'turnIn'}
                         onPointerDown={(event) => {
                             event.stopPropagation()
                             event.preventDefault()
@@ -983,6 +1314,7 @@ export default function OpenWorld(): JSX.Element {
                 <RoundButton label="Attack" control="attack" dim={dialogue != null} onPress={requestAttack} />
                 <RoundButton label={interactLabel} control="interact" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
                 <RoundButton label="Bag" control="bag" onPress={() => setBagOpen(open => !open)} />
+                <RoundButton label="Quests" control="quests-desktop" onPress={() => { setJournalOpen(true); setJournalTab('quests') }} />
             </>}
         </ActionStack>
     </Root>
@@ -1144,7 +1476,8 @@ function friendLabel(spec: WorldSpec, npc: NpcSpec): string {
 function withCurrency(spec: WorldSpec): WorldSpec {
     if (spec.gems != null && spec.gems.length >= 8
         && spec.landmarks != null && spec.landmarks.length >= 2
-        && spec.npcs != null && spec.npcs.length >= 4) return spec
+        && spec.npcs != null && spec.npcs.length >= 4
+        && spec.quests != null && spec.quests.length >= 3) return spec
     const seed = typeof spec.seed === 'number' ? spec.seed : worldSeed(spec.name)
     return decorateWorld(spec, seed)
 }
@@ -1178,6 +1511,159 @@ function chime(): void {
 function buzz(): void {
     if (!Capacitor.isNativePlatform()) return
     void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined)
+}
+
+function QuestTracker({
+    quests,
+    rows,
+    snapshot,
+    open,
+    touch,
+    viewport,
+    onOpen,
+}: {
+    quests: Quest[]
+    rows: QuestProgress[]
+    snapshot: import('./quests').GameSnapshot
+    open: boolean
+    touch: boolean
+    viewport: { width: number, height: number }
+    onOpen: () => void
+}): JSX.Element | null {
+    const tracked = rows.filter(row => row.tracked && (row.state === 'active' || row.state === 'ready' || row.state === 'available'))[0]
+        || rows.filter(row => row.state === 'active' || row.state === 'ready' || row.state === 'available')[0]
+    if (tracked == null) return null
+    const quest = quests.filter(item => item.id === tracked.id)[0]
+    if (quest == null) return null
+    const lines = trackerRows(quest, tracked)
+    const hint = hintFor(quest, tracked, snapshot as never)
+    const rect = trackerRect(viewport.width, touch)
+    const shown = open ? lines : lines.slice(0, 1)
+    return <TrackerBox
+        type="button"
+        data-quest-tracker
+        data-control="quest-tracker"
+        data-game-ui
+        data-quest-id={quest.id}
+        onPointerDown={stopHud}
+        onClick={onOpen}
+        style={{ left: rect.left, bottom: rect.bottom, width: rect.width, minHeight: TOUCH_MIN }}
+    >
+        <TrackerTitle>{quest.title}{hint.length > 0 ? ' · ' + hint : ''}</TrackerTitle>
+        {shown.map(line => (
+            <TrackerLine key={line.id} data-quest-progress={line.progress}>
+                {line.text + (line.need > 1 ? ' ' + line.progress : '')}
+            </TrackerLine>
+        ))}
+    </TrackerBox>
+}
+
+function QuestLog({
+    quests,
+    rows,
+    bag,
+    loadout,
+    catalog,
+    people,
+    relations,
+    tab,
+    touch,
+    viewport,
+    onTab,
+    onClose,
+    onTrack,
+    onEquip,
+    onUnequip,
+    onUse,
+}: {
+    quests: Quest[]
+    rows: QuestProgress[]
+    bag: Bag
+    loadout: Loadout
+    catalog: Record<string, CatalogEntry>
+    people: { id: string, name: string }[]
+    relations: RelationMap
+    tab: string
+    touch: boolean
+    viewport: { width: number, height: number }
+    onTab: (tab: 'quests' | 'bag' | 'gear' | 'people' | 'active' | 'done') => void
+    onClose: () => void
+    onTrack: (id: string) => void
+    onEquip: (id: string) => void
+    onUnequip: (slot: Slot) => void
+    onUse: (id: string) => void
+}): JSX.Element {
+    const rect = sheetRect(viewport.width, viewport.height, touch)
+    const doneCount = rows.filter(row => row.state === 'completed').length
+    const tabs = touch
+        ? [{ id: 'active', label: 'Active' }, { id: 'done', label: 'Done ' + doneCount }]
+        : [{ id: 'quests', label: 'Quests' }, { id: 'bag', label: 'Bag' }, { id: 'gear', label: 'Gear' }, { id: 'people', label: 'People' }]
+    const showDone = tab === 'done'
+    const showActive = tab === 'active' || tab === 'quests'
+    return <LogSheet
+        data-quest-log
+        data-control="quest-log"
+        data-game-ui
+        style={{ left: rect.left, bottom: rect.bottom, width: rect.width, maxHeight: rect.height }}
+    >
+        <BagHead>
+            <StoreSize>{touch ? 'Quest log' : 'Journal'}</StoreSize>
+            <Chip type="button" data-control="quest-log-close" onPointerDown={stopHud} onClick={onClose} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Close</Chip>
+        </BagHead>
+        <TabRow>
+            {tabs.map(item => (
+                <Chip
+                    key={item.id}
+                    type="button"
+                    data-control={'journal-' + item.id}
+                    data-journal-tab={item.id}
+                    onPointerDown={stopHud}
+                    onClick={() => onTab(item.id as 'quests')}
+                    style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
+                >
+                    {item.label}
+                </Chip>
+            ))}
+        </TabRow>
+        {(showActive || showDone) && rows.map(row => {
+            const quest = quests.filter(item => item.id === row.id)[0]
+            if (quest == null) return null
+            if (showDone && row.state !== 'completed') return null
+            if (showActive && touch && row.state === 'completed') return null
+            return <SaveRow key={row.id} data-quest-row={row.id} data-quest-state={row.state}>
+                <SaveName>
+                    {quest.title}
+                    <Bonus>{row.state}</Bonus>
+                </SaveName>
+                {row.state !== 'completed' && <Chip type="button" data-control="track-quest" onPointerDown={stopHud} onClick={() => onTrack(row.id)} style={{ minHeight: TOUCH_MIN }}>Track</Chip>}
+            </SaveRow>
+        })}
+        {tab === 'bag' && bag.stacks.map((stack, index) => {
+            const entry = catalog[stack.id]
+            if (entry == null) return null
+            return <SaveRow key={stack.id + '-' + index}>
+                <SaveName>{entry.name}{stack.qty > 1 ? ' × ' + stack.qty : ''}</SaveName>
+                {entry.kind === 'equipable'
+                    ? <Chip type="button" data-control="equip" onPointerDown={stopHud} onClick={() => onEquip(entry.id)} style={{ minHeight: TOUCH_MIN }}>Equip</Chip>
+                    : <Chip type="button" data-control="use" onPointerDown={stopHud} onClick={() => onUse(entry.id)} style={{ minHeight: TOUCH_MIN }}>Use</Chip>}
+            </SaveRow>
+        })}
+        {tab === 'gear' && (Object.keys(loadout) as Slot[]).map(slot => {
+            const id = loadout[slot]
+            if (id == null) return null
+            const entry = catalog[id]
+            return <SaveRow key={slot}>
+                <SaveName>{slot}: {entry == null ? id : entry.name}</SaveName>
+                <Chip type="button" data-control="unequip" onPointerDown={stopHud} onClick={() => onUnequip(slot)} style={{ minHeight: TOUCH_MIN }}>Unequip</Chip>
+            </SaveRow>
+        })}
+        {tab === 'people' && people.map(person => (
+            <SaveRow key={person.id}>
+                <SaveName>{person.name}{relations[person.id] ? ' · ' + relations[person.id].disposition : ''}</SaveName>
+            </SaveRow>
+        ))}
+        {showDone && doneCount === 0 && <Note>No finished quests yet.</Note>}
+    </LogSheet>
 }
 
 function bagTotal(bag: Bag): number {
@@ -1810,7 +2296,7 @@ const ChoiceGrid = styled.div`
     gap: 8px;
 `
 
-const ChoiceButton = styled.button<{ $bye: boolean }>`
+const ChoiceButton = styled.button<{ $bye: boolean, $quest?: boolean }>`
     box-sizing: border-box;
     width: 100%;
     min-width: ${TOUCH_MIN}px;
@@ -1819,8 +2305,8 @@ const ChoiceButton = styled.button<{ $bye: boolean }>`
     padding: 8px 10px;
     border-radius: 12px;
     border: 1px solid rgba(22, 53, 36, 0.12);
-    background: ${p => p.$bye ? 'rgba(198, 72, 48, 0.92)' : 'rgba(255, 255, 255, 0.88)'};
-    color: ${p => p.$bye ? 'white' : '#24533a'};
+    background: ${p => p.$bye ? 'rgba(198, 72, 48, 0.92)' : p.$quest ? '#2f7a45' : 'rgba(255, 255, 255, 0.88)'};
+    color: ${p => p.$bye || p.$quest ? 'white' : '#24533a'};
     font: inherit;
     font-size: 14px;
     font-weight: 700;
@@ -1859,6 +2345,50 @@ const Bonus = styled.span`
     margin-left: 6px;
     font-weight: 650;
     color: #2f7a45;
+`
+
+const TrackerBox = styled.button`
+    position: absolute;
+    z-index: 6;
+    box-sizing: border-box;
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    background: rgba(255, 255, 255, 0.92);
+    color: #163524;
+    font: inherit;
+    pointer-events: auto;
+`
+
+const TrackerTitle = styled.div`
+    font-size: 13px;
+    font-weight: 750;
+`
+
+const TrackerLine = styled.div`
+    font-size: 12px;
+    margin-top: 2px;
+`
+
+const LogSheet = styled.div`
+    position: absolute;
+    z-index: 7;
+    box-sizing: border-box;
+    overflow: auto;
+    background: rgba(255, 255, 255, 0.96);
+    border-radius: 16px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: auto;
+`
+
+const TabRow = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
 `
 
 const Badge = styled.span`

@@ -48,6 +48,7 @@ test('desktop action stack sits clear of Mic, Sound, and Reload', function () {
     assert.equal(actions[0].bottom, 76)
     assert.equal(actions[1].bottom, 76 + BUTTON + 12)
     assert.equal(actions[2].id, 'bag')
+    assert.equal(actions[3].id, 'quests')
     assert.equal(anyOverlap(actions, chromeButtons(false, WIDE_CHROME)), false)
     const right = Math.max.apply(null, actions.map(action => action.right))
     assert.ok(right < 1280 - SWITCHER_INSET)

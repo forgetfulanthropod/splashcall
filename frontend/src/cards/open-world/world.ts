@@ -173,6 +173,12 @@ export type WorldHandle = {
     tumbling: () => string[]
     presented: () => number
     seed: () => number
+    addPickup: (item: string, x: number, z: number) => void
+    addGem: (x: number, z: number, value?: number) => string
+    setEscort: (npcId: string | null) => void
+    noteTalk: (id: string) => void
+    gift: (id: string, reaction?: string) => void
+    help: (id: string, delta: number, text?: string) => void
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -364,6 +370,7 @@ export function mountWorld(
     let relationNow = 0
     let relationAcc = 0
     const owtest = options.owtest === true
+    let escortId: string | null = null
     const projectiles: Bolt[] = []
     const pickups: Pickup[] = []
     const pickupList = Array.isArray(spec.pickups) ? spec.pickups : []
@@ -1197,6 +1204,16 @@ export function mountWorld(
             wishX = enemy.x - pos.x
             wishZ = enemy.z - pos.z
             enemy.goalT = 1
+        } else if (escortId != null && enemy.npcId === escortId) {
+            const follow = 2.3
+            if (dist > follow) {
+                wishX = dx
+                wishZ = dz
+            } else {
+                enemy.goalX = enemy.x
+                enemy.goalZ = enemy.z
+                enemy.yaw = Math.atan2(dx, dz)
+            }
         } else if (enemy === talkEnemy || heldForPlayer(enemy, dist)) {
             enemy.goalX = enemy.x
             enemy.goalZ = enemy.z
@@ -2214,6 +2231,27 @@ export function mountWorld(
         },
         seed(): number {
             return mountedSeed
+        },
+        addPickup(item: string, x: number, z: number): void {
+            if (typeof item !== 'string' || item.length === 0) return
+            spawnPickup(item, x, z)
+        },
+        addGem(x: number, z: number, value?: number): string {
+            const id = 'qg' + gems.length
+            spawnGem({ id, x, z, value: value == null ? 1 : value }, false)
+            return id
+        },
+        setEscort(npcId: string | null): void {
+            escortId = typeof npcId === 'string' && npcId.length > 0 ? npcId : null
+        },
+        noteTalk(id: string): void {
+            relations = applyEvent(relations, spec.npcs || [], { type: 'talk', npcId: id })
+        },
+        gift(id: string, reaction?: string): void {
+            relations = applyEvent(relations, spec.npcs || [], { type: 'gift', npcId: id, reaction: reaction || 'liked' })
+        },
+        help(id: string, delta: number, text?: string): void {
+            relations = applyEvent(relations, spec.npcs || [], { type: 'help', npcId: id, delta, text: text || 'The player helped.' })
         },
         frameTalk(id?: string): boolean {
             let npc: Enemy | null = null

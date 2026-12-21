@@ -501,6 +501,7 @@ function sanitizeWorld(raw) {
     if (typeof source.seed === 'number' && Number.isFinite(source.seed)) world.seed = source.seed >>> 0
     const dressing = sanitizeDressing(source.dressing)
     if (dressing != null) world.dressing = dressing
+    if (Array.isArray(source.quests) && source.quests.length > 0) world.quests = source.quests
     return world
 }
 
@@ -734,6 +735,7 @@ function meadow() {
             { item: 'leaf-cap', x: 3.2, z: 2.4 },
             { item: 'berry', x: 3.5, z: -2.2 },
             { item: 'berry', x: 4.1, z: -1.6 },
+            { item: 'berry', x: 2.8, z: -2.8 },
             { item: 'runner-band', x: 7.1, z: 0.9 },
         ],
     }

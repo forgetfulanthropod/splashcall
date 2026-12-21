@@ -9,7 +9,7 @@ export type DialogueChoice = { label: string, kind: string, ref: string }
 export type DialogueTurn = {
     line: string
     choices: DialogueChoice[]
-    effects: { type?: string, npcId?: string }[]
+    effects: { type?: string, npcId?: string, questId?: string }[]
     topic: string
     turn: number
     closed: boolean
@@ -32,6 +32,15 @@ export type DialogueContext = {
     catchphrase?: string
     pet?: string
     victim?: string
+    offerQuest?: string
+    offerTitle?: string
+    offerQuestB?: string
+    offerTitleB?: string
+    offerLine?: string
+    turnInQuest?: string
+    turnInTitle?: string
+    giveQuest?: string
+    giveItem?: string
 }
 
 export function acceptable(line: string): boolean
