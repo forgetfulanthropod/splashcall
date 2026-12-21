@@ -1111,7 +1111,7 @@ export default function OpenWorld(): JSX.Element {
         // The seeded world is playable before the creator answers. A 403 keeps it.
         const preview = generateWorld(trimmed)
         setPlayingLocal(true)
-        setBanner('Offline world ready · AI details arriving…')
+        setBanner('Practice world. The creator is offline.')
         offlineNoticeShown.current = false
         aiLive.current = false
         talkPrefetch.current = {}

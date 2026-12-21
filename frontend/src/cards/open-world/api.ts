@@ -114,7 +114,10 @@ export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
     remember({ flag: localAiFlag(), source: 'offline', lastError: '' })
     const seed = typeof offline.seed === 'number' ? offline.seed : 1
     if (localAiFlag()) {
-        const cached = await readCachedLayer(seed)
+        const cached = await Promise.race([
+            readCachedLayer(seed),
+            new Promise<null>(resolve => window.setTimeout(() => resolve(null), 400)),
+        ])
         if (cached != null && typeof cached === 'object') {
             const packed = cached as { layer?: unknown, art?: unknown }
             const layer = asLayer(packed.layer != null ? packed.layer : cached)
