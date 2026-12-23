@@ -115,7 +115,7 @@ export default function OpenWorld(): JSX.Element {
     const camPointer = useRef<number>(null)
     const lastPointer = useRef({ x: 0, y: 0 })
     const [ready, setReady] = useState(false)
-    const [hint, setHint] = useState(true)
+    const [hint, setHint] = useState(false)
     const [hpHold, setHpHold] = useState(false)
     const [noteFlash, setNoteFlash] = useState(false)
     const [session, setSession] = useState<Session>(() => ({
@@ -140,7 +140,7 @@ export default function OpenWorld(): JSX.Element {
     const [biomesOpen, setBiomesOpen] = useState(false)
     const [worldOpen, setWorldOpen] = useState(false)
     const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
-    const [playingLocal, setPlayingLocal] = useState(false)
+    const [playingLocal, setPlayingLocal] = useState(true)
     const [toast, setToast] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
     const [plates, setPlates] = useState<{ id: string, name: string, tag: string, x: number, y: number }[]>([])
@@ -1082,7 +1082,7 @@ export default function OpenWorld(): JSX.Element {
     }
 
     function openPractice(spec: WorldSpec): void {
-        setPlayingLocal(false)
+        setPlayingLocal(true)
         setBanner(null)
         setToast('Practice world. It works with no server.')
         showWorld(withCurrency(spec), null, null, null, null, null)
@@ -1315,6 +1315,11 @@ export default function OpenWorld(): JSX.Element {
                         ? { kind: 'toast' as const, text: 'You respawned. Everyone calms down.' }
                         : null
     const questCount = questRows.filter(row => row.state === 'active' || row.state === 'ready' || row.state === 'available').length
+    const bannerText = banner == null ? '' : banner.toLowerCase()
+    const showOffline = playingLocal
+        || bannerText.indexOf('offline') >= 0
+        || bannerText.indexOf('credits') >= 0
+        || bannerText.indexOf('no server') >= 0
 
     return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={wallet.gems} data-bag-count={bagCount}
         onPointerDown={onPointerDown}
@@ -1327,43 +1332,47 @@ export default function OpenWorld(): JSX.Element {
         {!ready && <Loading>Opening {session.spec.name}…</Loading>}
         <Hud data-control="hud">
             <SrOnly data-place={session.spec.name}>{session.spec.name}</SrOnly>
-            <TopStrip data-game-ui data-top-strip>
-                <IconBtn
-                    type="button"
-                    data-control="world"
-                    data-world-menu-toggle
-                    aria-label="World menu"
-                    aria-expanded={worldOpen}
-                    title="World"
-                    onPointerDown={stopHud}
-                    onClick={() => setWorldOpen(open => !open)}
-                >☰</IconBtn>
-                <WalletChip data-wallet>
-                    <span aria-hidden="true">◆</span>
-                    {' ' + wallet.gems}
-                </WalletChip>
-                <IconBtn
-                    type="button"
-                    data-control="bag"
-                    aria-label="Bag"
-                    title="Bag"
-                    onPointerDown={stopHud}
-                    onClick={() => setBagOpen(open => !open)}
-                >
-                    <BagIcon />
-                    {bagCount > 0 && <DotBadge>{bagCount}</DotBadge>}
-                </IconBtn>
-                <IconBtn
-                    type="button"
-                    data-control="quests"
-                    aria-label="Quests"
-                    title="Quests"
-                    onPointerDown={stopHud}
-                    onClick={() => { setJournalOpen(true); setJournalTab(touch ? 'active' : 'quests') }}
-                >
-                    <QuestIcon />
-                    {questCount > 0 && <DotBadge>{questCount}</DotBadge>}
-                </IconBtn>
+            <TopStrip data-top-strip>
+                <CornerPill data-game-ui>
+                    <IconBtn
+                        type="button"
+                        data-control="world"
+                        data-world-menu-toggle
+                        aria-label="World menu"
+                        aria-expanded={worldOpen}
+                        title="World"
+                        onPointerDown={stopHud}
+                        onClick={() => setWorldOpen(open => !open)}
+                    >☰</IconBtn>
+                </CornerPill>
+                <CornerPill data-game-ui>
+                    <WalletChip data-wallet>
+                        <span aria-hidden="true">◆</span>
+                        {' ' + wallet.gems}
+                    </WalletChip>
+                    <IconBtn
+                        type="button"
+                        data-control="bag"
+                        aria-label="Bag"
+                        title="Bag"
+                        onPointerDown={stopHud}
+                        onClick={() => setBagOpen(open => !open)}
+                    >
+                        <BagIcon />
+                        {bagCount > 0 && <DotBadge>{bagCount}</DotBadge>}
+                    </IconBtn>
+                    <IconBtn
+                        type="button"
+                        data-control="quests"
+                        aria-label="Quests"
+                        title="Quests"
+                        onPointerDown={stopHud}
+                        onClick={() => { setJournalOpen(true); setJournalTab(touch ? 'active' : 'quests') }}
+                    >
+                        <QuestIcon />
+                        {questCount > 0 && <DotBadge>{questCount}</DotBadge>}
+                    </IconBtn>
+                </CornerPill>
             </TopStrip>
             {worldOpen && <WorldDrawer data-control="world-menu" data-game-ui>
                 <Prompt onSubmit={onImagine}>
@@ -1400,7 +1409,7 @@ export default function OpenWorld(): JSX.Element {
                     <Chip type="button" data-control="save" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
                     <Chip type="button" data-control="saves" onPointerDown={stopHud} onClick={toggleSaves}>Saves</Chip>
                 </DrawerRow>
-                {(playingLocal || (banner != null && (banner.toLowerCase().indexOf('offline') >= 0 || banner.toLowerCase().indexOf('credits') >= 0))) &&
+                {showOffline &&
                     <OfflineLine data-offline-indicator>
                         <OfflineDot />
                         Offline
@@ -1421,19 +1430,17 @@ export default function OpenWorld(): JSX.Element {
                 onLoad={onLoad}
                 onDelete={onDelete}
             />}
-            <HealthRow
-                $show={hpVisible}
-                data-game-hp={health}
-                data-game-max-hp={maxHealth}
-                aria-hidden={!hpVisible}
-            >
+            <SrOnly data-game-hp={health} data-game-max-hp={maxHealth}>
+                {'Health ' + health + ' of ' + maxHealth}
+            </SrOnly>
+            {hpVisible && <HealthRow>
                 <HealthTrack aria-label={`Health ${health}`}>
                     <HealthFill
                         $tone={health / Math.max(1, maxHealth) > 0.5 ? 'ok' : health / Math.max(1, maxHealth) > 0.25 ? 'mid' : 'low'}
                         style={{ width: `${Math.max(0, Math.round(health / Math.max(1, maxHealth) * 100))}%` }}
                     />
                 </HealthTrack>
-            </HealthRow>
+            </HealthRow>}
             <SrOnly
                 data-game-mood
                 data-game-attack={totals.attack}
@@ -2547,9 +2554,25 @@ const TopStrip = styled.div`
     height: ${TOP_STRIP}px;
     box-sizing: border-box;
     display: flex;
+    justify-content: space-between;
     align-items: center;
-    gap: 8px;
-    padding: 0 8px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    pointer-events: none;
+    color: #f4efe4;
+`
+
+const CornerPill = styled.div`
+    width: fit-content;
+    height: ${TOP_STRIP}px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
     border-radius: 999px;
     background: ${glass};
     border: ${glassBorder};
@@ -2579,7 +2602,7 @@ const IconBtn = styled.button`
 `
 
 const WalletChip = styled.div`
-    margin-left: auto;
+    margin-left: 0;
     color: #f3e2b3;
     font-size: 13px;
     font-weight: 700;
@@ -2718,15 +2741,13 @@ const Chip = styled.button`
     }
 `
 
-const HealthRow = styled.div<{ $show: boolean }>`
+const HealthRow = styled.div`
     position: absolute;
     top: 94px;
     left: 12px;
     width: ${HP_WIDTH}px;
     height: ${HP_HEIGHT}px;
     pointer-events: none;
-    opacity: ${p => p.$show ? 1 : 0};
-    transition: opacity 220ms ease;
 `
 
 const HealthTrack = styled.div`
@@ -2959,18 +2980,22 @@ const BarkBubble = styled.div`
     position: absolute;
     z-index: 4;
     transform: translate(-50%, -120%);
-    min-width: 140px;
-    max-width: min(260px, 68vw);
-    padding: 8px 12px;
+    box-sizing: border-box;
+    min-width: 110px;
+    max-width: 220px;
+    padding: 4px 9px;
     border-radius: 14px;
     background: rgba(255, 251, 242, 0.90);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     color: #26211c;
-    font-size: 13px;
-    line-height: 1.35;
+    font-size: 11px;
+    line-height: 1.25;
     pointer-events: none;
     box-shadow: 0 6px 16px rgba(20, 40, 24, 0.16);
+    @media (max-width: 600px) {
+        max-width: 170px;
+    }
 `
 
 const Stick = styled.div`
@@ -3157,11 +3182,12 @@ const TrackerBox = styled.button`
     z-index: 6;
     box-sizing: border-box;
     text-align: left;
-    padding: 0 10px;
-    border-radius: 999px;
-    border: ${glassBorder};
-    background: ${glass};
-    backdrop-filter: blur(8px);
+    padding: 0 2px;
+    border-radius: 0;
+    border: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     color: #f4efe4;
     font: inherit;
     pointer-events: auto;
@@ -3175,6 +3201,8 @@ const TrackerTitle = styled.div`
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    pointer-events: auto;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 8px rgba(0, 0, 0, 0.5);
 `
 
 const LogSheet = styled.div`
