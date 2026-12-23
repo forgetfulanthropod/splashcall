@@ -247,12 +247,35 @@ const FRAG_PAINT = [
     '}',
     'float owNy = clamp(vOwNormal.y, 0.0, 1.0);',
     'float owCliff = 1.0 - smoothstep(0.42, 0.78, owNy);',
+    'float owStrata = 1.0 - smoothstep(0.65, 0.88, owNy);',
     'float owMid = smoothstep(0.52, 0.78, owNy) * (1.0 - smoothstep(0.80, 0.96, owNy));',
-    'float owBand = 0.5 + 0.5 * sin(vOwWorld.y * 7.5 + owMacro * 3.0);',
+    'float owUndul = sin(vOwWorld.x * 0.07 + vOwWorld.z * 0.05) * 0.38 + owMacro * 0.22;',
+    'float owLayer = vOwWorld.y * 3.6 + owUndul;',
+    'float owBand = 0.5 + 0.5 * sin(owLayer);',
+    'float owBand2 = 0.5 + 0.5 * sin(owLayer * 0.52 + 1.7);',
+    'vec3 owWarm = mix(uRock, uDirt, 0.42);',
+    'vec3 owCool = mix(uRock, uSlope, 0.38);',
+    'vec3 owSediment = mix(owCool, owWarm, owBand);',
+    'owSediment = mix(owSediment, mix(uDirt, uRock, owBand2), 0.28);',
+    'float owFract = abs(sin(vOwWorld.x * 0.55 + owFine * 3.0) * cos(vOwWorld.z * 0.48 - owBrush * 2.4));',
+    'float owCrack = smoothstep(0.86, 0.97, owFract) * owStrata;',
+    'owSediment *= mix(1.0, 0.72, owCrack);',
+    'float owCrev = smoothstep(0.55, 0.92, 1.0 - owNy) * (0.35 + 0.65 * owCrack);',
+    'owSediment *= mix(1.0, 0.78, owCrev * 0.55);',
     'vec3 owRock = mix(uRock, uDirt, owBand * 0.35);',
     'owPaint = mix(owPaint, uDirt, owMid * 0.62);',
-    'owPaint = mix(owPaint, owRock, owCliff * 0.82);',
-    'owPaint = mix(owPaint, uSlope, (1.0 - owNy) * 0.18);',
+    'owPaint = mix(owPaint, owRock, owCliff * 0.55);',
+    'owPaint = mix(owPaint, owSediment, owStrata * 0.88);',
+    'owPaint = mix(owPaint, uSlope, (1.0 - owNy) * 0.12);',
+    'if (uKind > 1.5 && uKind < 2.5) {',
+    '  vec3 owBasalt = mix(vec3(0.337, 0.290, 0.302), vec3(0.431, 0.353, 0.333), owBand);',
+    '  owBasalt = mix(owBasalt, vec3(0.431, 0.353, 0.333), owNy * 0.35);',
+    '  owPaint = mix(owPaint, owBasalt, owStrata * 0.72 + owCliff * 0.28);',
+    '  float owMagma = owCrack * owStrata;',
+    '  owPaint = mix(owPaint, vec3(1.0, 0.431, 0.149), owMagma * 0.78);',
+    '  float owRim = pow(1.0 - owNy, 1.6) * 0.22;',
+    '  owPaint += vec3(0.42, 0.22, 0.12) * owRim;',
+    '}',
     'float owHollow = smoothstep(0.55, -0.15, vOwWorld.y);',
     'owPaint *= mix(vec3(1.0), vec3(0.78, 0.84, 0.90), owHollow * 0.28);',
     'float owCrest = smoothstep(0.35, 1.15, vOwWorld.y);',
@@ -358,7 +381,7 @@ export function applyTerrainArt(
         )
         mat.userData.owShader = shader
     }
-    mat.customProgramCacheKey = () => 'ow-terrain-paint-v6'
+    mat.customProgramCacheKey = () => 'ow-terrain-paint-v7'
     mat.needsUpdate = true
 }
 
