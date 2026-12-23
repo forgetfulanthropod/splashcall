@@ -35,7 +35,7 @@ import { applyTerrainArt, updateTerrainArt } from './terrain-art'
 import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle } from './architecture'
 import { spawnFoliage } from './foliage'
 import { spawnWildlife, styleGemMesh, WildlifeHandle } from './wildlife'
-import { ensureDust, findTraveler, makeTraveler, poseTraveler, puffDust, tickDust } from './traveler'
+import { disposeDust, ensureDust, findTraveler, makeTraveler, poseTraveler, puffDust, tickDust } from './traveler'
 import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
 import { calmAll, homeMood, nearestStrike, NpcState, stepNpc, strikeReport, STRIKE_REACH, strikeDamage } from './game'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
@@ -1250,6 +1250,12 @@ export function mountWorld(
                 const tip = Math.min(Math.PI / 2, fall * (Math.PI / 2 + 0.08))
                 enemy.root.rotation.order = 'YXZ'
                 enemy.root.rotation.set(tip, enemy.yaw, Math.min(0.42, fall * 0.48))
+                const fallenRig = findTraveler(enemy.root)
+                if (fallenRig != null) poseTraveler(fallenRig, 'idle', 0, 0, 0)
+                if (enemy.weapon != null) {
+                    enemy.weapon.visible = true
+                    enemy.weapon.rotation.set(-Math.PI / 2, 0, 0)
+                }
                 enemy.root.scale.set(enemy.scale, enemy.scale, enemy.scale)
                 const ground = heightAt(enemy.x, enemy.z)
                 let drawX = enemy.x
@@ -1570,6 +1576,10 @@ export function mountWorld(
         enemy.root.rotation.set(0, enemy.yaw, 0)
         enemy.root.scale.setScalar(enemy.scale)
         enemy.bar.visible = true
+        if (enemy.weapon != null) {
+            enemy.weapon.visible = true
+            enemy.weapon.rotation.set(0, 0, 0)
+        }
         if (enemy.stars != null) enemy.stars.visible = false
         paintBar(enemy, 1)
     }
@@ -1591,6 +1601,10 @@ export function mountWorld(
         enemy.dropped = false
         enemy.root.rotation.x = 0
         enemy.root.visible = true
+        if (enemy.weapon != null) {
+            enemy.weapon.visible = true
+            enemy.weapon.rotation.set(0, 0, 0)
+        }
     }
 
     function enemyCanStand(x: number, z: number): boolean {
@@ -2253,6 +2267,7 @@ export function mountWorld(
             disposed = true
             cancelAnimationFrame(raf)
             observer.disconnect()
+            disposeDust()
             const leftover = scene
             // Free the old meshes after the replacement world has a frame.
             // Doing it inline was stalling the first paint of the new place.

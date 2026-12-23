@@ -530,6 +530,18 @@ export function puffDust(x: number, y: number, z: number): void {
     }
 }
 
+export function disposeDust(): void {
+    for (let i = 0; i < dustPool.length; i++) {
+        const mesh = dustPool[i].mesh
+        if (mesh.parent != null) mesh.parent.remove(mesh)
+        mesh.geometry.dispose()
+        const mat = mesh.material
+        if (!Array.isArray(mat)) mat.dispose()
+    }
+    dustPool.length = 0
+    dustReady = false
+}
+
 export function tickDust(dt: number): void {
     for (let i = 0; i < dustPool.length; i++) {
         const puff = dustPool[i]
