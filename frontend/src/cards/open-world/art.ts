@@ -278,14 +278,21 @@ export function buildBiomePixels(spec: WorldSpec, seed: number): Uint8Array {
                     b = mixByte(b, 107, 0.1)
                 }
             } else if (kind === 'ember') {
-                r = mixByte(rock[0], low[0], n)
-                g = mixByte(rock[1], low[1], n * 0.85)
-                b = mixByte(rock[2], low[2], n * 0.8)
+                r = mixByte(rock[0], 68, n * 0.55)
+                g = mixByte(rock[1], 61, n * 0.5)
+                b = mixByte(rock[2], 68, n * 0.55)
+                r = mixByte(r, 52, 0.28)
+                g = mixByte(g, 46, 0.28)
+                b = mixByte(b, 56, 0.28)
                 const crack = Math.abs(Math.sin(x * 0.11 + n * 4.0) * Math.cos(y * 0.1 - n2 * 3.4))
                 if (crack > 0.9) {
-                    r = mixByte(r, 240, 0.55)
-                    g = mixByte(g, 91, 0.42)
+                    r = mixByte(r, 240, 0.62)
+                    g = mixByte(g, 110, 0.48)
                     b = mixByte(b, 36, 0.28)
+                } else if (n2 > 0.86) {
+                    r = mixByte(r, 240, 0.22)
+                    g = mixByte(g, 138, 0.16)
+                    b = mixByte(b, 48, 0.1)
                 }
             } else if (kind === 'frost') {
                 r = mixByte(r, 230, 0.28 + n * 0.16)
@@ -321,6 +328,10 @@ export function buildBiomePixels(spec: WorldSpec, seed: number): Uint8Array {
             pixels[i] = mixByte(pixels[i], 179, 0.22)
             pixels[i + 1] = mixByte(pixels[i + 1], 203, 0.22)
             pixels[i + 2] = mixByte(pixels[i + 2], 224, 0.28)
+        } else if (kind === 'ember') {
+            pixels[i] = mixByte(pixels[i], 240, 0.28)
+            pixels[i + 1] = mixByte(pixels[i + 1], 120, 0.18)
+            pixels[i + 2] = mixByte(pixels[i + 2], 42, 0.1)
         }
     }
     return pixels
@@ -573,9 +584,9 @@ function makeCumulusClouds(kind: BiomeKind, seed: number): THREE.InstancedMesh {
     const lookZ = -Math.cos(0.62)
     for (let i = 0; i < count; i++) {
         if (i < 4) {
-            const spread = (i - 1.5) * 18
-            dummy.position.set(lookX * (58 + i * 10) + lookZ * spread, 16.5 + i * 1.4, lookZ * (58 + i * 10) - lookX * spread)
-            dummy.scale.set(14 + i * 1.4, 8.2 + i * 0.5, 12.5 + i)
+            const spread = (i < 2 ? -1 : 1) * (26 + i * 5)
+            dummy.position.set(lookX * (62 + i * 9) + lookZ * spread, 15.2 + i * 1.1, lookZ * (62 + i * 9) - lookX * spread)
+            dummy.scale.set(13 + i * 1.2, 7.4 + i * 0.4, 11.5 + i)
         } else {
             const ang = rand() * Math.PI * 2
             const rad = 82 + rand() * 150
@@ -654,7 +665,7 @@ export function makeGroundLife(
         dummy.scale.set(1.15 + rand() * 0.7, 0.72 + rand() * 0.45, 1.15 + rand() * 0.7)
         dummy.updateMatrix()
         grass.setMatrixAt(placed, dummy.matrix)
-        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#c89b62' : kind === 'ember' ? '#b66e3e' : kind === 'frost' ? '#d9e6f0' : spec.palette.high)
+        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#c89b62' : kind === 'ember' ? '#4a403c' : kind === 'frost' ? '#d9e6f0' : spec.palette.high)
         tint.offsetHSL((rand() - 0.5) * 0.08, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.1)
         tint.convertSRGBToLinear()
         grass.setColorAt(placed, tint)
@@ -845,7 +856,7 @@ export function makeBiomeAccents(
 }
 
 export function foliageTintFor(kind: BiomeKind, fallback: string): string {
-    if (kind === 'frost') return '#4d8c7f'
+    if (kind === 'frost') return '#2f5a52'
     if (kind === 'ember') return '#855a3d'
     if (kind === 'dunes' || kind === 'bazaar') return '#7d8a52'
     if (kind === 'beach') return '#7a9454'
@@ -856,8 +867,8 @@ export function applyFoliageLook(mat: THREE.MeshStandardMaterial, foliageHex: st
     mat.color.set(0xffffff)
     mat.roughness = 0.82
     if (foliageHex === '#4d8c7f' || foliageHex === '#2f5a52') {
-        mat.emissive.copy(lin('#3a6b65'))
-        mat.emissiveIntensity = 0.06
+        mat.emissive.copy(lin('#1f3f3a'))
+        mat.emissiveIntensity = 0.08
     }
     if (!wind) return
     mat.onBeforeCompile = (shader) => {
@@ -1007,7 +1018,7 @@ export function lightingFor(kind: BiomeKind): {
     sunElev: number
 } {
     if (kind === 'ember') {
-        return { sun: '#e8c8b4', sunIntensity: 1.08, hemiSky: '#6a4a62', hemiGround: '#3a3442', hemiIntensity: 0.88, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 18 }
+        return { sun: '#d8c0b4', sunIntensity: 0.98, hemiSky: '#4a3a4e', hemiGround: '#2a242c', hemiIntensity: 0.78, ambient: 0.22, fogNear: 55, fogFar: 160, sunElev: 16 }
     }
     if (kind === 'beach') {
         return { sun: '#fff1cf', sunIntensity: 1.24, hemiSky: '#7dbcd6', hemiGround: '#5b87a8', hemiIntensity: 0.9, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 36 }

@@ -74,9 +74,9 @@ export function canopyTreeGeometry(kind: BiomeKind): THREE.BufferGeometry {
     limb2.translate(-0.24, 2.28, -0.06)
     parts.push(paint(limb2, trunkHex))
     if (kind === 'frost') {
-        parts.push(paint(coneAt(0, 1.5, 0, 1.15, 1.3), '#5ea394'))
-        parts.push(paint(coneAt(0, 2.25, 0, 0.9, 1.15), '#6aada0'))
-        parts.push(paint(coneAt(0, 2.95, 0, 0.62, 0.95), '#74b5a8'))
+        parts.push(paint(coneAt(0, 1.5, 0, 1.15, 1.3), '#2f5a52'))
+        parts.push(paint(coneAt(0, 2.25, 0, 0.9, 1.15), '#284d46'))
+        parts.push(paint(coneAt(0, 2.95, 0, 0.62, 0.95), '#38695f'))
         parts.push(paint(coneAt(0, 3.18, 0, 0.42, 0.28), '#d9e6f0'))
         parts.push(paint(coneAt(0, 3.45, 0, 0.38, 0.55), '#d9e6f0'))
     } else if (kind === 'ember') {
@@ -176,9 +176,11 @@ function clearFrostSpawnEdge(x: number, z: number): { x: number, z: number } {
     const along = x * lookX + z * lookZ
     const side = x * rightX + z * rightZ
     const dist = Math.hypot(x, z)
-    if (dist < 16 && along > -8 && along < 14 && side > 0.15) {
-        const push = 10.5
-        return { x: x + rightX * push + lookX * 3.4, z: z + rightZ * push + lookZ * 3.4 }
+    const inWideFrustum = dist < 32 && along > -14 && along < 26 && side > -2.4 && side < 18
+    const topRight = dist < 36 && along > -6 && along < 28 && side > 1.1
+    if (inWideFrustum || topRight) {
+        const push = 18.5
+        return { x: x + rightX * push + lookX * 5.2, z: z + rightZ * push + lookZ * 5.2 }
     }
     return { x, z }
 }
@@ -208,7 +210,7 @@ function windLook(mat: THREE.MeshStandardMaterial): void {
 function grassTint(kind: BiomeKind, high: string): string {
     if (kind === 'beach') return '#7a9454'
     if (kind === 'dunes' || kind === 'bazaar') return '#c89b62'
-    if (kind === 'ember') return '#b66e3e'
+    if (kind === 'ember') return '#4a403c'
     if (kind === 'frost') return '#d9e6f0'
     return high || '#99ae52'
 }
@@ -297,6 +299,77 @@ export function makeGroundCover(
     return out
 }
 
+function pathEdgeTint(kind: BiomeKind): string {
+    if (kind === 'beach') return '#b9b19e'
+    if (kind === 'dunes' || kind === 'bazaar') return '#a86448'
+    if (kind === 'ember') return '#3a3442'
+    if (kind === 'frost') return '#8aa0b4'
+    return '#6a6458'
+}
+
+function makePathEdgeDress(
+    spec: WorldSpec,
+    heightAt: HeightAt,
+    waterMarks: LandmarkSpot[],
+    biome: BiomeKind
+): THREE.InstancedMesh | null {
+    if (biome === 'meadow' || biome === 'village') return null
+    const paths = Array.isArray(spec.paths) ? spec.paths : []
+    if (paths.length === 0) return null
+    const count = biome === 'frost' ? 36 : 42
+    const mat = new THREE.MeshStandardMaterial({
+        color: lin(pathEdgeTint(biome)),
+        roughness: 0.9,
+        metalness: 0.02,
+    })
+    const mesh = new THREE.InstancedMesh(boulderGeometry(), mat, count)
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.frustumCulled = false
+    mesh.name = 'path-edge-dress'
+    const dummy = new THREE.Object3D()
+    const rand = mulberry32(((spec.seed || 1) ^ 0x51ed) >>> 0)
+    let placed = 0
+    for (let p = 0; p < paths.length && placed < count; p++) {
+        const points = paths[p] != null && Array.isArray(paths[p].points) ? paths[p].points : []
+        for (let i = 1; i < points.length && placed < count; i++) {
+            const a = points[i - 1]
+            const b = points[i]
+            if (a == null || b == null) continue
+            const dx = b.x - a.x
+            const dz = b.z - a.z
+            const len = Math.hypot(dx, dz)
+            if (len < 1.2) continue
+            const steps = Math.max(1, Math.floor(len / 5.5))
+            for (let s = 0; s < steps && placed < count; s++) {
+                const t = (s + 0.35) / steps
+                const side = (placed % 2 === 0 ? 1 : -1) * (2.55 + rand() * 0.7)
+                const nx = -dz / len
+                const nz = dx / len
+                const x = a.x + dx * t + nx * side
+                const z = a.z + dz * t + nz * side
+                if (Math.hypot(x, z) < 7.5) continue
+                if (inWater(x, z, waterMarks, 0.4)) continue
+                dummy.position.set(x, heightAt(x, z), z)
+                dummy.rotation.set(0, rand() * Math.PI * 2, 0)
+                const tall = biome === 'frost' ? 0.72 + rand() * 0.35 : 0.55 + rand() * 0.4
+                dummy.scale.set(0.7 + rand() * 0.35, tall, 0.7 + rand() * 0.3)
+                dummy.updateMatrix()
+                mesh.setMatrixAt(placed, dummy.matrix)
+                placed += 1
+            }
+        }
+    }
+    mesh.count = placed
+    mesh.instanceMatrix.needsUpdate = true
+    if (placed === 0) {
+        mesh.geometry.dispose()
+        mat.dispose()
+        return null
+    }
+    return mesh
+}
+
 export function spawnFoliage(
     scene: THREE.Scene,
     spec: WorldSpec,
@@ -329,8 +402,11 @@ export function spawnFoliage(
         roughness: 0.86,
         metalness: 0,
         color: 0xffffff,
-        emissive: biome === 'frost' ? lin('#3d7a70') : new THREE.Color(0x000000),
-        emissiveIntensity: biome === 'frost' ? 0.18 : 0,
+        emissive: biome === 'frost' ? lin('#1f3f3a') : new THREE.Color(0x000000),
+        emissiveIntensity: biome === 'frost' ? 0.08 : 0,
+        transparent: false,
+        depthWrite: true,
+        opacity: 1,
     })
     windLook(treeMat)
     windMats.push(treeMat)
@@ -339,6 +415,7 @@ export function spawnFoliage(
     treeMesh.castShadow = false
     treeMesh.receiveShadow = true
     treeMesh.frustumCulled = false
+    treeMesh.renderOrder = 0
     treeMesh.name = 'foliage-trees'
     treeMesh.userData.occluder = 'canopy'
     treeMesh.userData.fadeKind = 'tree'
@@ -361,7 +438,7 @@ export function spawnFoliage(
             x: placed.x,
             y: heightAt(placed.x, placed.z) + height * 0.62,
             z: placed.z,
-            radius: Math.max(0.7, height * 0.28),
+            radius: Math.max(0.62, height * 0.24),
         })
         const id = 'tree#' + i
         fadeGroups.set(id, [{ mesh: treeMesh, index: i }])
@@ -407,6 +484,9 @@ export function spawnFoliage(
         scene.add(rockMesh)
         occluders.push(rockMesh)
     }
+
+    const edge = makePathEdgeDress(spec, heightAt, waterMarks, biome)
+    if (edge != null) scene.add(edge)
 
     return {
         occluders,
