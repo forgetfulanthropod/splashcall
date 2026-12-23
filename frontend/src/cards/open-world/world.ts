@@ -603,7 +603,8 @@ export function mountWorld(
             vy = 0
         }
 
-        localRoot.position.set(pos.x, pos.y, pos.z)
+        const wading = inWater(pos.x, pos.z, waterMarks, 0)
+        localRoot.position.set(pos.x, pos.y - (wading && grounded ? 0.12 : 0), pos.z)
         localRoot.rotation.y = facing
 
         if (justJumped && localClips != null) {
@@ -1003,6 +1004,23 @@ export function mountWorld(
         mat.depthWrite = false
         mat.opacity = fadeOpacity(true, 4)
         mat.alphaTest = 0
+        mat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <dithering_fragment>',
+                [
+                    'float owBx = mod(floor(gl_FragCoord.x), 4.0);',
+                    'float owBy = mod(floor(gl_FragCoord.y), 4.0);',
+                    'float owBayer = 0.0;',
+                    'if (owBy < 1.0) { owBayer = owBx < 1.0 ? 0.0 : owBx < 2.0 ? 8.0 : owBx < 3.0 ? 2.0 : 10.0; }',
+                    'else if (owBy < 2.0) { owBayer = owBx < 1.0 ? 12.0 : owBx < 2.0 ? 4.0 : owBx < 3.0 ? 14.0 : 6.0; }',
+                    'else if (owBy < 3.0) { owBayer = owBx < 1.0 ? 3.0 : owBx < 2.0 ? 11.0 : owBx < 3.0 ? 1.0 : 9.0; }',
+                    'else { owBayer = owBx < 1.0 ? 15.0 : owBx < 2.0 ? 7.0 : owBx < 3.0 ? 13.0 : 5.0; }',
+                    'if ((owBayer + 0.5) / 16.0 > opacity) discard;',
+                    '#include <dithering_fragment>',
+                ].join('\n')
+            )
+        }
+        mat.customProgramCacheKey = () => 'ow-occluder-dither'
         mat.needsUpdate = true
         const clone = new THREE.Mesh(mesh.geometry, mat)
         clone.name = 'occluder-fade'
@@ -1356,9 +1374,10 @@ export function mountWorld(
         const y = heightAt(enemy.x, enemy.z)
         const bob = !reduceMotion && enemy.model === 'procedural' ? Math.sin(clock.elapsedTime * 3 + index) * 0.06 : 0
         const lunge = enemy.windup > 0 ? Math.sin((0.42 - enemy.windup) / 0.42 * Math.PI) * 0.12 : 0
+        const dip = inWater(enemy.x, enemy.z, waterMarks, 0) ? 0.12 : 0
         enemy.root.position.set(
             enemy.x + Math.sin(enemy.yaw) * lunge,
-            y + bob,
+            y + bob - dip,
             enemy.z + Math.cos(enemy.yaw) * lunge
         )
         enemy.root.rotation.order = 'XYZ'

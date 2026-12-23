@@ -92,16 +92,19 @@ function pitchedRoof(parts: THREE.BufferGeometry[], x: number, y: number, z: num
 }
 
 function well(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number): void {
-    stoneRing(parts, x, y, z, 0.72, '#8c897e')
-    parts.push(cyl(0.62, 0.66, 0.42, '#7a756c', x, y, z, 12))
-    parts.push(cyl(0.08, 0.09, 1.35, '#6b4a2e', x - 0.7, y, z, 6))
-    parts.push(cyl(0.08, 0.09, 1.35, '#6b4a2e', x + 0.7, y, z, 6))
-    parts.push(box(1.7, 0.08, 0.1, '#5a3d28', x, y + 1.28, z))
-    pitchedRoof(parts, x, y + 1.32, z, 1.9, 1.5, '#8a5a32')
-    parts.push(cyl(0.07, 0.07, 0.22, '#c4a07a', x, y + 1.18, z, 8))
-    parts.push(cyl(0.012, 0.012, 0.55, '#d7c4a2', x, y + 0.62, z, 5))
-    parts.push(cyl(0.09, 0.08, 0.12, '#6b4a2e', x, y + 0.52, z, 7))
-    glow.push(sph(0.08, '#ffe27a', x, y + 1.22, z + 0.55))
+    stoneRing(parts, x, y, z, 0.78, '#8c897e')
+    stoneRing(parts, x, y + 0.22, z, 0.74, '#7a756c')
+    parts.push(cyl(0.58, 0.64, 0.5, '#6a645c', x, y, z, 12))
+    parts.push(cyl(0.5, 0.5, 0.04, '#1a3040', x, y + 0.18, z, 12))
+    parts.push(cyl(0.08, 0.1, 1.55, '#6b4a2e', x - 0.78, y, z, 6))
+    parts.push(cyl(0.08, 0.1, 1.55, '#6b4a2e', x + 0.78, y, z, 6))
+    parts.push(box(1.85, 0.09, 0.12, '#5a3d28', x, y + 1.48, z))
+    pitchedRoof(parts, x, y + 1.52, z, 2.15, 1.7, '#8a5a32')
+    parts.push(cyl(0.08, 0.08, 0.28, '#c4a07a', x, y + 1.34, z, 8))
+    parts.push(box(0.22, 0.05, 0.05, '#8a684c', x + 0.16, y + 1.42, z))
+    parts.push(cyl(0.014, 0.014, 0.72, '#d7c4a2', x, y + 0.62, z, 5))
+    parts.push(cyl(0.1, 0.09, 0.14, '#6b4a2e', x, y + 0.5, z, 7))
+    glow.push(sph(0.08, '#ffe27a', x, y + 1.28, z + 0.62))
 }
 
 function cottage(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, plaster: string, roof: string): void {
@@ -246,14 +249,18 @@ function stall(parts: THREE.BufferGeometry[], x: number, y: number, z: number, a
 }
 
 function pondDress(parts: THREE.BufferGeometry[], x: number, y: number, z: number, r: number): void {
-    for (let i = 0; i < 9; i++) {
-        const ang = i * 0.7 + 0.2
-        const rad = r * (0.92 + (i % 3) * 0.06)
+    for (let i = 0; i < 11; i++) {
+        const ang = i * 0.62 + 0.15
+        const rad = r * (0.9 + (i % 3) * 0.07)
         const px = x + Math.cos(ang) * rad
         const pz = z + Math.sin(ang) * rad
-        parts.push(sph(0.18 + (i % 3) * 0.05, i % 2 === 0 ? '#5a6844' : '#7a756c', px, y + 0.08, pz, 0.55))
-        parts.push(cyl(0.015, 0.02, 0.55 + (i % 3) * 0.12, '#6e8b45', px + 0.12, y, pz - 0.08, 5))
-        parts.push(sph(0.05, '#c4a15a', px + 0.12, y + 0.58, pz - 0.08, 1.4))
+        parts.push(sph(0.16 + (i % 3) * 0.05, i % 2 === 0 ? '#5a6844' : '#7a756c', px, y + 0.06, pz, 0.5))
+        parts.push(cyl(0.015, 0.02, 0.5 + (i % 3) * 0.1, '#6e8b45', px + 0.12, y - 0.02, pz - 0.08, 5))
+        parts.push(sph(0.045, '#c4a15a', px + 0.12, y + 0.5, pz - 0.08, 1.3))
+    }
+    for (let s = 0; s < 4; s++) {
+        const ang = 0.4 + s * 0.55
+        parts.push(sph(0.16, '#8c897e', x + Math.cos(ang) * r * 0.42, y - 0.02, z + Math.sin(ang) * r * 0.42, 0.35))
     }
 }
 
@@ -300,7 +307,7 @@ export function spawnArchitecture(
         const r = Math.max(1.5, mark.r)
         if (mark.kind === 'pond' || mark.kind === 'dock') {
             const lava = biome === 'ember'
-            const water = makeWaterSurface(r * 0.92, lava, y + 0.05, mark.x, mark.z, biome)
+            const water = makeWaterSurface(r * 0.9, lava, y + 0.06, mark.x, mark.z, biome)
             root.add(water.mesh)
             waters.push(water)
             pondDress(solid, mark.x, y, mark.z, r)
@@ -367,7 +374,7 @@ export function spawnArchitecture(
             roughness: 0.88,
             metalness: 0.04,
         }))
-        mesh.castShadow = true
+        mesh.castShadow = false
         mesh.receiveShadow = true
         mesh.name = 'landmark-solid'
         root.add(mesh)

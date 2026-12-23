@@ -109,7 +109,9 @@ const WATER_FRAG = [
     '    float glow = (1.0 - r) * 0.22;',
     '    col += rim * glow;',
     '  }',
-    '  float alpha = mix(0.78, 0.94, depth);',
+    '  float fres = pow(1.0 - max(dot(view, n), 0.0), 2.2);',
+    '  col += uFoam * fres * 0.18;',
+    '  float alpha = mix(0.55, 0.82, depth) + fres * 0.1;',
     '  gl_FragColor = vec4(col, alpha);',
     '  #include <encodings_fragment>',
     '}',
@@ -345,8 +347,8 @@ export function makeWaterSurface(
         uniforms: {
             uTime: { value: 0 },
             uAmp: { value: lava ? 0.55 : 1 },
-            uShallow: { value: lin(lava ? '#ffe270' : kind === 'beach' ? '#48b8c1' : kind === 'dunes' || kind === 'bazaar' ? '#3f9f9a' : '#5cb3ae') },
-            uDeep: { value: lin(lava ? '#f05b24' : kind === 'beach' ? '#1d6782' : kind === 'dunes' || kind === 'bazaar' ? '#2a727a' : '#2a727a') },
+            uShallow: { value: lin(lava ? '#ffe270' : kind === 'beach' ? '#48b8c1' : kind === 'dunes' || kind === 'bazaar' ? '#3f9f9a' : '#5CB3AE') },
+            uDeep: { value: lin(lava ? '#f05b24' : kind === 'beach' ? '#1d6782' : kind === 'dunes' || kind === 'bazaar' ? '#2a727a' : '#2A727A') },
             uFoam: { value: lin(lava ? '#3a3238' : '#e8fff8') },
             uSunDir: { value: new THREE.Vector3(0.35, 0.8, 0.3).normalize() },
             uSunColor: { value: lin('#fff1c8') },
@@ -491,16 +493,19 @@ export function makeParticles(kind: BiomeKind, seed: number): ParticleField {
 function grassGeometry(): THREE.BufferGeometry {
     const positions: number[] = []
     for (let i = 0; i < 4; i++) {
-        const yaw = i * 0.9
-        const lean = (i - 1.5) * 0.16
-        const ox = (i - 1.5) * 0.05
-        const oz = (i % 2) * 0.04
-        const tipX = ox + Math.sin(yaw) * 0.08 + lean * 0.12
-        const tipZ = oz + Math.cos(yaw) * 0.08
+        const yaw = i * 0.85
+        const ox = Math.cos(yaw) * 0.04
+        const oz = Math.sin(yaw) * 0.04
+        const leanX = Math.sin(yaw) * 0.1
+        const leanZ = Math.cos(yaw) * 0.1
+        const midX = ox + leanX * 0.45
+        const midZ = oz + leanZ * 0.45
+        const tipX = ox + leanX
+        const tipZ = oz + leanZ
         positions.push(
-            ox - 0.03, 0, oz,
-            ox + 0.03, 0, oz,
-            tipX, 0.34, tipZ
+            ox - 0.028, 0, oz, ox + 0.028, 0, oz, midX + 0.016, 0.16, midZ,
+            ox - 0.028, 0, oz, midX + 0.016, 0.16, midZ, midX - 0.016, 0.16, midZ,
+            midX - 0.014, 0.16, midZ, midX + 0.014, 0.16, midZ, tipX, 0.32, tipZ
         )
     }
     const geo = new THREE.BufferGeometry()
@@ -842,7 +847,23 @@ export function createWorldArt(
             particles.material.uniforms.uColor.value.copy(lin(pal.color))
         },
         dispose(): void {
-            // Scene dispose walks meshes later.
+            rig.dispose()
+            if (particles != null) {
+                particles.points.geometry.dispose()
+                particles.material.dispose()
+            }
+            for (let i = 0; i < waters.length; i++) {
+                waters[i].mesh.geometry.dispose()
+                waters[i].material.dispose()
+            }
+            for (let i = 0; i < groundLife.length; i++) {
+                const mesh = groundLife[i] as THREE.Mesh
+                if (mesh.geometry != null) mesh.geometry.dispose()
+                const mat = mesh.material as THREE.Material | THREE.Material[]
+                if (Array.isArray(mat)) {
+                    for (let m = 0; m < mat.length; m++) mat[m].dispose()
+                } else if (mat != null) mat.dispose()
+            }
         },
     }
     return handle
@@ -860,7 +881,7 @@ export function lightingFor(kind: BiomeKind): {
     sunElev: number
 } {
     if (kind === 'ember') {
-        return { sun: '#ffb873', sunIntensity: 1.22, hemiSky: '#9c5145', hemiGround: '#4d4566', hemiIntensity: 0.92, ambient: 0.28, fogNear: 55, fogFar: 160, sunElev: 18 }
+        return { sun: '#e8c8b4', sunIntensity: 1.08, hemiSky: '#6a4a62', hemiGround: '#3a3442', hemiIntensity: 0.88, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 18 }
     }
     if (kind === 'beach') {
         return { sun: '#fff1cf', sunIntensity: 1.24, hemiSky: '#7dbcd6', hemiGround: '#5b87a8', hemiIntensity: 0.9, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 36 }

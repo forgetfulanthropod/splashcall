@@ -75,23 +75,32 @@ export function applyRim(mat: THREE.MeshStandardMaterial, rimHex: string): void 
             [
                 '#include <output_fragment>',
                 'float owRim = pow(1.0 - max(dot(normalize(normal), normalize(vViewPosition)), 0.0), 2.4);',
-                'gl_FragColor.rgb += uRim * owRim * 0.42;',
+                'gl_FragColor.rgb += uRim * owRim * 0.28;',
+                '#ifdef USE_COLOR',
+                'vec3 owKeep = vColor;',
+                '#else',
+                'vec3 owKeep = vec3(0.17, 0.21, 0.32);',
+                '#endif',
+                'float owLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));',
+                'vec3 owFill = owKeep * 0.78 + vec3(0.07, 0.08, 0.10);',
+                'gl_FragColor.rgb = mix(gl_FragColor.rgb, owFill, 0.48);',
+                'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(owLuma), 0.12);',
             ].join('\n')
         )
     }
-    mat.customProgramCacheKey = () => 'ow-traveler-rim'
+    mat.customProgramCacheKey = () => 'ow-traveler-rim-v2'
 }
 
 function playerOutfit(): Outfit {
     return {
         skin: '#e8b892',
         hair: '#3a2a22',
-        tunic: '#234d5f',
-        cloak: '#2f4568',
-        scarf: '#d46a3e',
-        trim: '#efe4cc',
-        pants: '#2a3344',
-        leather: '#4a3528',
+        tunic: '#2B3552',
+        cloak: '#2B3552',
+        scarf: '#F2E5C7',
+        trim: '#F2E5C7',
+        pants: '#2B3552',
+        leather: '#3A2B24',
         hat: 'leaf',
         extra: 'pack',
     }
@@ -239,9 +248,9 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         ? playerOutfit()
         : npcOutfit(opts.name || '', opts.id || '', biome, opts.tint || '')
     if (opts.role === 'remote') {
-        outfit.tunic = '#2a4a78'
-        outfit.cloak = '#1e3a5f'
-        outfit.scarf = '#e2c14a'
+        outfit.tunic = '#2B3552'
+        outfit.cloak = '#243044'
+        outfit.scarf = '#F2E5C7'
     }
     const rim = opts.role === 'player' ? '#f0c090' : '#e8d2b0'
     const bodyMat = cloth('#ffffff', rim)
@@ -296,7 +305,7 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         const roll = new THREE.CylinderGeometry(0.055, 0.055, 0.28, 7)
         roll.rotateZ(Math.PI / 2)
         roll.translate(0, 0.16, -0.24)
-        bodyParts.push(paintGeo(pack, outfit.leather), paintGeo(roll, '#c4b08a'))
+        bodyParts.push(paintGeo(pack, '#6D4E35'), paintGeo(roll, '#c4b08a'))
     } else if (outfit.extra === 'basket') {
         const basket = new THREE.CylinderGeometry(0.1, 0.12, 0.12, 7)
         basket.translate(0.22, -0.18, 0.08)
@@ -312,64 +321,59 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         blade.translate(-0.2, -0.02, -0.08)
         bodyParts.push(paintGeo(blade, '#8fbf7a'))
     }
-    addMesh(chest, mergePainted(bodyParts), bodyMat, true)
-
     const head = new THREE.Group()
     head.name = 'Head'
     head.position.y = 0.42
     chest.add(head)
     const skull = new THREE.SphereGeometry(0.145, 8, 7)
-    skull.translate(0, 0.04, 0)
+    skull.translate(0, 0.46, 0)
     const hair = new THREE.SphereGeometry(0.155, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.62)
-    hair.translate(0, 0.07, -0.01)
+    hair.translate(0, 0.49, -0.01)
     const tuft = new THREE.SphereGeometry(0.05, 6, 5)
-    tuft.translate(0.02, 0.18, 0.04)
+    tuft.translate(0.02, 0.6, 0.04)
     const headParts = [paintGeo(skull, outfit.skin), paintGeo(hair, outfit.hair), paintGeo(tuft, outfit.hair)]
     if (outfit.hat === 'brim' || outfit.hat === 'leaf' || outfit.hat === 'cap') {
         const brim = new THREE.CylinderGeometry(0.22, 0.22, 0.025, 10)
-        brim.translate(0, 0.14, 0)
+        brim.translate(0, 0.56, 0)
         const crown = new THREE.CylinderGeometry(0.11, 0.13, 0.12, 8)
-        crown.translate(0, 0.21, 0)
+        crown.translate(0, 0.63, 0)
         const hatHex = outfit.hat === 'leaf' ? '#3f6a38' : outfit.leather
         headParts.push(paintGeo(brim, hatHex), paintGeo(crown, hatHex))
         if (outfit.hat === 'leaf') {
             const leaf = new THREE.SphereGeometry(0.07, 6, 5)
             leaf.scale(1.4, 0.25, 0.8)
-            leaf.translate(0.12, 0.2, 0.04)
+            leaf.translate(0.12, 0.62, 0.04)
             headParts.push(paintGeo(leaf, '#6f9a45'))
         }
     } else if (outfit.hat === 'hood' || outfit.hat === 'scarf') {
         const hood = new THREE.SphereGeometry(0.17, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.7)
-        hood.translate(0, 0.06, -0.02)
+        hood.translate(0, 0.48, -0.02)
         headParts.push(paintGeo(hood, outfit.scarf))
     } else if (outfit.hat === 'goggles') {
         const band = new THREE.TorusGeometry(0.14, 0.02, 5, 10)
         band.rotateX(Math.PI / 2)
-        band.translate(0, 0.08, 0.02)
+        band.translate(0, 0.5, 0.02)
         const lens = new THREE.SphereGeometry(0.04, 6, 5)
-        lens.translate(-0.05, 0.08, 0.13)
+        lens.translate(-0.05, 0.5, 0.13)
         const lensR = lens.clone()
         lensR.translate(0.1, 0, 0)
         headParts.push(paintGeo(band, outfit.leather), paintGeo(lens, '#d7b15a'), paintGeo(lensR, '#d7b15a'))
     }
-    addMesh(head, mergePainted(headParts), bodyMat, false)
+    for (let i = 0; i < headParts.length; i++) bodyParts.push(headParts[i])
+    addMesh(chest, mergePainted(bodyParts), bodyMat, true)
 
     const scarfRoot = new THREE.Group()
     scarfRoot.name = 'scarf-tail'
     scarfRoot.position.set(0.04, 0.22, -0.08)
     chest.add(scarfRoot)
-    const scarfSegs: THREE.Object3D[] = []
-    let scarfParent: THREE.Object3D = scarfRoot
+    const scarfSegs: THREE.Object3D[] = [scarfRoot]
+    const scarfBits: THREE.BufferGeometry[] = []
     for (let i = 0; i < 3; i++) {
-        const seg = new THREE.Group()
-        seg.position.z = i === 0 ? 0 : -0.12
         const clothBit = new THREE.BoxGeometry(0.08, 0.03, 0.13)
-        clothBit.translate(0, 0, -0.06)
-        addMesh(seg, paintGeo(clothBit, outfit.scarf), bodyMat, false)
-        scarfParent.add(seg)
-        scarfSegs.push(seg)
-        scarfParent = seg
+        clothBit.translate(0, 0, -0.06 - i * 0.12)
+        scarfBits.push(paintGeo(clothBit, outfit.scarf))
     }
+    addMesh(scarfRoot, mergePainted(scarfBits), bodyMat, false)
 
     function makeArm(side: number, name: string, handName: string): THREE.Group {
         const arm = new THREE.Group()
@@ -377,19 +381,18 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         arm.position.set(side * 0.24, 0.16, 0)
         chest.add(arm)
         const sleeve = limb(outfit.tunic, 0.055, 0.22)
+        const lower = new THREE.CylinderGeometry(0.042, 0.048, 0.2, 6)
+        lower.translate(0, -0.32, 0)
+        const palm = new THREE.SphereGeometry(0.04, 6, 5)
+        palm.translate(0, -0.44, 0)
+        addMesh(arm, mergePainted([sleeve, paintGeo(lower, outfit.skin), paintGeo(palm, outfit.skin)]), bodyMat, false)
         const forearm = new THREE.Group()
         forearm.position.y = -0.22
         arm.add(forearm)
-        const lower = new THREE.CylinderGeometry(0.042, 0.048, 0.2, 6)
-        lower.translate(0, -0.1, 0)
-        addMesh(arm, mergePainted([sleeve]), bodyMat, false)
-        addMesh(forearm, paintGeo(lower, outfit.skin), bodyMat, false)
         const hand = new THREE.Group()
         hand.name = handName
         hand.position.y = -0.22
         forearm.add(hand)
-        const palm = new THREE.SphereGeometry(0.04, 6, 5)
-        addMesh(hand, paintGeo(palm, outfit.skin), bodyMat, false)
         arm.userData.forearm = forearm
         return arm
     }
@@ -401,20 +404,21 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         leg.name = side < 0 ? 'leg_l' : 'leg_r'
         leg.position.set(side * 0.09, -0.08, 0)
         pelvis.add(leg)
-        addMesh(leg, limb(outfit.pants, 0.065, 0.32), bodyMat, false)
+        const thigh = limb(outfit.pants, 0.065, 0.32)
+        const shinMesh = limb(outfit.pants, 0.055, 0.28)
+        shinMesh.translate(0, -0.32, 0)
+        const boot = new THREE.BoxGeometry(0.1, 0.1, 0.18)
+        boot.translate(0, -0.62, 0.04)
+        const cuff = new THREE.CylinderGeometry(0.06, 0.065, 0.08, 6)
+        cuff.translate(0, -0.56, 0)
+        addMesh(leg, mergePainted([thigh, shinMesh, paintGeo(boot, outfit.leather), paintGeo(cuff, outfit.leather)]), bodyMat, false)
         const shin = new THREE.Group()
         shin.position.y = -0.32
         leg.add(shin)
-        addMesh(shin, limb(outfit.pants, 0.055, 0.28), bodyMat, false)
         const foot = new THREE.Group()
         foot.name = footName
         foot.position.y = -0.28
         shin.add(foot)
-        const boot = new THREE.BoxGeometry(0.1, 0.1, 0.18)
-        boot.translate(0, -0.02, 0.04)
-        const cuff = new THREE.CylinderGeometry(0.06, 0.065, 0.08, 6)
-        cuff.translate(0, 0.04, 0)
-        addMesh(foot, mergePainted([paintGeo(boot, outfit.leather), paintGeo(cuff, outfit.leather)]), bodyMat, false)
         leg.userData.shin = shin
         return leg
     }
@@ -504,7 +508,7 @@ export function ensureDust(scene: THREE.Scene): void {
         opacity: 0.45,
         depthWrite: false,
     })
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 4; i++) {
         const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.08, 5, 4), mat.clone())
         mesh.visible = false
         mesh.name = 'dust-puff'

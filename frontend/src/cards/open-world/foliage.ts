@@ -310,7 +310,7 @@ export function spawnFoliage(
     windMats.push(treeMat)
     const treeMesh = new THREE.InstancedMesh(canopyTreeGeometry(biome), treeMat, Math.max(1, trees.length))
     treeMesh.count = trees.length
-    treeMesh.castShadow = true
+    treeMesh.castShadow = false
     treeMesh.receiveShadow = true
     treeMesh.frustumCulled = false
     treeMesh.name = 'foliage-trees'
@@ -356,7 +356,7 @@ export function spawnFoliage(
     })
     const rockMesh = new THREE.InstancedMesh(boulderGeometry(), rockMat, Math.max(1, rocks.length))
     rockMesh.count = rocks.length
-    rockMesh.castShadow = true
+    rockMesh.castShadow = false
     rockMesh.receiveShadow = true
     rockMesh.frustumCulled = false
     rockMesh.name = 'foliage-rocks'
