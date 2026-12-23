@@ -109,7 +109,9 @@ const WATER_FRAG = [
     '    float glow = (1.0 - r) * 0.22;',
     '    col += rim * glow;',
     '  }',
-    '  float alpha = mix(0.78, 0.94, depth);',
+    '  float fres = pow(1.0 - max(dot(view, n), 0.0), 2.2);',
+    '  col += uFoam * fres * 0.18;',
+    '  float alpha = mix(0.55, 0.82, depth) + fres * 0.1;',
     '  gl_FragColor = vec4(col, alpha);',
     '  #include <encodings_fragment>',
     '}',
@@ -345,8 +347,8 @@ export function makeWaterSurface(
         uniforms: {
             uTime: { value: 0 },
             uAmp: { value: lava ? 0.55 : 1 },
-            uShallow: { value: lin(lava ? '#ffe270' : kind === 'beach' ? '#48b8c1' : kind === 'dunes' || kind === 'bazaar' ? '#3f9f9a' : '#5cb3ae') },
-            uDeep: { value: lin(lava ? '#f05b24' : kind === 'beach' ? '#1d6782' : kind === 'dunes' || kind === 'bazaar' ? '#2a727a' : '#2a727a') },
+            uShallow: { value: lin(lava ? '#ffe270' : kind === 'beach' ? '#48b8c1' : kind === 'dunes' || kind === 'bazaar' ? '#3f9f9a' : '#5CB3AE') },
+            uDeep: { value: lin(lava ? '#f05b24' : kind === 'beach' ? '#1d6782' : kind === 'dunes' || kind === 'bazaar' ? '#2a727a' : '#2A727A') },
             uFoam: { value: lin(lava ? '#3a3238' : '#e8fff8') },
             uSunDir: { value: new THREE.Vector3(0.35, 0.8, 0.3).normalize() },
             uSunColor: { value: lin('#fff1c8') },
@@ -489,14 +491,25 @@ export function makeParticles(kind: BiomeKind, seed: number): ParticleField {
 }
 
 function grassGeometry(): THREE.BufferGeometry {
+    const positions: number[] = []
+    for (let i = 0; i < 4; i++) {
+        const yaw = i * 0.85
+        const ox = Math.cos(yaw) * 0.04
+        const oz = Math.sin(yaw) * 0.04
+        const leanX = Math.sin(yaw) * 0.1
+        const leanZ = Math.cos(yaw) * 0.1
+        const midX = ox + leanX * 0.45
+        const midZ = oz + leanZ * 0.45
+        const tipX = ox + leanX
+        const tipZ = oz + leanZ
+        positions.push(
+            ox - 0.028, 0, oz, ox + 0.028, 0, oz, midX + 0.016, 0.16, midZ,
+            ox - 0.028, 0, oz, midX + 0.016, 0.16, midZ, midX - 0.016, 0.16, midZ,
+            midX - 0.014, 0.16, midZ, midX + 0.014, 0.16, midZ, tipX, 0.32, tipZ
+        )
+    }
     const geo = new THREE.BufferGeometry()
-    const positions = new Float32Array([
-        -0.16, 0, 0.02, 0.16, 0, -0.02, 0.02, 0.34, 0.05,
-        -0.12, 0, -0.08, 0.10, 0, 0.12, -0.04, 0.30, -0.02,
-        0.04, 0, -0.14, 0.18, 0, 0.06, 0.08, 0.28, 0.08,
-        -0.18, 0, 0.08, -0.02, 0, 0.16, -0.08, 0.26, 0.10,
-    ])
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
     geo.computeVertexNormals()
     return geo
 }
@@ -511,7 +524,7 @@ export function makeGroundLife(
     const rand = mulberry32((seed ^ 0x9e3779b9) >>> 0)
     const dummy = new THREE.Object3D()
     const out: THREE.Object3D[] = []
-    const grassCount = kind === 'ember' || kind === 'dunes' || kind === 'frost' ? 90 : 280
+    const grassCount = kind === 'frost' ? 24 : kind === 'ember' || kind === 'dunes' ? 80 : 220
     const grassMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.86,
@@ -534,7 +547,7 @@ export function makeGroundLife(
         dummy.scale.set(1.15 + rand() * 0.7, 0.72 + rand() * 0.45, 1.15 + rand() * 0.7)
         dummy.updateMatrix()
         grass.setMatrixAt(placed, dummy.matrix)
-        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#e2a86b' : kind === 'ember' ? '#b66e3e' : kind === 'frost' ? '#e6eef4' : spec.palette.high)
+        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#c89b62' : kind === 'ember' ? '#b66e3e' : kind === 'frost' ? '#d9e6f0' : spec.palette.high)
         tint.offsetHSL((rand() - 0.5) * 0.08, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.1)
         tint.convertSRGBToLinear()
         grass.setColorAt(placed, tint)
@@ -549,7 +562,8 @@ export function makeGroundLife(
     out.push(grass)
 
     const flowerCount = kind === 'meadow' || kind === 'village' ? 70 : kind === 'beach' ? 36 : 18
-    const flowerGeo = new THREE.SphereGeometry(0.07, 6, 5)
+    const flowerGeo = new THREE.SphereGeometry(0.055, 6, 5)
+    flowerGeo.translate(0, 0.16, 0)
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 })
     const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount)
     flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)
@@ -635,7 +649,7 @@ export function makeBiomeAccents(
             const fang = yaw + f / 6 * Math.PI * 2
             const geo = new THREE.BoxGeometry(0.16, 0.04, 1.35)
             geo.translate(0, 0, 0.62)
-            geo.rotateX(-0.55 - (f % 2) * 0.12)
+            geo.rotateX(0.42 + (f % 2) * 0.12)
             geo.rotateY(fang)
             geo.translate(crownX, crownY, crownZ)
             const flat = geo.toNonIndexed()
@@ -833,7 +847,23 @@ export function createWorldArt(
             particles.material.uniforms.uColor.value.copy(lin(pal.color))
         },
         dispose(): void {
-            // Scene dispose walks meshes later.
+            rig.dispose()
+            if (particles != null) {
+                particles.points.geometry.dispose()
+                particles.material.dispose()
+            }
+            for (let i = 0; i < waters.length; i++) {
+                waters[i].mesh.geometry.dispose()
+                waters[i].material.dispose()
+            }
+            for (let i = 0; i < groundLife.length; i++) {
+                const mesh = groundLife[i] as THREE.Mesh
+                if (mesh.geometry != null) mesh.geometry.dispose()
+                const mat = mesh.material as THREE.Material | THREE.Material[]
+                if (Array.isArray(mat)) {
+                    for (let m = 0; m < mat.length; m++) mat[m].dispose()
+                } else if (mat != null) mat.dispose()
+            }
         },
     }
     return handle
@@ -851,7 +881,7 @@ export function lightingFor(kind: BiomeKind): {
     sunElev: number
 } {
     if (kind === 'ember') {
-        return { sun: '#ffb873', sunIntensity: 1.22, hemiSky: '#9c5145', hemiGround: '#4d4566', hemiIntensity: 0.92, ambient: 0.28, fogNear: 55, fogFar: 160, sunElev: 18 }
+        return { sun: '#e8c8b4', sunIntensity: 1.08, hemiSky: '#6a4a62', hemiGround: '#3a3442', hemiIntensity: 0.88, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 18 }
     }
     if (kind === 'beach') {
         return { sun: '#fff1cf', sunIntensity: 1.24, hemiSky: '#7dbcd6', hemiGround: '#5b87a8', hemiIntensity: 0.9, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 36 }

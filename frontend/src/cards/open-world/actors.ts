@@ -304,6 +304,12 @@ export function setFlash(root: THREE.Object3D, amount: number): void {
 }
 
 export function dressAdventurer(root: THREE.Object3D, tint: string): void {
+    if (root.userData.traveler === true) return
+    let walk: THREE.Object3D | null = root
+    while (walk != null) {
+        if (walk.userData.traveler === true) return
+        walk = walk.parent
+    }
     const stale: THREE.Object3D[] = []
     root.traverse((obj) => {
         if (obj.name === 'outfit') stale.push(obj)

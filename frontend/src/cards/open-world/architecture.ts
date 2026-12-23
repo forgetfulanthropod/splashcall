@@ -1,0 +1,514 @@
+import * as THREE from 'three'
+import { BufferGeometryUtils } from 'three/examples/jsm/utils/BufferGeometryUtils'
+import { BiomeKind, LandmarkSpot, makeWaterSurface } from './art'
+
+export type HeightAt = (x: number, z: number) => number
+
+export type ArchitectureHandle = {
+    root: THREE.Group
+    waters: { mesh: THREE.Mesh, material: THREE.ShaderMaterial, lava: boolean }[]
+    tick: (time: number, reduceMotion: boolean, playerX: number, playerZ: number) => void
+}
+
+type WaterBody = ArchitectureHandle['waters'][number]
+
+function lin(hex: string): THREE.Color {
+    return new THREE.Color(hex).convertSRGBToLinear()
+}
+
+function paint(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+    const color = lin(hex)
+    const src = geo.index != null ? geo.toNonIndexed() : geo
+    const count = src.getAttribute('position').count
+    const colors = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+        colors[i * 3] = color.r
+        colors[i * 3 + 1] = color.g
+        colors[i * 3 + 2] = color.b
+    }
+    src.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    if (src.getAttribute('normal') == null) src.computeVertexNormals()
+    return src
+}
+
+function xform(geo: THREE.BufferGeometry, x: number, y: number, z: number, yaw = 0, sx = 1, sy = 1, sz = 1): THREE.BufferGeometry {
+    geo.scale(sx, sy, sz)
+    if (yaw !== 0) geo.rotateY(yaw)
+    geo.translate(x, y, z)
+    return geo
+}
+
+function box(w: number, h: number, d: number, hex: string, x: number, y: number, z: number, yaw = 0): THREE.BufferGeometry {
+    const geo = new THREE.BoxGeometry(w, h, d)
+    geo.translate(0, h / 2, 0)
+    return paint(xform(geo, x, y, z, yaw), hex)
+}
+
+function cyl(rt: number, rb: number, h: number, hex: string, x: number, y: number, z: number, sides = 8, yaw = 0): THREE.BufferGeometry {
+    const geo = new THREE.CylinderGeometry(rt, rb, h, sides)
+    geo.translate(0, h / 2, 0)
+    return paint(xform(geo, x, y, z, yaw), hex)
+}
+
+function cone(r: number, h: number, hex: string, x: number, y: number, z: number, sides = 7): THREE.BufferGeometry {
+    const geo = new THREE.ConeGeometry(r, h, sides)
+    geo.translate(0, h / 2, 0)
+    return paint(xform(geo, x, y, z), hex)
+}
+
+function sph(r: number, hex: string, x: number, y: number, z: number, sy = 1): THREE.BufferGeometry {
+    const geo = new THREE.SphereGeometry(r, 7, 6)
+    geo.scale(1, sy, 1)
+    return paint(xform(geo, x, y, z), hex)
+}
+
+function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+    if (parts.length === 0) return null
+    const merged = BufferGeometryUtils.mergeBufferGeometries(parts, false)
+    for (let i = 0; i < parts.length; i++) parts[i].dispose()
+    if (merged != null) merged.computeVertexNormals()
+    return merged
+}
+
+function stoneRing(parts: THREE.BufferGeometry[], x: number, y: number, z: number, radius: number, hex: string): void {
+    const n = 10
+    for (let i = 0; i < n; i++) {
+        const ang = (i / n) * Math.PI * 2
+        const px = x + Math.cos(ang) * radius
+        const pz = z + Math.sin(ang) * radius
+        parts.push(box(0.28, 0.22 + (i % 3) * 0.04, 0.2, hex, px, y, pz, ang))
+    }
+}
+
+function pitchedRoof(parts: THREE.BufferGeometry[], x: number, y: number, z: number, w: number, d: number, hex: string, yaw = 0): void {
+    const left = new THREE.BoxGeometry(w * 0.62, 0.08, d)
+    left.rotateZ(0.55)
+    left.translate(-w * 0.22, 0.18, 0)
+    parts.push(paint(xform(left, x, y, z, yaw), hex))
+    const right = new THREE.BoxGeometry(w * 0.62, 0.08, d)
+    right.rotateZ(-0.55)
+    right.translate(w * 0.22, 0.18, 0)
+    parts.push(paint(xform(right, x, y, z, yaw), hex))
+}
+
+function well(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number): void {
+    stoneRing(parts, x, y, z, 0.78, '#8c897e')
+    stoneRing(parts, x, y + 0.22, z, 0.74, '#7a756c')
+    parts.push(cyl(0.58, 0.64, 0.5, '#6a645c', x, y, z, 12))
+    parts.push(cyl(0.5, 0.5, 0.04, '#1a3040', x, y + 0.18, z, 12))
+    parts.push(cyl(0.08, 0.1, 1.55, '#6b4a2e', x - 0.78, y, z, 6))
+    parts.push(cyl(0.08, 0.1, 1.55, '#6b4a2e', x + 0.78, y, z, 6))
+    parts.push(box(1.85, 0.09, 0.12, '#5a3d28', x, y + 1.48, z))
+    pitchedRoof(parts, x, y + 1.52, z, 2.15, 1.7, '#8a5a32')
+    parts.push(cyl(0.08, 0.08, 0.28, '#c4a07a', x, y + 1.34, z, 8))
+    parts.push(box(0.22, 0.05, 0.05, '#8a684c', x + 0.16, y + 1.42, z))
+    parts.push(cyl(0.014, 0.014, 0.72, '#d7c4a2', x, y + 0.62, z, 5))
+    parts.push(cyl(0.1, 0.09, 0.14, '#6b4a2e', x, y + 0.5, z, 7))
+    glow.push(sph(0.08, '#ffe27a', x, y + 1.28, z + 0.62))
+}
+
+function cottage(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, plaster: string, roof: string): void {
+    parts.push(box(2.3, 0.22, 1.9, '#8c897e', x, y, z))
+    parts.push(box(2.1, 1.25, 1.7, plaster, x, y + 0.22, z))
+    parts.push(cyl(0.07, 0.08, 1.25, '#6b4a2e', x - 0.95, y + 0.22, z + 0.78, 6))
+    parts.push(cyl(0.07, 0.08, 1.25, '#6b4a2e', x + 0.95, y + 0.22, z + 0.78, 6))
+    pitchedRoof(parts, x, y + 1.45, z, 2.5, 2.05, roof)
+    parts.push(box(0.28, 0.7, 0.28, '#8a4a32', x + 0.7, y + 1.35, z - 0.35))
+    parts.push(box(0.42, 0.7, 0.06, '#6b4a2e', x, y + 0.22, z + 0.86))
+    glow.push(box(0.28, 0.28, 0.04, '#ffcc66', x - 0.55, y + 0.72, z + 0.86))
+    glow.push(box(0.28, 0.28, 0.04, '#ffcc66', x + 0.55, y + 0.72, z + 0.86))
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', x - 1.4, y, z + 1.1))
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', x - 0.7, y, z + 1.1))
+    parts.push(box(0.8, 0.05, 0.05, '#8a684c', x - 1.05, y + 0.28, z + 1.1))
+}
+
+function archway(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, stone: string, yaw = 0): void {
+    const left = box(0.38, 1.7, 0.42, stone, 0, 0, 0)
+    left.translate(-0.85, 0, 0)
+    const right = box(0.38, 1.7, 0.42, stone, 0, 0, 0)
+    right.translate(0.85, 0, 0)
+    const cap = box(2.2, 0.28, 0.5, stone, 0, 1.7, 0)
+    const key = box(0.32, 0.38, 0.52, stone, 0, 1.55, 0)
+    const group = [left, right, cap, key]
+    for (let i = 0; i < group.length; i++) {
+        group[i].rotateY(yaw)
+        group[i].translate(x, y, z)
+        parts.push(group[i])
+    }
+    glow.push(sph(0.09, '#ffe27a', x, y + 1.15, z))
+}
+
+function footbridge(parts: THREE.BufferGeometry[], x: number, y: number, z: number): void {
+    parts.push(box(2.6, 0.1, 0.7, '#8a684c', x, y + 0.28, z))
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', x - 1.1, y + 0.28, z + 0.28))
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', x + 1.1, y + 0.28, z + 0.28))
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', x - 1.1, y + 0.28, z - 0.28))
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', x + 1.1, y + 0.28, z - 0.28))
+    parts.push(box(2.4, 0.05, 0.05, '#8a684c', x, y + 0.68, z + 0.28))
+    parts.push(box(2.4, 0.05, 0.05, '#8a684c', x, y + 0.68, z - 0.28))
+    parts.push(cyl(0.1, 0.12, 0.4, '#7a756c', x - 1.2, y, z, 6))
+    parts.push(cyl(0.1, 0.12, 0.4, '#7a756c', x + 1.2, y, z, 6))
+}
+
+function campfire(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number): void {
+    stoneRing(parts, x, y, z, 0.38, '#7a756c')
+    parts.push(box(0.42, 0.08, 0.1, '#4a3528', x, y + 0.04, z, 0.4))
+    parts.push(box(0.42, 0.08, 0.1, '#4a3528', x, y + 0.04, z, -0.5))
+    glow.push(cone(0.16, 0.38, '#f0a040', x, y + 0.1, z, 6))
+    glow.push(sph(0.1, '#ffe270', x, y + 0.28, z))
+}
+
+function chest(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, yaw: number): void {
+    parts.push(box(0.42, 0.24, 0.28, '#8a5a32', x, y, z, yaw))
+    parts.push(box(0.44, 0.1, 0.3, '#6b4a2e', x, y + 0.24, z, yaw))
+    glow.push(box(0.08, 0.08, 0.04, '#d7b15a', x, y + 0.16, z + 0.15, yaw))
+}
+
+function crystals(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, hex: string): void {
+    parts.push(sph(0.28, '#6a6458', x, y + 0.08, z, 0.45))
+    glow.push(cone(0.08, 0.42, hex, x, y + 0.12, z, 5))
+    glow.push(cone(0.06, 0.3, hex, x + 0.12, y + 0.1, z + 0.06, 5))
+    glow.push(cone(0.05, 0.24, hex, x - 0.1, y + 0.1, z - 0.05, 5))
+}
+
+function lighthouse(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number): THREE.Group {
+    parts.push(cyl(1.05, 1.2, 0.28, '#8c897e', x, y, z, 8))
+    for (let i = 0; i < 6; i++) {
+        const hex = i % 2 === 0 ? '#c84e42' : '#f2ede2'
+        parts.push(cyl(0.62 - i * 0.03, 0.68 - i * 0.03, 0.55, hex, x, y + 0.28 + i * 0.55, z, 8))
+    }
+    parts.push(cyl(0.78, 0.78, 0.08, '#1c1c1c', x, y + 3.58, z, 10))
+    parts.push(cyl(0.42, 0.46, 0.55, '#f2ede2', x, y + 3.66, z, 8))
+    glow.push(sph(0.22, '#ffe27a', x, y + 3.92, z))
+    parts.push(cone(0.5, 0.38, '#c84e42', x, y + 4.18, z, 8))
+    const beam = new THREE.Group()
+    beam.name = 'lighthouse-beam'
+    const coneGeo = new THREE.ConeGeometry(1.6, 7.5, 10, 1, true)
+    coneGeo.rotateX(Math.PI / 2)
+    coneGeo.translate(0, 0, 3.6)
+    const mat = new THREE.MeshBasicMaterial({
+        color: lin('#ffe2a0'),
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+    })
+    const mesh = new THREE.Mesh(coneGeo, mat)
+    mesh.position.set(x, y + 3.92, z)
+    beam.add(mesh)
+    return beam
+}
+
+function dockBoat(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number): THREE.Group {
+    for (let i = 0; i < 5; i++) {
+        parts.push(box(0.7, 0.08, 0.42, '#8a684c', x, y + 0.22, z + i * 0.4))
+        parts.push(cyl(0.06, 0.07, 0.55, '#6b4a2e', x - 0.28, y, z + i * 0.4, 6))
+        parts.push(cyl(0.06, 0.07, 0.55, '#6b4a2e', x + 0.28, y, z + i * 0.4, 6))
+    }
+    const hull = new THREE.SphereGeometry(0.55, 8, 6)
+    hull.scale(0.7, 0.38, 1.35)
+    parts.push(paint(xform(hull, x + 1.15, y + 0.18, z + 0.8), '#8a684c'))
+    parts.push(cyl(0.03, 0.035, 1.5, '#6b4a2e', x + 1.15, y + 0.28, z + 0.8, 6))
+    const sail = new THREE.Group()
+    sail.name = 'boat-sail'
+    sail.position.set(x + 1.15, y + 0.4, z + 0.8)
+    const sailGeo = new THREE.BufferGeometry()
+    sailGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+        0, 0, 0, 0, 1.25, 0, 0.85, 0.15, 0,
+    ], 3))
+    sailGeo.computeVertexNormals()
+    const sailMesh = new THREE.Mesh(sailGeo, new THREE.MeshStandardMaterial({
+        color: lin('#f2ede2'),
+        roughness: 0.88,
+        side: THREE.DoubleSide,
+    }))
+    sail.add(sailMesh)
+    glow.push(sph(0.06, '#ffe27a', x, y + 0.7, z + 1.6))
+    return sail
+}
+
+function torii(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, hex: string): void {
+    parts.push(cyl(0.12, 0.16, 2.3, hex, x - 0.85, y, z, 7))
+    parts.push(cyl(0.12, 0.16, 2.3, hex, x + 0.85, y, z, 7))
+    parts.push(box(2.3, 0.14, 0.22, hex, x, y + 2.15, z))
+    const kasagi = new THREE.BoxGeometry(2.6, 0.12, 0.28)
+    kasagi.translate(0, 2.38, 0)
+    parts.push(paint(xform(kasagi, x, y, z), hex))
+    parts.push(box(1.7, 0.1, 0.16, hex, x, y + 1.85, z))
+    glow.push(sph(0.1, '#f2c56a', x - 0.55, y + 1.7, z))
+    glow.push(sph(0.1, '#f2c56a', x + 0.55, y + 1.7, z))
+}
+
+function stall(parts: THREE.BufferGeometry[], x: number, y: number, z: number, a: string, b: string): void {
+    parts.push(box(1.5, 0.7, 0.9, '#c4a07a', x, y, z))
+    parts.push(cyl(0.05, 0.05, 1.15, '#6b4a2e', x - 0.7, y, z + 0.4, 6))
+    parts.push(cyl(0.05, 0.05, 1.15, '#6b4a2e', x + 0.7, y, z + 0.4, 6))
+    parts.push(box(1.8, 0.06, 1.15, a, x, y + 1.15, z + 0.1))
+    parts.push(box(0.28, 0.05, 1.15, b, x - 0.45, y + 1.18, z + 0.1))
+    parts.push(box(0.28, 0.05, 1.15, b, x + 0.45, y + 1.18, z + 0.1))
+}
+
+function pondDress(parts: THREE.BufferGeometry[], x: number, y: number, z: number, r: number): void {
+    for (let i = 0; i < 11; i++) {
+        const ang = i * 0.62 + 0.15
+        const rad = r * (0.9 + (i % 3) * 0.07)
+        const px = x + Math.cos(ang) * rad
+        const pz = z + Math.sin(ang) * rad
+        parts.push(sph(0.16 + (i % 3) * 0.05, i % 2 === 0 ? '#5a6844' : '#7a756c', px, y + 0.06, pz, 0.5))
+        parts.push(cyl(0.015, 0.02, 0.5 + (i % 3) * 0.1, '#6e8b45', px + 0.12, y - 0.02, pz - 0.08, 5))
+        parts.push(sph(0.045, '#c4a15a', px + 0.12, y + 0.5, pz - 0.08, 1.3))
+    }
+    for (let s = 0; s < 4; s++) {
+        const ang = 0.4 + s * 0.55
+        parts.push(sph(0.16, '#8c897e', x + Math.cos(ang) * r * 0.42, y - 0.02, z + Math.sin(ang) * r * 0.42, 0.35))
+    }
+}
+
+function grovePad(x: number, y: number, z: number, r: number): THREE.Mesh {
+    const mat = new THREE.MeshBasicMaterial({ color: lin('#2a3a24') })
+    mat.toneMapped = false
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.82, r * 0.82, 0.045, 28), mat)
+    mesh.position.set(x, y + 0.04, z)
+    mesh.receiveShadow = true
+    mesh.name = 'landmark-fill'
+    const rimMat = new THREE.MeshBasicMaterial({ color: lin('#1e2c1a') })
+    rimMat.toneMapped = false
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.04, r * 1.08, 0.08, 28), rimMat)
+    rim.position.set(x, y + 0.02, z)
+    mesh.add(rim)
+    return mesh
+}
+
+function scenicSpot(mark: LandmarkSpot, biome: BiomeKind): { x: number, z: number } {
+    const ang = Math.atan2(mark.x, mark.z) + 0.9
+    const rad = Math.max(7.5, Math.hypot(mark.x, mark.z) + 3.2)
+    return { x: Math.cos(ang) * rad, z: Math.sin(ang) * rad }
+}
+
+export function spawnArchitecture(
+    scene: THREE.Scene,
+    spec: { biome?: string, seed?: number, dressing?: { kits?: string[] } | null },
+    marks: LandmarkSpot[],
+    heightAt: HeightAt,
+    biome: BiomeKind
+): ArchitectureHandle {
+    const root = new THREE.Group()
+    root.name = 'architecture'
+    const solid: THREE.BufferGeometry[] = []
+    const glow: THREE.BufferGeometry[] = []
+    const waters: WaterBody[] = []
+    const animated: THREE.Object3D[] = []
+    let smoke: THREE.Points | null = null
+    let ripple: THREE.Mesh | null = null
+
+    for (let i = 0; i < marks.length; i++) {
+        const mark = marks[i]
+        const y = heightAt(mark.x, mark.z)
+        const r = Math.max(1.5, mark.r)
+        if (mark.kind === 'pond' || mark.kind === 'dock') {
+            const lava = biome === 'ember'
+            const water = makeWaterSurface(r * 0.9, lava, y + 0.06, mark.x, mark.z, biome)
+            root.add(water.mesh)
+            waters.push(water)
+            pondDress(solid, mark.x, y, mark.z, r)
+            if (mark.kind === 'dock' || biome === 'beach') {
+                animated.push(dockBoat(solid, glow, mark.x + r * 0.85, y, mark.z))
+            }
+        } else if (mark.kind === 'grove') {
+            root.add(grovePad(mark.x, y, mark.z, r))
+        } else if (mark.kind === 'well') {
+            well(solid, glow, mark.x, y, mark.z)
+        } else if (mark.kind === 'ruin') {
+            archway(solid, glow, mark.x, y, mark.z, biome === 'ember' ? '#3a3442' : '#8c897e', 0.3)
+            crystals(solid, glow, mark.x + 1.6, heightAt(mark.x + 1.6, mark.z + 0.8), mark.z + 0.8, biome === 'ember' ? '#f05b24' : '#7ad0c8')
+        } else if (mark.kind === 'camp') {
+            campfire(solid, glow, mark.x, y, mark.z)
+            stall(solid, mark.x + 1.8, heightAt(mark.x + 1.8, mark.z - 0.6), mark.z - 0.6, biome === 'dunes' ? '#2e7e7b' : '#d24b3a', '#e8c468')
+        } else if (mark.kind === 'shrine') {
+            torii(solid, glow, mark.x, y, mark.z, biome === 'frost' ? '#c8433b' : '#b6553e')
+        } else if (mark.kind === 'bridge') {
+            footbridge(solid, mark.x, y, mark.z)
+        } else if (mark.kind === 'rock') {
+            solid.push(sph(0.7, biome === 'frost' ? '#8aa0b4' : '#7a756c', mark.x, y + 0.25, mark.z, 0.7))
+            solid.push(sph(0.42, '#6a6458', mark.x + 0.55, y + 0.16, mark.z + 0.2, 0.6))
+            if (biome === 'frost') solid.push(sph(0.5, '#e6eef4', mark.x, y + 0.55, mark.z, 0.35))
+        }
+        chest(solid, glow, mark.x + r * 0.7, heightAt(mark.x + r * 0.7, mark.z - r * 0.45), mark.z - r * 0.45, 0.4)
+        if (mark.id === 'lm-well' || mark.kind === 'well') {
+            // already built
+        }
+    }
+
+    const hero = scenicSpot(marks[0] || { id: 'x', kind: 'well', x: 8, z: 0, r: 2 }, biome)
+    const hy = heightAt(hero.x, hero.z)
+    if (biome === 'meadow' || biome === 'village') {
+        cottage(solid, glow, hero.x, hy, hero.z, '#eae0ce', '#b6553e')
+        archway(solid, glow, hero.x - 3.2, heightAt(hero.x - 3.2, hero.z + 1.4), hero.z + 1.4, '#8c897e', 0.5)
+        footbridge(solid, hero.x + 2.4, heightAt(hero.x + 2.4, hero.z - 1.6), hero.z - 1.6)
+        smoke = makeSmoke(hero.x + 0.7, hy + 2.1, hero.z - 0.35)
+        root.add(smoke)
+    } else if (biome === 'beach') {
+        animated.push(lighthouse(solid, glow, hero.x, hy, hero.z))
+        stall(solid, hero.x - 2.6, heightAt(hero.x - 2.6, hero.z + 1.2), hero.z + 1.2, '#c84e42', '#f2ede2')
+        archway(solid, glow, hero.x + 2.8, heightAt(hero.x + 2.8, hero.z - 1.1), hero.z - 1.1, '#b9b19e', 0.2)
+    } else if (biome === 'ember') {
+        torii(solid, glow, hero.x, hy, hero.z, '#5a3030')
+        campfire(solid, glow, hero.x + 2.2, heightAt(hero.x + 2.2, hero.z + 0.8), hero.z + 0.8)
+        solid.push(cyl(0.22, 0.3, 1.8, '#2e2a33', hero.x - 1.8, heightAt(hero.x - 1.8, hero.z), hero.z, 6))
+        glow.push(cyl(0.24, 0.24, 0.1, '#f05b24', hero.x - 1.8, heightAt(hero.x - 1.8, hero.z) + 0.2, hero.z, 6))
+    } else if (biome === 'dunes' || biome === 'bazaar') {
+        archway(solid, glow, hero.x, hy, hero.z, '#c4a15a', 0.15)
+        stall(solid, hero.x + 2.4, heightAt(hero.x + 2.4, hero.z + 0.6), hero.z + 0.6, '#2e7e7b', '#e8c468')
+        solid.push(cyl(0.18, 0.28, 2.4, '#bd8557', hero.x - 2.2, heightAt(hero.x - 2.2, hero.z), hero.z, 6))
+        glow.push(sph(0.12, '#ffe27a', hero.x - 2.2, heightAt(hero.x - 2.2, hero.z) + 2.5, hero.z))
+    } else if (biome === 'frost') {
+        torii(solid, glow, hero.x, hy, hero.z, '#c8433b')
+        cottage(solid, glow, hero.x + 2.8, heightAt(hero.x + 2.8, hero.z - 0.8), hero.z - 0.8, '#d9e6f0', '#5e6873')
+        solid.push(sph(0.35, '#e6eef4', hero.x - 1.6, heightAt(hero.x - 1.6, hero.z) + 0.2, hero.z, 0.7))
+    }
+
+    const solidGeo = merge(solid)
+    if (solidGeo != null) {
+        const mesh = new THREE.Mesh(solidGeo, new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.88,
+            metalness: 0.04,
+        }))
+        mesh.castShadow = false
+        mesh.receiveShadow = true
+        mesh.name = 'landmark-solid'
+        root.add(mesh)
+    }
+    const glowGeo = merge(glow)
+    if (glowGeo != null) {
+        const mesh = new THREE.Mesh(glowGeo, new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.55,
+            metalness: 0.08,
+            emissive: lin('#ffcc66'),
+            emissiveIntensity: 0.55,
+        }))
+        mesh.name = 'landmark-glow'
+        root.add(mesh)
+    }
+    for (let i = 0; i < animated.length; i++) root.add(animated[i])
+
+    const rippleMat = new THREE.MeshBasicMaterial({
+        color: lin('#c5ddd4'),
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+    })
+    ripple = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.42, 16), rippleMat)
+    ripple.rotation.x = -Math.PI / 2
+    ripple.name = 'wade-ripple'
+    ripple.visible = false
+    root.add(ripple)
+
+    scene.add(root)
+
+    return {
+        root,
+        waters,
+        tick(time: number, reduceMotion: boolean, playerX: number, playerZ: number): void {
+            const t = reduceMotion ? 0 : time
+            const beam = root.getObjectByName('lighthouse-beam')
+            if (beam != null) beam.rotation.y = t * 0.35
+            const sail = root.getObjectByName('boat-sail')
+            if (sail != null) sail.rotation.y = Math.sin(t * 0.8) * 0.12
+            if (smoke != null) {
+                const pos = smoke.geometry.getAttribute('position') as THREE.BufferAttribute
+                for (let i = 0; i < pos.count; i++) {
+                    let y = pos.getY(i) + (reduceMotion ? 0 : 0.012)
+                    if (y > 1.6) y = 0
+                    pos.setY(i, y)
+                    pos.setX(i, Math.sin(t * 0.7 + i) * 0.12)
+                }
+                pos.needsUpdate = true
+            }
+            let inPond = false
+            for (let i = 0; i < marks.length; i++) {
+                const mark = marks[i]
+                if (mark.kind !== 'pond' && mark.kind !== 'dock') continue
+                if (Math.hypot(playerX - mark.x, playerZ - mark.z) < Math.max(1.5, mark.r) * 0.92) {
+                    inPond = true
+                    if (ripple != null) {
+                        ripple.visible = true
+                        ripple.position.set(playerX, heightAt(playerX, playerZ) + 0.08, playerZ)
+                        const pulse = 0.85 + Math.sin(t * 6) * 0.15
+                        ripple.scale.setScalar(pulse)
+                        ;(ripple.material as THREE.MeshBasicMaterial).opacity = 0.35
+                    }
+                    break
+                }
+            }
+            if (!inPond && ripple != null) ripple.visible = false
+        },
+    }
+}
+
+function makeSmoke(x: number, y: number, z: number): THREE.Points {
+    const count = 14
+    const positions = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+        positions[i * 3] = 0
+        positions[i * 3 + 1] = (i / count) * 1.4
+        positions[i * 3 + 2] = 0
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const mat = new THREE.PointsMaterial({
+        color: lin('#d9d2c8'),
+        size: 0.18,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+    })
+    const points = new THREE.Points(geo, mat)
+    points.position.set(x, y, z)
+    points.name = 'chimney-smoke'
+    points.frustumCulled = false
+    return points
+}
+
+export function spawnDressingArchitecture(
+    scene: THREE.Scene,
+    props: { kind: string, x: number, z: number, yaw: number, scale: number, color: string, accent: string }[],
+    heightAt: HeightAt
+): THREE.Object3D | null {
+    if (props.length === 0) return null
+    const solid: THREE.BufferGeometry[] = []
+    const glow: THREE.BufferGeometry[] = []
+    for (let i = 0; i < props.length; i++) {
+        const prop = props[i]
+        const y = heightAt(prop.x, prop.z)
+        if (prop.kind === 'hut') cottage(solid, glow, prop.x, y, prop.z, prop.color, prop.accent)
+        else if (prop.kind === 'stall') stall(solid, prop.x, y, prop.z, prop.accent, '#e8c468')
+        else if (prop.kind === 'dock') {
+            solid.push(box(0.95 * prop.scale, 0.12, 2.2 * prop.scale, prop.color, prop.x, y + 0.18, prop.z, prop.yaw))
+        } else {
+            solid.push(sph(0.22, prop.color, prop.x, y + 0.12, prop.z, 0.7))
+        }
+    }
+    const group = new THREE.Group()
+    group.name = 'dressing'
+    const solidGeo = merge(solid)
+    if (solidGeo != null) {
+        const mesh = new THREE.Mesh(solidGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.03 }))
+        mesh.castShadow = true
+        mesh.receiveShadow = true
+        group.add(mesh)
+    }
+    const glowGeo = merge(glow)
+    if (glowGeo != null) {
+        group.add(new THREE.Mesh(glowGeo, new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.6,
+            emissive: lin('#ffcc66'),
+            emissiveIntensity: 0.4,
+        })))
+    }
+    scene.add(group)
+    return group
+}

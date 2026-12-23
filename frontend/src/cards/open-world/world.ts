@@ -32,6 +32,10 @@ import {
     WorldArtHandle,
 } from './art'
 import { applyTerrainArt, updateTerrainArt } from './terrain-art'
+import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle } from './architecture'
+import { spawnFoliage } from './foliage'
+import { spawnWildlife, styleGemMesh, WildlifeHandle } from './wildlife'
+import { disposeDust, ensureDust, findTraveler, makeTraveler, poseTraveler, puffDust, tickDust } from './traveler'
 import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
 import { calmAll, homeMood, nearestStrike, NpcState, stepNpc, strikeReport, STRIKE_REACH, strikeDamage } from './game'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
@@ -262,7 +266,7 @@ export function mountWorld(
 
     let disposed = false
     let raf = 0
-    let pendingLoads = 2
+    let pendingLoads = 1
     delete canvas.dataset.ready
 
     const renderer = rendererFor(canvas)
@@ -419,53 +423,49 @@ export function mountWorld(
         spawnGem(gemList[i], collectedGems.indexOf(gemList[i].id) >= 0)
     }
     const landmarks: { id: string, kind: string, x: number, z: number }[] = []
-    for (let i = 0; i < landmarkList.length; i++) spawnLandmark(landmarkList[i])
-    spawnDressing(spec, scene, colliders, heightAt)
-
-    loader.load(assetUrl('props.glb'), (gltf) => {
-        if (disposed) return
-        rockTemplate = cloneProp(gltf.scene, 'Rock_Medium_1')
-        addProps(scene, gltf.scene, colliders, placements, spec.hills, occluderMeshes, canopies, fadeGroups, fadeGroupOf, waterMarks, spec, art)
-        finishLoad()
-    }, undefined, (err) => {
-        console.error('Open World props failed to load', err)
-        finishLoad()
-    })
-
-    loader.load(assetUrl('character.glb'), (gltf) => {
-        if (disposed) return
-        characterTemplate = { scene: SkeletonUtils.clone(gltf.scene) as THREE.Group, animations: gltf.animations }
-        const playerSkin = playerLook(spec)
-        const built = adoptCharacter(gltf.scene, gltf.animations, playerSkin)
-        dressAdventurer(built.root, spec.player.tint === 'keep' ? '#e6b15a' : spec.player.tint)
-        localRoot.add(built.root)
-        playerRoot = built.root
-        localMixer = built.mixer
-        localClips = built.clips
-        localClips.idle.play()
-        const accessory = makeAccessory(spec.player.accessory, spec.player.tint)
-        if (accessory != null) {
-            const bone = findBone(built.root, accessoryBone(spec.player.accessory))
-            ;(bone == null ? built.root : bone).add(accessory)
+    for (let i = 0; i < landmarkList.length; i++) {
+        landmarks.push({ id: landmarkList[i].id, kind: landmarkList[i].kind, x: landmarkList[i].x, z: landmarkList[i].z })
+    }
+    const architecture: ArchitectureHandle = spawnArchitecture(scene, spec, waterMarks, heightAt, biomeKind(spec))
+    for (let i = 0; i < architecture.waters.length; i++) art.waters.push(architecture.waters[i])
+    const dressingProps = spec.dressing != null ? spec.dressing.props : []
+    if (dressingProps.length > 0) {
+        for (let i = 0; i < dressingProps.length; i++) {
+            colliders.push({ x: dressingProps[i].x, z: dressingProps[i].z, r: dressingProps[i].collide })
         }
-        const hand = findBone(built.root, 'hand_r')
-        weaponPivot.visible = weaponEquipped
-        ;(hand == null ? localRoot : hand).add(weaponPivot)
-        const remote = adoptCharacter(SkeletonUtils.clone(characterTemplate.scene), characterTemplate.animations, { main: '#3c7de0', joint: '#f2d56a' })
-        dressAdventurer(remote.root, '#3c7de0')
-        remoteRoot.add(remote.root)
-        remoteMixer = remote.mixer
-        remoteClips = remote.clips
-        remoteClips.idle.play()
-        if (remoteHas) remoteRoot.visible = true
-        finishLoad()
-    }, undefined, (err) => {
-        console.error('Open World character failed to load', err)
-        localRoot.add(makeFallback())
-        weaponPivot.visible = weaponEquipped
-        localRoot.add(weaponPivot)
-        finishLoad()
-    })
+        spawnDressingArchitecture(scene, dressingProps, heightAt)
+    }
+    const wildlife: WildlifeHandle = spawnWildlife(scene, biomeKind(spec), typeof spec.seed === 'number' ? spec.seed : 1, heightAt)
+    ensureDust(scene)
+
+    const foliage = spawnFoliage(scene, spec, placements, heightAt, waterMarks, colliders, biomeKind(spec))
+    for (let i = 0; i < foliage.occluders.length; i++) occluderMeshes.push(foliage.occluders[i])
+    for (let i = 0; i < foliage.canopies.length; i++) canopies.push(foliage.canopies[i])
+    foliage.fadeGroups.forEach((group, id) => fadeGroups.set(id, group))
+    foliage.fadeGroupOf.forEach((id, key) => fadeGroupOf.set(key, id))
+    for (let i = 0; i < foliage.windMats.length; i++) art.windMats.push(foliage.windMats[i])
+
+    const built = makeTraveler({ role: 'player', biome: biomeKind(spec), tint: spec.player.tint, accessory: spec.player.accessory })
+    localRoot.add(built.root)
+    playerRoot = built.root
+    localMixer = built.mixer
+    localClips = built.clips
+    localClips.idle.play()
+    const accessory = makeAccessory(spec.player.accessory, spec.player.tint)
+    if (accessory != null) {
+        const bone = findBone(built.root, accessoryBone(spec.player.accessory))
+        ;(bone == null ? built.root : bone).add(accessory)
+    }
+    const hand = findBone(built.root, 'hand_r')
+    weaponPivot.visible = weaponEquipped
+    ;(hand == null ? localRoot : hand).add(weaponPivot)
+    const remote = makeTraveler({ role: 'remote', biome: biomeKind(spec) })
+    remoteRoot.add(remote.root)
+    remoteMixer = remote.mixer
+    remoteClips = remote.clips
+    remoteClips.idle.play()
+    if (remoteHas) remoteRoot.visible = true
+    finishLoad()
 
     function finishLoad(): void {
         pendingLoads -= 1
@@ -603,7 +603,8 @@ export function mountWorld(
             vy = 0
         }
 
-        localRoot.position.set(pos.x, pos.y, pos.z)
+        const wading = inWater(pos.x, pos.z, waterMarks, 0)
+        localRoot.position.set(pos.x, pos.y - (wading && grounded ? 0.12 : 0), pos.z)
         localRoot.rotation.y = facing
 
         if (justJumped && localClips != null) {
@@ -636,6 +637,11 @@ export function mountWorld(
             }
         }
         localMixer?.update(dt)
+        if (playerRoot != null) poseTraveler(playerRoot, jumpPhase === 'none' ? anim : 'jump', clock.elapsedTime, speed, swing)
+        architecture.tick(clock.elapsedTime, reduceMotion, pos.x, pos.z)
+        wildlife.tick(clock.elapsedTime, reduceMotion)
+        tickDust(dt)
+        if (moving && grounded && Math.sin(clock.elapsedTime * (running ? 10 : 7)) > 0.92) puffDust(pos.x, pos.y, pos.z)
         bobPickups(dt)
         collectGemsUnderfoot()
         stepCombat(dt)
@@ -998,6 +1004,23 @@ export function mountWorld(
         mat.depthWrite = false
         mat.opacity = fadeOpacity(true, 4)
         mat.alphaTest = 0
+        mat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <dithering_fragment>',
+                [
+                    'float owBx = mod(floor(gl_FragCoord.x), 4.0);',
+                    'float owBy = mod(floor(gl_FragCoord.y), 4.0);',
+                    'float owBayer = 0.0;',
+                    'if (owBy < 1.0) { owBayer = owBx < 1.0 ? 0.0 : owBx < 2.0 ? 8.0 : owBx < 3.0 ? 2.0 : 10.0; }',
+                    'else if (owBy < 2.0) { owBayer = owBx < 1.0 ? 12.0 : owBx < 2.0 ? 4.0 : owBx < 3.0 ? 14.0 : 6.0; }',
+                    'else if (owBy < 3.0) { owBayer = owBx < 1.0 ? 3.0 : owBx < 2.0 ? 11.0 : owBx < 3.0 ? 1.0 : 9.0; }',
+                    'else { owBayer = owBx < 1.0 ? 15.0 : owBx < 2.0 ? 7.0 : owBx < 3.0 ? 13.0 : 5.0; }',
+                    'if ((owBayer + 0.5) / 16.0 > opacity) discard;',
+                    '#include <dithering_fragment>',
+                ].join('\n')
+            )
+        }
+        mat.customProgramCacheKey = () => 'ow-occluder-dither'
         mat.needsUpdate = true
         const clone = new THREE.Mesh(mesh.geometry, mat)
         clone.name = 'occluder-fade'
@@ -1224,9 +1247,15 @@ export function mountWorld(
                 // not a squashed blob. Stars orbit above the head.
                 // YXZ applies yaw first, then pitch, so the body tips onto its
                 // side/back even when the NPC was facing sideways.
-                const tip = Math.min(Math.PI / 2, fall * (Math.PI / 2 + 0.08))
+                const tip = Math.min(Math.PI / 2, (fall / 0.72) * (Math.PI / 2))
                 enemy.root.rotation.order = 'YXZ'
                 enemy.root.rotation.set(tip, enemy.yaw, Math.min(0.42, fall * 0.48))
+                const fallenRig = findTraveler(enemy.root)
+                if (fallenRig != null) poseTraveler(fallenRig, 'idle', 0, 0, 0)
+                if (enemy.weapon != null) {
+                    enemy.weapon.visible = true
+                    enemy.weapon.rotation.set(-Math.PI / 2, 0, 0)
+                }
                 enemy.root.scale.set(enemy.scale, enemy.scale, enemy.scale)
                 const ground = heightAt(enemy.x, enemy.z)
                 let drawX = enemy.x
@@ -1237,6 +1266,9 @@ export function mountWorld(
                     drawZ += Math.cos(facing + Math.PI / 2) * 0.85
                 }
                 enemy.root.position.set(drawX, ground + 0.22 + Math.sin(Math.min(1, fall) * Math.PI) * 0.08, drawZ)
+                enemy.root.updateMatrixWorld(true)
+                const fallenBox = new THREE.Box3().setFromObject(enemy.root)
+                if (fallenBox.min.y < ground) enemy.root.position.y += ground - fallenBox.min.y
                 if (enemy.stars != null) {
                     enemy.stars.visible = true
                     enemy.stars.position.set(drawX, ground + 0.95, drawZ)
@@ -1351,9 +1383,10 @@ export function mountWorld(
         const y = heightAt(enemy.x, enemy.z)
         const bob = !reduceMotion && enemy.model === 'procedural' ? Math.sin(clock.elapsedTime * 3 + index) * 0.06 : 0
         const lunge = enemy.windup > 0 ? Math.sin((0.42 - enemy.windup) / 0.42 * Math.PI) * 0.12 : 0
+        const dip = inWater(enemy.x, enemy.z, waterMarks, 0) ? 0.12 : 0
         enemy.root.position.set(
             enemy.x + Math.sin(enemy.yaw) * lunge,
-            y + bob,
+            y + bob - dip,
             enemy.z + Math.cos(enemy.yaw) * lunge
         )
         enemy.root.rotation.order = 'XYZ'
@@ -1367,6 +1400,8 @@ export function mountWorld(
             enemy.wasMoving = moving
         }
         enemy.mixer?.update(dt)
+        const npcRig = findTraveler(enemy.root)
+        if (npcRig != null) poseTraveler(npcRig, moving ? 'walk' : 'idle', clock.elapsedTime + index, enemy.speed, enemy.windup)
         if (enemy.weapon != null) {
             const chop = enemy.windup > 0 ? Math.sin((0.42 - enemy.windup) / 0.42 * Math.PI) : 0
             enemy.weapon.rotation.x = -chop * 1.1
@@ -1544,6 +1579,10 @@ export function mountWorld(
         enemy.root.rotation.set(0, enemy.yaw, 0)
         enemy.root.scale.setScalar(enemy.scale)
         enemy.bar.visible = true
+        if (enemy.weapon != null) {
+            enemy.weapon.visible = true
+            enemy.weapon.rotation.set(0, 0, 0)
+        }
         if (enemy.stars != null) enemy.stars.visible = false
         paintBar(enemy, 1)
     }
@@ -1565,6 +1604,10 @@ export function mountWorld(
         enemy.dropped = false
         enemy.root.rotation.x = 0
         enemy.root.visible = true
+        if (enemy.weapon != null) {
+            enemy.weapon.visible = true
+            enemy.weapon.rotation.set(0, 0, 0)
+        }
     }
 
     function enemyCanStand(x: number, z: number): boolean {
@@ -1632,19 +1675,20 @@ export function mountWorld(
                 let enemyWeapon: THREE.Group | null = null
                 if (options.art != null && options.art.enemy) {
                     root.add(makeArtSprite(options.art.enemy, 1.7, 2.15))
-                } else if ((kind.model === 'character' || kind.model === 'procedural') && characterTemplate != null) {
-                    const built = adoptCharacter(
-                        SkeletonUtils.clone(characterTemplate.scene),
-                        characterTemplate.animations,
-                        { main: kind.tint, joint: jointTint(kind.tint) }
-                    )
-                    root.add(built.root)
-                    dressAdventurer(built.root, kind.tint)
-                    mixer = built.mixer
-                    idle = built.clips.idle
-                    walk = built.clips.walk
+                } else if (kind.model === 'character' || kind.model === 'procedural') {
+                    const builtNpc = makeTraveler({
+                        role: 'npc',
+                        name: kind.name,
+                        id: typeof kind.npcId === 'string' ? kind.npcId : '',
+                        biome: biomeKind(spec),
+                        tint: kind.tint,
+                    })
+                    root.add(builtNpc.root)
+                    mixer = builtNpc.mixer
+                    idle = builtNpc.clips.idle
+                    walk = builtNpc.clips.walk
                     idle.play()
-                    const fist = findBone(built.root, 'hand_r')
+                    const fist = findBone(builtNpc.root, 'hand_r')
                     const club = makeWeapon({ type: 'sword', damage: kind.damage, range: 2, color: kind.tint })
                     placeWeaponInHand(club)
                     ;(fist == null ? root : fist).add(club)
@@ -1826,26 +1870,10 @@ export function mountWorld(
     }
 
     function spawnGem(gem: { id: string, x: number, z: number, value: number }, collected: boolean): void {
-        const mesh = new THREE.Mesh(
-            new THREE.OctahedronGeometry(gemRadius(gem.value), 0),
-            new THREE.MeshStandardMaterial({
-                color: '#2fc6d6',
-                emissive: '#2fc6d6',
-                emissiveIntensity: 0.35,
-                roughness: 0.3,
-                metalness: 0.04,
-            })
-        )
-        mesh.castShadow = true
+        const mesh = styleGemMesh(gem.value)
+        mesh.castShadow = false
         mesh.visible = !collected
         mesh.position.set(gem.x, heightAt(gem.x, gem.z) + 0.55, gem.z)
-        const glint = new THREE.Mesh(
-            new THREE.OctahedronGeometry(gemRadius(gem.value) * 0.38, 0),
-            new THREE.MeshBasicMaterial({ color: '#f4ffff', transparent: true, opacity: 0.72, depthWrite: false })
-        )
-        glint.name = 'gem-glint'
-        glint.position.set(0.08, 0.12, 0.06)
-        mesh.add(glint)
         scene.add(mesh)
         const value = gem.value >= 5 ? 5 : gem.value >= 3 ? 3 : 1
         gems.push({
@@ -1899,12 +1927,19 @@ export function mountWorld(
     }
 
     function spawnPickup(itemId: string, x: number, z: number): void {
+        const tint = slotColor(itemId)
         const mesh = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.22, 0),
-            new THREE.MeshStandardMaterial({ color: slotColor(itemId), roughness: 0.35, metalness: 0.15 })
+            new THREE.IcosahedronGeometry(0.2, 0),
+            new THREE.MeshStandardMaterial({
+                color: tint,
+                emissive: tint,
+                emissiveIntensity: 0.22,
+                roughness: 0.42,
+                metalness: 0.08,
+            })
         )
-        mesh.castShadow = true
-        mesh.position.set(x, heightAt(x, z) + 0.55, z)
+        mesh.castShadow = false
+        mesh.position.set(x, heightAt(x, z) + 0.42, z)
         scene.add(mesh)
         pickups.push({ item: itemId, x, z, phase: pickups.length * 0.7, alive: true, mesh })
     }
@@ -1914,7 +1949,7 @@ export function mountWorld(
             const pickup = pickups[i]
             if (!pickup.alive) continue
             const bob = reduceMotion ? 0 : Math.sin(clock.elapsedTime * 3 + pickup.phase) * 0.08
-            const y = heightAt(pickup.x, pickup.z) + 0.55 + bob
+            const y = heightAt(pickup.x, pickup.z) + 0.42 + bob
             pickup.mesh.position.set(pickup.x, y, pickup.z)
             if (!reduceMotion) pickup.mesh.rotation.y += dt * 1.4
         }
@@ -1922,9 +1957,17 @@ export function mountWorld(
             const gem = gems[i]
             if (!gem.alive) continue
             const bob = reduceMotion ? 0 : Math.sin(clock.elapsedTime * 3 + gem.phase) * 0.08
-            const y = heightAt(gem.x, gem.z) + 0.55 + bob
-            gem.mesh.position.set(gem.x, y, gem.z)
-            if (!reduceMotion) gem.mesh.rotation.y += dt * 1.6
+            const ground = heightAt(gem.x, gem.z)
+            gem.mesh.position.set(gem.x, ground + 0.55, gem.z)
+            gem.mesh.rotation.set(0, 0, 0)
+            const crystal = gem.mesh.getObjectByName('gem-crystal')
+            if (crystal != null) {
+                crystal.position.y = bob
+                crystal.rotation.z = 0.35
+                if (!reduceMotion) crystal.rotation.y += dt * 1.6
+            }
+            const ring = gem.mesh.getObjectByName('gem-ring')
+            if (ring != null) ring.position.y = -0.52
             const glint = gem.mesh.getObjectByName('gem-glint')
             if (glint != null) {
                 const pulse = reduceMotion ? 0.7 : 0.45 + Math.sin(clock.elapsedTime * 5 + gem.phase) * 0.35
@@ -2227,6 +2270,7 @@ export function mountWorld(
             disposed = true
             cancelAnimationFrame(raf)
             observer.disconnect()
+            disposeDust()
             const leftover = scene
             // Free the old meshes after the replacement world has a frame.
             // Doing it inline was stalling the first paint of the new place.
@@ -2270,7 +2314,7 @@ export function mountWorld(
         humans(): number {
             let count = playerRoot != null ? 1 : 0
             for (let i = 0; i < enemies.length; i++) {
-                if (enemies[i].mixer != null) count += 1
+                if (enemies[i].mixer != null || findTraveler(enemies[i].root) != null) count += 1
             }
             return count
         },
@@ -2564,7 +2608,7 @@ export function mountWorld(
                     headY: round2(headY),
                     feetY: round2(feetY),
                     span: round2(span),
-                    lying: headY - feetY < 0.95 && span > 0.7,
+                    lying: headY - feetY < 0.62 && span > 0.7 && headY < 0.7,
                 })
             }
             return out
@@ -2783,7 +2827,7 @@ type Gem = {
     value: number
     phase: number
     alive: boolean
-    mesh: THREE.Mesh
+    mesh: THREE.Object3D
 }
 
 type Pickup = {
