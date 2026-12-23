@@ -220,8 +220,8 @@ const FRAG_PAINT = [
     '  owPaint = mix(owPaint, vec3(0.941, 0.776, 0.549), band * 0.12);',
     '}',
     'if (uKind > 1.5 && uKind < 2.5) {',
-    '  owPaint = mix(vec3(0.545, 0.455, 0.400), vec3(0.640, 0.520, 0.430), owMacro);',
-    '  owPaint = mix(owPaint, vec3(0.710, 0.510, 0.360), owBrush * 0.30);',
+    '  owPaint = mix(vec3(0.560, 0.430, 0.378), vec3(0.655, 0.488, 0.398), owMacro);',
+    '  owPaint = mix(owPaint, vec3(0.725, 0.500, 0.355), owBrush * 0.30);',
     '  float plate = owFbm(owXz / 2.4 + 2.2);',
     '  owPaint *= mix(0.94, 1.10, plate);',
     '  float vein = abs(sin(owXz.x * 0.21 + owMacro * 5.0) * cos(owXz.y * 0.17 - owBrush * 4.0));',
@@ -229,9 +229,9 @@ const FRAG_PAINT = [
     '  owPaint = mix(owPaint, vec3(0.941, 0.357, 0.141), crack * 0.55);',
     '  owPaint = mix(owPaint, vec3(1.0, 0.886, 0.439), crack * crack * 0.35);',
     '  float ash = smoothstep(0.58, 0.82, owFbm(owXz / 5.2 - 1.4));',
-    '  owPaint = mix(owPaint, vec3(0.690, 0.612, 0.545), ash * 0.38);',
+    '  owPaint = mix(owPaint, vec3(0.705, 0.575, 0.500), ash * 0.36);',
     '  float spawnLift = 1.0 - smoothstep(2.4, 9.5, length(owXz));',
-    '  owPaint = mix(owPaint, vec3(0.820, 0.640, 0.480), spawnLift * 0.48);',
+    '  owPaint = mix(owPaint, vec3(0.805, 0.575, 0.435), spawnLift * 0.46);',
     '}',
     'if (uKind > 2.5 && uKind < 3.5) {',
     '  owPaint = mix(owPaint, uSlope, (1.0 - owMacro) * 0.28);',
@@ -355,7 +355,7 @@ export function applyTerrainArt(
         )
         mat.userData.owShader = shader
     }
-    mat.customProgramCacheKey = () => 'ow-terrain-paint-v3'
+    mat.customProgramCacheKey = () => 'ow-terrain-paint-v4'
     mat.needsUpdate = true
 }
 
