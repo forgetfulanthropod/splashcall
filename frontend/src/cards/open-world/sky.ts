@@ -149,6 +149,7 @@ const VISTA_FRAG = [
     'uniform vec3 uHaze;',
     'uniform vec3 uSunDir;',
     'uniform vec3 uSunColor;',
+    'uniform float uHazeAmt;',
     'varying vec3 vWorld;',
     'varying vec3 vColor;',
     'varying float vShade;',
@@ -157,10 +158,10 @@ const VISTA_FRAG = [
     '  float rim = pow(max(dot(normalize(uSunDir), vec3(0.0, 0.35, 0.0)), 0.0), 1.4);',
     '  col += uSunColor * rim * 0.08;',
     '  float dist = length(vWorld.xz - cameraPosition.xz);',
-    '  float air = smoothstep(110.0, 520.0, dist);',
+    '  float air = smoothstep(90.0, 520.0, dist);',
     '  float luma = dot(col, vec3(0.299, 0.587, 0.114));',
-    '  col = mix(col, vec3(luma), air * 0.28);',
-    '  col = mix(col, uHaze, air * 0.40);',
+    '  col = mix(col, vec3(luma), air * uHazeAmt * 0.55);',
+    '  col = mix(col, uHaze, air * uHazeAmt);',
     '  gl_FragColor = vec4(col, 1.0);',
     '  #include <encodings_fragment>',
     '}',
@@ -215,32 +216,41 @@ function pushTri(
     cx: number, cy: number, cz: number,
     tint: THREE.Color
 ): void {
+    pushTriV(positions, colors, ax, ay, az, bx, by, bz, cx, cy, cz, tint, tint, tint)
+}
+
+function pushTriV(
+    positions: number[],
+    colors: number[],
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+    ca: THREE.Color,
+    cb: THREE.Color,
+    cc: THREE.Color
+): void {
     positions.push(ax, ay, az, bx, by, bz, cx, cy, cz)
-    for (let i = 0; i < 3; i++) colors.push(tint.r, tint.g, tint.b)
+    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b)
 }
 
 function ridgeHeight(kind: SkyBiome, ang: number, ring: number, hero: number, seed: number): number {
     const n = Math.sin(ang * 3.0 + seed) * 0.5 + Math.sin(ang * 7.0 - seed * 1.7) * 0.28 + Math.sin(ang * 13.0 + ring) * 0.12
     const wave = (n + 0.9) * 0.5
-    if (kind === 'beach') {
-        const island = Math.pow(Math.max(0, Math.cos(ang - hero)), 8.0)
-        return 3 + wave * (ring === 0 ? 5 : 8) + island * (ring === 2 ? 86 : ring === 1 ? 48 : 14)
+    const valley = 0.55 + 0.45 * Math.sin(ang * 5.0 + seed * 0.7)
+    let lo = 6
+    let hi = 16
+    if (ring === 1) {
+        lo = 14
+        hi = 34
+    } else if (ring === 2) {
+        lo = 24
+        hi = 62
     }
-    if (kind === 'ember') {
-        const cone = Math.pow(Math.max(0, Math.cos(ang - hero)), 5.5)
-        return 5 + wave * (ring === 0 ? 7 : 10) + cone * (ring === 2 ? 112 : ring === 1 ? 58 : 18)
-    }
-    if (kind === 'dunes' || kind === 'bazaar') {
-        const mesa = Math.pow(Math.max(0.08, Math.cos(ang * 2.0 - hero)), 4.0)
-        return 3 + wave * 5 + mesa * (ring === 2 ? 62 : ring === 1 ? 34 : 12)
-    }
-    if (kind === 'frost') {
-        const peak = Math.pow(Math.max(0, Math.cos(ang - hero)), 4.6)
-        return 5 + wave * 8 + peak * (ring === 2 ? 128 : ring === 1 ? 64 : 18)
-    }
-    const alpine = Math.pow(Math.max(0, Math.cos(ang - hero)), 4.8)
-    const ridge = Math.pow(Math.max(0, Math.cos(ang * 3.0 + 0.7)), 3.0)
-    return 4 + wave * (ring === 0 ? 5 : 8) + ridge * (ring === 2 ? 22 : 10) + alpine * (ring === 2 ? 122 : ring === 1 ? 58 : 16)
+    let peak = Math.pow(Math.max(0, Math.cos(ang - hero)), ring === 2 ? 3.4 : 2.6)
+    if (kind === 'beach') peak = Math.pow(Math.max(0, Math.cos(ang - hero)), 5.0)
+    if (kind === 'dunes' || kind === 'bazaar') peak = Math.pow(Math.max(0.05, Math.cos(ang * 2.0 - hero)), 2.8)
+    const h = lo + (hi - lo) * (wave * 0.42 + peak * 0.58) * valley
+    return Math.max(lo * 0.72, Math.min(hi, h))
 }
 
 function buildRing(
@@ -250,14 +260,25 @@ function buildRing(
     look: VistaLook,
     seed: number
 ): THREE.BufferGeometry {
-    const segs = ring === 2 ? 64 : 48
+    const segs = 128
     const hero = Math.atan2(LOOK_X, LOOK_Z)
     const positions: number[] = []
     const colors: number[] = []
     const base = lin(ring === 0 ? look.near : ring === 1 ? look.mid : look.far)
     const peak = lin(look.peak)
     const accent = lin(look.accent)
-    const tint = new THREE.Color()
+    const haze = lin(look.haze)
+    const tintAt = (ang: number, height: number, lift: number): THREE.Color => {
+        const tint = base.clone()
+        const snow = kind === 'meadow' || kind === 'frost' ? Math.max(0, (height - 28) / 34) : 0
+        tint.lerp(peak, snow)
+        if (kind === 'ember' && height > 36) tint.lerp(accent, 0.28)
+        if (kind === 'dunes' || kind === 'bazaar') tint.lerp(accent, 0.12 + 0.1 * Math.sin(ang * 4.0))
+        tint.lerp(haze, ring === 2 ? 0.28 : ring === 1 ? 0.16 : 0.08)
+        if (lift < 0.4) tint.lerp(haze, 0.12)
+        return tint
+    }
+    const baseY = ring === 2 ? -1.5 : 0.05
     for (let i = 0; i < segs; i++) {
         const a0 = (i / segs) * Math.PI * 2
         const a1 = ((i + 1) / segs) * Math.PI * 2
@@ -272,19 +293,19 @@ function buildRing(
         const iz0 = Math.cos(a0) * inner
         const ix1 = Math.sin(a1) * inner
         const iz1 = Math.cos(a1) * inner
-        const snow = kind === 'meadow' || kind === 'frost' ? Math.max(0, (Math.max(h0, h1) - 28) / 40) : 0
-        tint.copy(base).lerp(peak, snow)
-        if (kind === 'ember' && Math.max(h0, h1) > 36) tint.lerp(accent, 0.28)
-        if (kind === 'dunes' || kind === 'bazaar') tint.lerp(accent, 0.12 + 0.1 * Math.sin(a0 * 4.0))
-        pushTri(positions, colors, ix0, 0.2, iz0, x0, h0, z0, x1, h1, z1, tint)
-        pushTri(positions, colors, ix0, 0.2, iz0, x1, h1, z1, ix1, 0.2, iz1, tint)
+        const cBase0 = tintAt(a0, h0, 0)
+        const cBase1 = tintAt(a1, h1, 0)
+        const cPeak0 = tintAt(a0, h0, 1)
+        const cPeak1 = tintAt(a1, h1, 1)
+        pushTriV(positions, colors, ix0, baseY, iz0, x0, h0, z0, x1, h1, z1, cBase0, cPeak0, cPeak1)
+        pushTriV(positions, colors, ix0, baseY, iz0, x1, h1, z1, ix1, baseY, iz1, cBase0, cPeak1, cBase1)
         const back = radius + 10
         const bx0 = Math.sin(a0) * back
         const bz0 = Math.cos(a0) * back
         const bx1 = Math.sin(a1) * back
         const bz1 = Math.cos(a1) * back
-        pushTri(positions, colors, x0, h0, z0, bx0, 0.1, bz0, bx1, 0.1, bz1, tint)
-        pushTri(positions, colors, x0, h0, z0, bx1, 0.1, bz1, x1, h1, z1, tint)
+        pushTriV(positions, colors, x0, h0, z0, bx0, baseY, bz0, bx1, baseY, bz1, cPeak0, cBase0, cBase1)
+        pushTriV(positions, colors, x0, h0, z0, bx1, baseY, bz1, x1, h1, z1, cPeak0, cBase1, cPeak1)
     }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -294,17 +315,23 @@ function buildRing(
 }
 
 function buildSkirt(kind: SkyBiome, look: VistaLook): THREE.BufferGeometry {
-    const segs = 64
+    const segs = 128
     const inner = 50
     const outer = 150
     const positions: number[] = []
     const colors: number[] = []
-    const tint = lin(kind === 'beach' ? '#d7c49a' : look.near)
+    const innerHex = kind === 'beach' ? '#e3cca0'
+        : kind === 'dunes' || kind === 'bazaar' ? '#c4a15a'
+            : kind === 'ember' ? '#443d44'
+                : kind === 'frost' ? '#e6eef4'
+                    : '#6e8b45'
+    const innerTint = lin(innerHex)
+    const outerTint = lin(kind === 'beach' ? '#d7c49a' : look.near)
     for (let i = 0; i < segs; i++) {
         const a0 = (i / segs) * Math.PI * 2
         const a1 = ((i + 1) / segs) * Math.PI * 2
-        const y0 = 0.15 + Math.sin(a0 * 3.0) * 0.8
-        const y1 = 0.15 + Math.sin(a1 * 3.0) * 0.8
+        const y0 = -0.18 + Math.sin(a0 * 3.0) * 0.35
+        const y1 = -0.18 + Math.sin(a1 * 3.0) * 0.35
         const ix0 = Math.sin(a0) * inner
         const iz0 = Math.cos(a0) * inner
         const ix1 = Math.sin(a1) * inner
@@ -313,8 +340,8 @@ function buildSkirt(kind: SkyBiome, look: VistaLook): THREE.BufferGeometry {
         const oz0 = Math.cos(a0) * outer
         const ox1 = Math.sin(a1) * outer
         const oz1 = Math.cos(a1) * outer
-        pushTri(positions, colors, ix0, y0, iz0, ox0, y0 + 1.4, oz0, ox1, y1 + 1.4, oz1, tint)
-        pushTri(positions, colors, ix0, y0, iz0, ox1, y1 + 1.4, oz1, ix1, y1, iz1, tint)
+        pushTriV(positions, colors, ix0, y0, iz0, ox0, y0 + 0.7, oz0, ox1, y1 + 0.7, oz1, innerTint, outerTint, outerTint)
+        pushTriV(positions, colors, ix0, y0, iz0, ox1, y1 + 0.7, oz1, ix1, y1, iz1, innerTint, outerTint, innerTint)
     }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -349,7 +376,7 @@ function makeClouds(kind: SkyBiome, seed: number): THREE.InstancedMesh {
     const count = 18
     const geo = puffGeometry()
     const mat = new THREE.MeshStandardMaterial({
-        color: lin(kind === 'ember' ? '#e8b090' : '#f4efe4'),
+        color: 0xffffff,
         roughness: 0.92,
         metalness: 0,
         fog: false,
@@ -383,12 +410,13 @@ function makeClouds(kind: SkyBiome, seed: number): THREE.InstancedMesh {
     return mesh
 }
 
-function makeVistaMaterial(haze: string): THREE.ShaderMaterial {
+function makeVistaMaterial(haze: string, hazeAmt: number): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
         uniforms: {
             uHaze: { value: lin(haze) },
             uSunDir: { value: new THREE.Vector3(LOOK_X, 0.5, LOOK_Z).normalize() },
             uSunColor: { value: lin('#ffe3b3') },
+            uHazeAmt: { value: hazeAmt },
         },
         vertexShader: VISTA_VERT,
         fragmentShader: VISTA_FRAG,
@@ -439,17 +467,22 @@ export function createSkyRig(scene: THREE.Scene, spec: WorldSpec, kind: SkyBiome
 
     const seed = typeof spec.seed === 'number' ? spec.seed : 1
     let look = vistaLook(kind, spec.sky)
-    const vistaMat = makeVistaMaterial(look.haze)
+    const skirtMat = makeVistaMaterial(look.haze, 0.22)
+    const ringMats = [
+        makeVistaMaterial(look.haze, 0.24),
+        makeVistaMaterial(look.haze, 0.42),
+        makeVistaMaterial(look.haze, 0.70),
+    ]
     const vista = new THREE.Group()
     vista.name = 'vista-rig'
     const rings: THREE.Mesh[] = []
-    const radii = [186, 312, VISTA_RADIUS]
-    const skirt = new THREE.Mesh(buildSkirt(kind, look), vistaMat)
+    const radii = [185, 315, VISTA_RADIUS]
+    const skirt = new THREE.Mesh(buildSkirt(kind, look), skirtMat)
     skirt.frustumCulled = false
     skirt.name = 'vista-skirt'
     vista.add(skirt)
     for (let i = 0; i < radii.length; i++) {
-        const mesh = new THREE.Mesh(buildRing(kind, radii[i], i, look, seed + i * 17), vistaMat)
+        const mesh = new THREE.Mesh(buildRing(kind, radii[i], i, look, seed + i * 17), ringMats[i])
         mesh.frustumCulled = false
         mesh.name = 'vista-ring-' + i
         mesh.renderOrder = -2
@@ -473,7 +506,8 @@ export function createSkyRig(scene: THREE.Scene, spec: WorldSpec, kind: SkyBiome
             const skyMat = sky.material as THREE.ShaderMaterial
             skyMat.uniforms.uTime.value = t
             skyMat.uniforms.uSunDir.value.copy(state.sunDir)
-            vistaMat.uniforms.uSunDir.value.copy(state.sunDir)
+            skirtMat.uniforms.uSunDir.value.copy(state.sunDir)
+            for (let i = 0; i < ringMats.length; i++) ringMats[i].uniforms.uSunDir.value.copy(state.sunDir)
             root.position.set(state.camera.position.x, 0, state.camera.position.z)
             sun.position.copy(state.sunDir).multiplyScalar(420)
             const moonDir = state.sunDir.clone().multiplyScalar(-1)
@@ -487,12 +521,14 @@ export function createSkyRig(scene: THREE.Scene, spec: WorldSpec, kind: SkyBiome
         setSky(nextSky: WorldSpec['sky'], cycle: number, dusk: boolean): void {
             paintSkyUniforms(sky, nextSky, cycle, dusk, kind)
             look = vistaLook(kind, nextSky)
-            vistaMat.uniforms.uHaze.value.copy(lin(look.haze))
+            skirtMat.uniforms.uHaze.value.copy(lin(look.haze))
+            for (let i = 0; i < ringMats.length; i++) ringMats[i].uniforms.uHaze.value.copy(lin(look.haze))
         },
         setBiome(next: SkyBiome): void {
             kind = next
             look = vistaLook(kind, spec.sky)
-            vistaMat.uniforms.uHaze.value.copy(lin(look.haze))
+            skirtMat.uniforms.uHaze.value.copy(lin(look.haze))
+            for (let i = 0; i < ringMats.length; i++) ringMats[i].uniforms.uHaze.value.copy(lin(look.haze))
             skirt.geometry.dispose()
             skirt.geometry = buildSkirt(kind, look)
             for (let i = 0; i < rings.length; i++) {

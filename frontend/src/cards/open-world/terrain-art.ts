@@ -253,7 +253,7 @@ const FRAG_PAINT = [
     '}',
     'owPaint = mix(owPaint, uWet, owWet * 0.55);',
     'owPaint *= mix(1.0, 0.82, owWet);',
-    'diffuseColor.rgb = mix(owPaint, diffuseColor.rgb, 0.16);',
+    'diffuseColor.rgb = owPaint;',
     'float owDist = length(vOwWorld - cameraPosition);',
     'float owAir = smoothstep(28.0, 92.0, owDist);',
     'float owLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));',

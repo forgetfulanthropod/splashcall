@@ -491,8 +491,10 @@ export function makeParticles(kind: BiomeKind, seed: number): ParticleField {
 function grassGeometry(): THREE.BufferGeometry {
     const geo = new THREE.BufferGeometry()
     const positions = new Float32Array([
-        -0.04, 0, 0, 0.04, 0, 0, 0.0, 0.42, 0.02,
-        0, 0, -0.04, 0, 0, 0.04, 0.02, 0.38, 0,
+        -0.16, 0, 0.02, 0.16, 0, -0.02, 0.02, 0.34, 0.05,
+        -0.12, 0, -0.08, 0.10, 0, 0.12, -0.04, 0.30, -0.02,
+        0.04, 0, -0.14, 0.18, 0, 0.06, 0.08, 0.28, 0.08,
+        -0.18, 0, 0.08, -0.02, 0, 0.16, -0.08, 0.26, 0.10,
     ])
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.computeVertexNormals()
@@ -511,7 +513,7 @@ export function makeGroundLife(
     const out: THREE.Object3D[] = []
     const grassCount = kind === 'ember' || kind === 'dunes' || kind === 'frost' ? 90 : 280
     const grassMat = new THREE.MeshStandardMaterial({
-        color: lin(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#c4a15a' : kind === 'ember' ? '#855a3d' : kind === 'frost' ? '#b3cbe0' : spec.palette.high),
+        color: 0xffffff,
         roughness: 0.86,
         metalness: 0,
         side: THREE.DoubleSide,
@@ -529,7 +531,7 @@ export function makeGroundLife(
         if (inWater(x, z, marks, 0.35)) continue
         dummy.position.set(x, heightAt(x, z), z)
         dummy.rotation.set(0, rand() * Math.PI * 2, 0)
-        dummy.scale.setScalar(0.7 + rand() * 0.7)
+        dummy.scale.set(1.15 + rand() * 0.7, 0.72 + rand() * 0.45, 1.15 + rand() * 0.7)
         dummy.updateMatrix()
         grass.setMatrixAt(placed, dummy.matrix)
         const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#e2a86b' : kind === 'ember' ? '#b66e3e' : kind === 'frost' ? '#e6eef4' : spec.palette.high)
@@ -548,7 +550,7 @@ export function makeGroundLife(
 
     const flowerCount = kind === 'meadow' || kind === 'village' ? 70 : kind === 'beach' ? 36 : 18
     const flowerGeo = new THREE.SphereGeometry(0.07, 6, 5)
-    const flowerMat = new THREE.MeshStandardMaterial({ color: lin('#c9b44c'), roughness: 0.78 })
+    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 })
     const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount)
     flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)
     const petals = ['#f2d56a', '#f27cbf', '#f7f4ee', '#f08a2c', '#dce6ff']
@@ -716,7 +718,7 @@ export function makeBiomeAccents(
 }
 
 export function foliageTintFor(kind: BiomeKind, fallback: string): string {
-    if (kind === 'frost') return '#2f5a52'
+    if (kind === 'frost') return '#4d8c7f'
     if (kind === 'ember') return '#855a3d'
     if (kind === 'dunes' || kind === 'bazaar') return '#7d8a52'
     if (kind === 'beach') return '#7a9454'
@@ -724,9 +726,12 @@ export function foliageTintFor(kind: BiomeKind, fallback: string): string {
 }
 
 export function applyFoliageLook(mat: THREE.MeshStandardMaterial, foliageHex: string, wind: boolean): void {
-    const tint = lin(foliageHex)
-    mat.color.copy(tint)
+    mat.color.set(0xffffff)
     mat.roughness = 0.82
+    if (foliageHex === '#4d8c7f' || foliageHex === '#2f5a52') {
+        mat.emissive.copy(lin('#3a6b65'))
+        mat.emissiveIntensity = 0.06
+    }
     if (!wind) return
     mat.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = { value: 0 }

@@ -2974,7 +2974,7 @@ function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, 
     const mat = new THREE.MeshStandardMaterial({
         map: tex,
         bumpMap: bump,
-        bumpScale: 0.08,
+        bumpScale: 0,
         vertexColors: true,
         roughness: 0.9,
         metalness: 0.02,
