@@ -4,6 +4,15 @@
  */
 
 const { dressWorld, placeName } = require('./biome')
+const {
+    FOREGROUND_POI_M,
+    LOOK_X,
+    LOOK_Z,
+    PERP_X,
+    PERP_Z,
+    PLAY_RADIUS,
+    WEENIE_POI_M,
+} = require('./constants')
 const { generateContent } = require('./game')
 const { placeGems } = require('./gems')
 const { goodsFromDefs, legacyToItemDefs, rollGear, sanitizeItemDefs, traderStock } = require('./items')
@@ -15,12 +24,12 @@ const { buildPlacements, practiceWorldFor, sanitizeWorld } = require('./spec')
 const LANDMARK_KINDS = ['grove', 'pond', 'rock', 'ruin', 'well', 'camp', 'shrine', 'dock', 'bridge']
 
 const BIOME_LANDMARKS = {
-    meadow: ['grove', 'pond', 'well'],
-    desert: ['ruin', 'camp'],
-    snow: ['shrine', 'rock'],
-    swamp: ['pond', 'grove'],
-    volcanic: ['ruin', 'rock'],
-    beach: ['dock', 'camp'],
+    meadow: ['grove', 'pond', 'well', 'camp', 'shrine', 'rock'],
+    desert: ['ruin', 'camp', 'rock', 'well', 'shrine', 'grove'],
+    snow: ['shrine', 'rock', 'camp', 'grove', 'ruin', 'well'],
+    swamp: ['pond', 'grove', 'camp', 'well', 'ruin', 'rock'],
+    volcanic: ['ruin', 'rock', 'camp', 'shrine', 'well', 'grove'],
+    beach: ['dock', 'camp', 'pond', 'rock', 'shrine', 'grove'],
 }
 
 const LANDMARK_NAMES = {
@@ -41,23 +50,33 @@ const BIOME_LANDMARK_NAMES = {
 }
 
 const LANDMARK_R = {
-    grove: 4,
-    pond: 3.5,
-    rock: 2,
-    ruin: 4,
-    well: 2,
-    camp: 3,
-    shrine: 2.5,
-    dock: 3.5,
-    bridge: 3,
+    grove: 5.5,
+    pond: 4.2,
+    rock: 2.6,
+    ruin: 5.2,
+    well: 2.4,
+    camp: 3.6,
+    shrine: 3.2,
+    dock: 4.2,
+    bridge: 3.4,
+}
+
+const WEENIE_KIND = {
+    meadow: 'grove',
+    desert: 'ruin',
+    snow: 'shrine',
+    swamp: 'grove',
+    volcanic: 'ruin',
+    beach: 'dock',
 }
 
 const LANDMARK_FALLBACK = [
-    { x: 8, z: 0 },
-    { x: -8, z: 6 },
-    { x: 0, z: -10 },
-    { x: 10, z: 10 },
-    { x: -12, z: -8 },
+    { x: LOOK_X * 20, z: LOOK_Z * 20 },
+    { x: LOOK_X * 48 + PERP_X * 18, z: LOOK_Z * 48 + PERP_Z * 18 },
+    { x: LOOK_X * 52 - PERP_X * 22, z: LOOK_Z * 52 - PERP_Z * 22 },
+    { x: LOOK_X * 78 + PERP_X * 28, z: LOOK_Z * 78 + PERP_Z * 28 },
+    { x: LOOK_X * 86 - PERP_X * 16, z: LOOK_Z * 86 - PERP_Z * 16 },
+    { x: LOOK_X * WEENIE_POI_M, z: LOOK_Z * WEENIE_POI_M },
 ]
 
 function round3(value) {
@@ -70,13 +89,26 @@ function landmarkTable(spec) {
     return table != null ? table : BIOME_LANDMARKS.meadow
 }
 
-function tooCloseTo(placed, x, z) {
+function tooCloseTo(placed, x, z, gap) {
+    const need = gap == null ? 25 : gap
     for (let i = 0; i < placed.length; i++) {
         const dx = x - placed[i].x
         const dz = z - placed[i].z
-        if (dx * dx + dz * dz < 49) return true
+        if (dx * dx + dz * dz < need * need) return true
     }
     return false
+}
+
+function alongLook(x, z) {
+    return x * LOOK_X + z * LOOK_Z
+}
+
+function latLook(x, z) {
+    return x * PERP_X + z * PERP_Z
+}
+
+function inPlay(x, z, pad) {
+    return Math.hypot(x, z) <= PLAY_RADIUS - (pad == null ? 8 : pad)
 }
 
 let landmarkBiome = 'meadow'
@@ -91,43 +123,186 @@ function placeLandmarks(spec, rand) {
     const roll = typeof rand === 'function' ? rand : function half() { return 0.5 }
     landmarkBiome = spec != null && typeof spec.biome === 'string' ? spec.biome : 'meadow'
     const table = landmarkTable(spec)
-    const count = 2 + Math.floor(roll() * 4)
+    const count = 5 + (roll() > 0.45 ? 1 : 0)
     const placed = []
     const used = {}
+    const weenieKind = WEENIE_KIND[landmarkBiome] || table[0]
+    const frontKind = table[0]
+    const frontDist = 16 + roll() * 8
+    const frontLat = (roll() - 0.5) * 3.2
+    pushLandmark(
+        placed,
+        used,
+        frontKind,
+        LOOK_X * frontDist + PERP_X * frontLat,
+        LOOK_Z * frontDist + PERP_Z * frontLat
+    )
+    const weenieDist = 85 + roll() * 40
+    const weenieLat = (roll() - 0.5) * 8
+    pushLandmark(
+        placed,
+        used,
+        weenieKind,
+        LOOK_X * weenieDist + PERP_X * weenieLat,
+        LOOK_Z * weenieDist + PERP_Z * weenieLat,
+        true
+    )
+    const midKinds = table.slice()
     let guard = 0
-    while (placed.length < count && guard < count * 80) {
+    while (placed.length < count && guard < count * 120) {
         guard += 1
-        const kind = table[Math.floor(roll() * table.length)]
-        const ang = roll() * Math.PI * 2
-        const radius = 3 + Math.sqrt(roll()) * 15
-        const x = round3(Math.cos(ang) * radius)
-        const z = round3(Math.sin(ang) * radius)
-        const origin = Math.hypot(x, z)
-        if (origin < 3 || origin > 18) continue
-        if (Math.abs(x) > 18 || Math.abs(z) > 18) continue
-        if (tooCloseTo(placed, x, z)) continue
+        const kind = midKinds[Math.floor(roll() * midKinds.length)]
+        const along = 36 + roll() * 58
+        const side = (roll() < 0.5 ? -1 : 1) * (16 + roll() * 28)
+        const x = round3(LOOK_X * along + PERP_X * side)
+        const z = round3(LOOK_Z * along + PERP_Z * side)
+        if (!inPlay(x, z, 10)) continue
+        if (Math.hypot(x, z) < 28) continue
+        if (tooCloseTo(placed, x, z, 25)) continue
         pushLandmark(placed, used, kind, x, z)
     }
     for (let i = 0; i < LANDMARK_FALLBACK.length && placed.length < count; i++) {
         const spot = LANDMARK_FALLBACK[i]
-        if (tooCloseTo(placed, spot.x, spot.z)) continue
+        if (tooCloseTo(placed, spot.x, spot.z, 22)) continue
+        if (!inPlay(spot.x, spot.z, 8)) continue
         const kind = table[placed.length % table.length]
         pushLandmark(placed, used, kind, spot.x, spot.z)
     }
     return placed
 }
 
-function pushLandmark(placed, used, kind, x, z) {
+function curvePoints(ax, az, bx, bz, bend, steps) {
+    const mx = (ax + bx) / 2 + PERP_X * bend
+    const mz = (az + bz) / 2 + PERP_Z * bend
+    const out = []
+    const n = Math.max(4, steps || 10)
+    for (let i = 0; i <= n; i++) {
+        const t = i / n
+        const u = 1 - t
+        out.push({
+            x: round3(u * u * ax + 2 * u * t * mx + t * t * bx),
+            z: round3(u * u * az + 2 * u * t * mz + t * t * bz),
+        })
+    }
+    return out
+}
+
+function nearestMark(marks, x, z, skipId) {
+    let best = null
+    let bestD = 1e9
+    for (let i = 0; i < marks.length; i++) {
+        if (skipId != null && marks[i].id === skipId) continue
+        const d = Math.hypot(marks[i].x - x, marks[i].z - z)
+        if (d < bestD) {
+            bestD = d
+            best = marks[i]
+        }
+    }
+    return best
+}
+
+function buildPaths(spec) {
+    const marks = spec != null && Array.isArray(spec.landmarks) ? spec.landmarks.slice() : []
+    const paths = []
+    if (marks.length === 0) {
+        paths.push({
+            id: 'path-main',
+            points: curvePoints(0, 0, LOOK_X * WEENIE_POI_M, LOOK_Z * WEENIE_POI_M, 7.5, 16),
+        })
+        return paths
+    }
+    marks.sort(function (a, b) { return alongLook(a.x, a.z) - alongLook(b.x, b.z) })
+    const weenie = marks[marks.length - 1]
+    const front = marks[0]
+    const main = []
+    const first = curvePoints(0, 0, front.x, front.z, 3.4, 8)
+    for (let i = 0; i < first.length; i++) main.push(first[i])
+    let cursor = front
+    const used = {}
+    used[front.id] = true
+    used[weenie.id] = true
+    for (let hop = 0; hop < 3; hop++) {
+        let next = null
+        let best = 1e9
+        for (let i = 0; i < marks.length; i++) {
+            if (used[marks[i].id] === true) continue
+            const d = Math.hypot(marks[i].x - cursor.x, marks[i].z - cursor.z)
+            if (d < best && alongLook(marks[i].x, marks[i].z) >= alongLook(cursor.x, cursor.z) - 4) {
+                best = d
+                next = marks[i]
+            }
+        }
+        if (next == null) break
+        used[next.id] = true
+        const bend = (hop % 2 === 0 ? 1 : -1) * (5 + hop * 1.6)
+        const seg = curvePoints(cursor.x, cursor.z, next.x, next.z, bend, 10)
+        for (let i = 1; i < seg.length; i++) main.push(seg[i])
+        cursor = next
+    }
+    const last = curvePoints(cursor.x, cursor.z, weenie.x, weenie.z, -6.2, 12)
+    for (let i = 1; i < last.length; i++) main.push(last[i])
+    paths.push({ id: 'path-main', points: main })
+    for (let i = 0; i < marks.length; i++) {
+        if (used[marks[i].id] === true) continue
+        const anchor = nearestMark(marks.filter(function (mark) { return used[mark.id] === true }), marks[i].x, marks[i].z, marks[i].id) || front
+        const bend = latLook(marks[i].x, marks[i].z) >= 0 ? 4.5 : -4.5
+        paths.push({
+            id: 'path-' + marks[i].id,
+            points: curvePoints(anchor.x, anchor.z, marks[i].x, marks[i].z, bend, 8),
+        })
+        used[marks[i].id] = true
+    }
+    return paths
+}
+
+function placeChests(spec, rand) {
+    const roll = typeof rand === 'function' ? rand : function half() { return 0.5 }
+    const marks = spec != null && Array.isArray(spec.landmarks) ? spec.landmarks : []
+    const chests = []
+    const want = 4 + Math.floor(roll() * 3)
+    function pushChest(x, z, kind) {
+        if (!inPlay(x, z, 6)) return
+        if (Math.hypot(x, z) < 10) return
+        for (let i = 0; i < chests.length; i++) {
+            if (Math.hypot(chests[i].x - x, chests[i].z - z) < 12) return
+        }
+        chests.push({
+            id: 'c' + chests.length,
+            x: round3(x),
+            z: round3(z),
+            kind: kind || 'chest',
+            gems: 4 + Math.floor(roll() * 5),
+        })
+    }
+    for (let i = 0; i < marks.length && chests.length < want; i++) {
+        const mark = marks[i]
+        const ang = roll() * Math.PI * 2
+        const dist = (Number(mark.r) || 3) + 2.4 + roll() * 1.6
+        pushChest(mark.x + Math.cos(ang) * dist, mark.z + Math.sin(ang) * dist, i === marks.length - 1 ? 'relic' : 'chest')
+    }
+    let guard = 0
+    while (chests.length < want && guard < 40) {
+        guard += 1
+        const along = 40 + roll() * 70
+        const side = (roll() < 0.5 ? -1 : 1) * (28 + roll() * 36)
+        pushChest(LOOK_X * along + PERP_X * side, LOOK_Z * along + PERP_Z * side, 'relic')
+    }
+    return chests
+}
+
+function pushLandmark(placed, used, kind, x, z, hero) {
     const safe = LANDMARK_KINDS.indexOf(kind) >= 0 ? kind : 'grove'
     const n = (used[safe] || 0) + 1
     used[safe] = n
+    const radius = LANDMARK_R[safe] * (hero === true ? 1.55 : 1)
     placed.push({
         id: n === 1 ? 'lm-' + safe : 'lm-' + safe + '-' + n,
         name: landmarkName(safe, landmarkBiome),
         kind: safe,
         x: round3(x),
         z: round3(z),
-        r: LANDMARK_R[safe],
+        r: round3(Math.min(9.5, radius)),
+        hero: hero === true,
     })
 }
 
@@ -153,7 +328,13 @@ function stampNpcIds(enemies, npcs) {
             }
         }
         if (persona == null) persona = npcs[index]
-        if (persona != null) copy.npcId = persona.id
+        if (persona != null) {
+            copy.npcId = persona.id
+            if (Number.isFinite(Number(persona.x)) && Number.isFinite(Number(persona.z))) {
+                copy.x = Number(persona.x)
+                copy.z = Number(persona.z)
+            }
+        }
         return copy
     })
 }
@@ -169,16 +350,29 @@ function decorateWorld(spec, seed) {
         && Array.isArray(clean.quests) && clean.quests.length >= 3
         && Array.isArray(clean.itemDefs) && clean.itemDefs.length >= 2
         && Array.isArray(clean.traderStock) && clean.traderStock.length >= 1) {
+        if (!Array.isArray(clean.paths) || clean.paths.length === 0 || !Array.isArray(clean.chests) || clean.chests.length < 4) {
+            const patched = Object.assign({}, clean)
+            if (!Array.isArray(patched.paths) || patched.paths.length === 0) patched.paths = buildPaths(patched)
+            if (!Array.isArray(patched.chests) || patched.chests.length < 4) patched.chests = placeChests(patched, fork(stable, 'chests'))
+            return sanitizeWorld(patched)
+        }
         return clean
     }
     const landmarks = Array.isArray(clean.landmarks) && clean.landmarks.length >= 2
         ? clean.landmarks
         : placeLandmarks(clean, fork(stable, 'landmarks'))
     const marked = sanitizeWorld(Object.assign({}, clean, { landmarks: landmarks, seed: stable }))
+    const paths = Array.isArray(clean.paths) && clean.paths.length > 0 && clean.seed === stable
+        ? clean.paths
+        : buildPaths(marked)
+    marked.paths = paths
     const placements = buildPlacements(marked)
     const gems = Array.isArray(clean.gems) && clean.gems.length >= 8 && clean.seed === stable
         ? clean.gems
         : placeGems(marked, fork(stable, 'gems'), placements)
+    const chests = Array.isArray(clean.chests) && clean.chests.length >= 4 && clean.seed === stable
+        ? clean.chests
+        : placeChests(marked, fork(stable, 'chests'))
     const personas = practicePersonas(marked.name, landmarks)
     const npcs = personas != null ? personas : generateCast(stable, marked.biome, landmarks)
     const enemies = personas != null
@@ -187,6 +381,8 @@ function decorateWorld(spec, seed) {
     const built = sanitizeWorld(Object.assign({}, marked, {
         landmarks: landmarks,
         gems: gems,
+        chests: chests,
+        paths: paths,
         npcs: npcs,
         enemies: enemies,
         seed: stable,
@@ -314,6 +510,10 @@ function applyDressing(world, idea) {
         },
     })
     if (dressed.landmarks.length > 0) next.landmarks = dressed.landmarks
+    next.paths = buildPaths(next)
+    if (!Array.isArray(next.chests) || next.chests.length < 4) {
+        next.chests = placeChests(next, fork(next.seed || 1, 'chests'))
+    }
     return sanitizeWorld(next)
 }
 
@@ -324,4 +524,6 @@ module.exports = {
     applyDressing,
     placeLandmarks,
     attachItems,
+    buildPaths,
+    placeChests,
 }

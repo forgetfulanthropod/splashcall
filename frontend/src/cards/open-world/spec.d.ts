@@ -95,9 +95,14 @@ export type Landmark = {
     x: number
     z: number
     r: number
+    hero?: boolean
 }
 
 export type GemSpawn = { id: string, x: number, z: number, value: 1 | 3 | 5 }
+
+export type ChestSpawn = { id: string, x: number, z: number, kind: 'chest' | 'relic', gems: number }
+
+export type PathSpline = { id: string, points: { x: number, z: number }[] }
 
 export type WorldSpec = {
     name: string
@@ -114,6 +119,8 @@ export type WorldSpec = {
     pickups: PickupSpec[]
     landmarks?: Landmark[]
     gems?: GemSpawn[]
+    chests?: ChestSpawn[]
+    paths?: PathSpline[]
     npcs?: NpcSpec[]
     seed?: number
     dressing?: Dressing

@@ -12,7 +12,7 @@ function collideRadius(spot) {
 }
 
 function assertField(gems, spots) {
-    assert.ok(gems.length >= 8 && gems.length <= 14, 'count ' + gems.length)
+    assert.ok(gems.length >= 12 && gems.length <= 18, 'count ' + gems.length)
     let near = 0
     const values = {}
     for (let i = 0; i < gems.length; i++) {

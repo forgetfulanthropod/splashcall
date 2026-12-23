@@ -4,6 +4,7 @@
  */
 
 const { fork } = require('./rng')
+const { LINA_PATH_M, LOOK_X, LOOK_Z, PERP_X, PERP_Z, PLAY_RADIUS } = require('./constants')
 
 const ARCHETYPES = ['keeper', 'guard', 'herbalist', 'trader', 'fisher', 'smith', 'bard', 'elder', 'child', 'wanderer']
 const TRAITS = ['kind', 'shy', 'proud', 'curious', 'grumpy', 'cheerful', 'anxious', 'brave', 'lazy', 'generous', 'greedy', 'dreamy']
@@ -176,10 +177,11 @@ function placeNear(mark, rand) {
     const baseX = Number.isFinite(x0) ? x0 : 0
     const baseZ = Number.isFinite(z0) ? z0 : 0
     const ang = rand() * Math.PI * 2
-    const dist = 1.1 + rand() * 1.4
+    const dist = 1.6 + rand() * 2.2
+    const edge = PLAY_RADIUS - 3
     return {
-        x: round3(clamp(baseX + Math.cos(ang) * dist, -16, 16, 0)),
-        z: round3(clamp(baseZ + Math.sin(ang) * dist, -16, 16, 0)),
+        x: round3(clamp(baseX + Math.cos(ang) * dist, -edge, edge, 0)),
+        z: round3(clamp(baseZ + Math.sin(ang) * dist, -edge, edge, 0)),
     }
 }
 
@@ -206,7 +208,7 @@ function generateCast(seed, biome, landmarks) {
         const info = ARCHETYPE_INFO[archetype]
         const voice = VOICES[archetype]
         const name = names[i]
-        const spot = placeNear(marks[i % marks.length], rand)
+        const spot = i === 0 ? linaSpot() : placeNear(marks[i % marks.length], rand)
         const likes = pickTags(rand, LIKES, 2, null)
         loose.push({
             id: slugId(name, 0),
@@ -257,12 +259,22 @@ function statsFor(archetype) {
     return { health: 22, speed: 1.5, damage: 5 }
 }
 
-function meadowSpot(index) {
+function meadowSpot(index, landmarks) {
+    const marks = marksOf(landmarks)
+    const mark = marks[index % marks.length]
     const ang = index * 2.399963 + 0.7
-    const radius = 7.2 + (index % 5) * 1.6
+    const dist = 2.4 + (index % 3) * 0.8
+    const edge = PLAY_RADIUS - 3
     return {
-        x: round3(Math.cos(ang) * radius),
-        z: round3(Math.sin(ang) * radius),
+        x: round3(clamp((Number(mark.x) || 0) + Math.cos(ang) * dist, -edge, edge, 0)),
+        z: round3(clamp((Number(mark.z) || 0) + Math.sin(ang) * dist, -edge, edge, 0)),
+    }
+}
+
+function linaSpot() {
+    return {
+        x: round3(LOOK_X * LINA_PATH_M + PERP_X * 0.55),
+        z: round3(LOOK_Z * LINA_PATH_M + PERP_Z * 0.55),
     }
 }
 
@@ -280,9 +292,10 @@ function practicePersonas(worldName, landmarks) {
     const grove = homeId(marks, 'grove')
     const pond = homeId(marks, 'pond')
     const well = homeId(marks, 'well')
-    const bram = meadowSpot(1)
-    const nia = meadowSpot(2)
-    const pip = meadowSpot(3)
+    const lina = linaSpot()
+    const bram = meadowSpot(1, marks)
+    const nia = meadowSpot(2, marks)
+    const pip = meadowSpot(3, marks)
     return sanitizeCast([
         {
             id: 'npc-lina',
@@ -308,8 +321,8 @@ function practicePersonas(worldName, landmarks) {
             questHooks: [],
             barks: ['The meadow is quiet. Nobody here swings first.'],
             affinity: 10,
-            x: -1.15,
-            z: -1.6,
+            x: lina.x,
+            z: lina.z,
         },
         {
             id: 'npc-bram',
@@ -414,8 +427,8 @@ function practicePersonas(worldName, landmarks) {
             questHooks: [],
             barks: ['I trade fair near the well.'],
             affinity: 0,
-            x: 5.4,
-            z: -3.2,
+            x: meadowSpot(4, marks).x,
+            z: meadowSpot(4, marks).z,
         },
     ], marks)
 }
@@ -564,8 +577,8 @@ function canonicalNpc(item, index, homes) {
     }
     if (npc.barks.length === 0) npc.barks = [barkLine(archetype, name)]
     if (Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.z))) {
-        npc.x = round3(clamp(item.x, -16, 16, 0))
-        npc.z = round3(clamp(item.z, -16, 16, 0))
+        npc.x = round3(clamp(item.x, -(PLAY_RADIUS - 3), PLAY_RADIUS - 3, 0))
+        npc.z = round3(clamp(item.z, -(PLAY_RADIUS - 3), PLAY_RADIUS - 3, 0))
     }
     npc._rels = Array.isArray(item.relationships) ? item.relationships : []
     return npc

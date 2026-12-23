@@ -6,7 +6,7 @@ const { hashString } = require('../src/cards/open-world/rng')
 const { offlineNotice } = require('../src/cards/open-world/game')
 
 function assertPlayable(world) {
-    assert.ok(world.landmarks.length >= 2 && world.landmarks.length <= 5)
+    assert.ok(world.landmarks.length >= 2 && world.landmarks.length <= 6)
     assert.ok(world.npcs.length >= 4 && world.npcs.length <= 6)
     assert.ok(world.gems.length >= 8)
     assert.ok(world.itemDefs.length >= 2)

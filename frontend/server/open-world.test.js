@@ -47,7 +47,7 @@ test('practice worlds are safe to render and stay the same after a second pass',
         const spots = buildPlacements(again)
         assert.ok(spots.length > 8)
         for (let s = 0; s < spots.length; s++) {
-            assert.ok(Math.hypot(spots[s].x, spots[s].z) < 23)
+            assert.ok(Math.hypot(spots[s].x, spots[s].z) < 135)
         }
         const pixels = buildGrassPixels(again.palette, 3)
         assert.equal(pixels.length, TEXTURE_SIZE * TEXTURE_SIZE * 4)

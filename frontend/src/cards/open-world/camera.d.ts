@@ -4,6 +4,8 @@ export const CAM_PULL_MIN: number
 export const FADE_OPACITY: number
 export const NEAR_FADE_M: number
 export const NEAR_FADE_OPACITY: number
+export const SPAWN_PITCH: number
+export const SPAWN_CAM_YAW: number
 
 export function pullCamera(
     origin: { x: number, y: number, z: number },

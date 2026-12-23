@@ -124,7 +124,7 @@ test('props stay off gems and NPC homes across 300 seeds', function () {
         assert.ok(props.length >= 2, idea)
         for (let i = 0; i < props.length; i++) {
             const prop = props[i]
-            assert.ok(Math.hypot(prop.x, prop.z) + prop.collide <= 23, idea + ' ' + prop.id)
+            assert.ok(Math.hypot(prop.x, prop.z) + prop.collide <= 135, idea + ' ' + prop.id)
             for (let g = 0; g < gems.length; g++) {
                 const dist = Math.hypot(prop.x - gems[g].x, prop.z - gems[g].z)
                 assert.ok(dist >= prop.collide, idea + ' gem ' + prop.id)
