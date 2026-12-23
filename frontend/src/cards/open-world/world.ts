@@ -33,7 +33,7 @@ import {
 } from './art'
 import { applyTerrainArt, updateTerrainArt } from './terrain-art'
 import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle } from './architecture'
-import { spawnFoliage } from './foliage'
+import { FoliageHandle, spawnFoliage } from './foliage'
 import { spawnWildlife, styleGemMesh, WildlifeHandle } from './wildlife'
 import { disposeDust, ensureDust, findTraveler, makeTraveler, poseTraveler, puffDust, tickDust } from './traveler'
 import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind, SPAWN_CAM_YAW, SPAWN_PITCH } from './camera'
@@ -41,7 +41,6 @@ import {
     COVER_CULL_M,
     LOOK_X,
     LOOK_Z,
-    PATH_HALF_WIDTH,
     PLAY_RADIUS,
     RIM_START,
     TREE_CULL_M,
@@ -50,7 +49,8 @@ import {
     pathColorFor,
 } from './constants'
 import { calmAll, glideStep, GLIDE_FORWARD, GRAVITY, homeMood, JUMP_SPEED, nearestStrike, NpcState, RUN_SPEED, stepNpc, strikeReport, STRIKE_REACH, strikeDamage, WALK_SPEED } from './game'
-import { buildPaths } from './worldgen'
+import { fallenDrawOffset, settleFallenY, slopeTilt } from './fallen'
+import { bindTerrainLayout, pathWeight, pondRimY, pondWaterY, slopeGradient, terrainHeight } from './terrain'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
 import {
     ASSET_INFO,
@@ -484,6 +484,9 @@ export function mountWorld(
     }
     const architecture: ArchitectureHandle = spawnArchitecture(scene, spec, waterMarks, heightAt, biomeKind(spec))
     for (let i = 0; i < architecture.waters.length; i++) art.waters.push(architecture.waters[i])
+    seatPondWaters(architecture, landmarkList, spec.hills)
+    spawnPondBasins(scene, landmarkList, heightAt, spec)
+    spawnPathStory(scene, spec, heightAt, waterMarks)
     const dressingProps = spec.dressing != null ? spec.dressing.props : []
     if (dressingProps.length > 0) {
         for (let i = 0; i < dressingProps.length; i++) {
@@ -495,6 +498,8 @@ export function mountWorld(
     ensureDust(scene)
 
     const foliage = spawnFoliage(scene, spec, placements, heightAt, waterMarks, colliders, biomeKind(spec))
+    cullSpawnTrees(foliage)
+    canvas.dataset.trees = String(foliage.canopies.length)
     for (let i = 0; i < foliage.occluders.length; i++) occluderMeshes.push(foliage.occluders[i])
     for (let i = 0; i < foliage.canopies.length; i++) canopies.push(foliage.canopies[i])
     foliage.fadeGroups.forEach((group, id) => fadeGroups.set(id, group))
@@ -1366,23 +1371,26 @@ export function mountWorld(
                     enemy.weapon.rotation.set(-Math.PI / 2, 0, 0)
                 }
                 enemy.root.scale.set(enemy.scale, enemy.scale, enemy.scale)
-                const ground = heightAt(enemy.x, enemy.z)
-                let drawX = enemy.x
-                let drawZ = enemy.z
-                const behind = Math.hypot(enemy.x - pos.x, enemy.z - pos.z)
-                if (behind < 1.35) {
-                    drawX += Math.sin(facing + Math.PI / 2) * 0.85
-                    drawZ += Math.cos(facing + Math.PI / 2) * 0.85
-                }
+                const drawn = fallenDrawOffset(enemy.x, enemy.z, pos.x, pos.z, facing)
+                const drawX = drawn.drawX
+                const drawZ = drawn.drawZ
+                const ground = heightAt(drawX, drawZ)
+                const grade = slopeGradient(drawX, drawZ, spec.hills)
+                const tilt = slopeTilt(grade.dx, grade.dz)
+                enemy.root.rotation.set(
+                    tip + tilt.pitch * 0.42,
+                    enemy.yaw,
+                    Math.min(0.42, fall * 0.48) + tilt.roll * 0.42
+                )
                 enemy.root.position.set(drawX, ground + 0.22 + Math.sin(Math.min(1, fall) * Math.PI) * 0.08, drawZ)
                 enemy.root.updateMatrixWorld(true)
                 const fallenBox = new THREE.Box3().setFromObject(enemy.root)
-                if (fallenBox.min.y < ground) enemy.root.position.y += ground - fallenBox.min.y
+                enemy.root.position.y += settleFallenY(fallenBox.min.y, ground)
                 if (enemy.stars != null) {
                     enemy.stars.visible = true
-                    enemy.stars.position.set(drawX, ground + 0.95, drawZ)
+                    enemy.stars.position.set(drawX, ground + 0.72, drawZ)
                     enemy.stars.rotation.y += reduceMotion ? 0 : dt * 6
-                    enemy.stars.scale.setScalar(1.55)
+                    enemy.stars.scale.setScalar(1)
                 }
                 enemy.bar.visible = false
                 if (enemy.dying <= 0) standBackUp(enemy)
@@ -1768,7 +1776,7 @@ export function mountWorld(
     }
 
     function spawnEnemies(): void {
-        const starGeo = new THREE.OctahedronGeometry(0.16, 0)
+        const starGeo = new THREE.OctahedronGeometry(0.085, 0)
         const starMat = new THREE.MeshBasicMaterial({ color: '#ffcc33' })
         let index = 0
         for (let k = 0; k < spec.enemies.length; k++) {
@@ -1815,8 +1823,8 @@ export function mountWorld(
                 for (let s = 0; s < 3; s++) {
                     const star = new THREE.Mesh(starGeo, starMat)
                     const ang = s / 3 * Math.PI * 2
-                    star.position.set(Math.cos(ang) * 0.42, 0.08 * s, Math.sin(ang) * 0.42)
-                    star.scale.setScalar(1.25)
+                    star.position.set(Math.cos(ang) * 0.28, 0.05 * s, Math.sin(ang) * 0.28)
+                    star.scale.setScalar(0.78)
                     stars.add(star)
                 }
                 scene.add(stars)
@@ -2001,6 +2009,7 @@ export function mountWorld(
         mesh.castShadow = false
         mesh.visible = !collected
         mesh.position.set(gem.x, heightAt(gem.x, gem.z) + 0.55, gem.z)
+        alignGemRing(mesh, gem.x, gem.z)
         scene.add(mesh)
         const value = gem.value >= 5 ? 5 : gem.value >= 3 ? 3 : 1
         gems.push({
@@ -2023,9 +2032,10 @@ export function mountWorld(
         const lavaPool = kind === 'ember' && (style.water || mark.kind === 'ruin' || mark.kind === 'camp')
         if (style.water || lavaPool) {
             const lava = kind === 'ember'
-            const rim = makeShoreRim(radius, lava, y + 0.03, mark.x, mark.z)
+            const waterY = mark.kind === 'pond' ? pondWaterY(mark, spec.hills) : pondRimY(mark, spec.hills) - 0.12
+            const rim = makeShoreRim(radius, lava, waterY + 0.02, mark.x, mark.z)
             scene.add(rim)
-            const water = makeWaterSurface(radius * 0.96, lava, y + 0.08, mark.x, mark.z, kind)
+            const water = makeWaterSurface(radius * 0.96, lava, waterY, mark.x, mark.z, kind)
             scene.add(water.mesh)
             art.waters.push(water)
         } else {
@@ -2124,8 +2134,7 @@ export function mountWorld(
                 crystal.rotation.z = 0.35
                 if (!reduceMotion) crystal.rotation.y += dt * 1.6
             }
-            const ring = gem.mesh.getObjectByName('gem-ring')
-            if (ring != null) ring.position.y = -0.52
+            alignGemRing(gem.mesh, gem.x, gem.z)
             const glint = gem.mesh.getObjectByName('gem-glint')
             if (glint != null) {
                 const pulse = reduceMotion ? 0.7 : 0.45 + Math.sin(clock.elapsedTime * 5 + gem.phase) * 0.35
@@ -2865,7 +2874,7 @@ export function mountWorld(
                     headY: round2(headY),
                     feetY: round2(feetY),
                     span: round2(span),
-                    lying: headY - feetY < 0.62 && span > 0.7 && headY - heightAt(enemy.x, enemy.z) < 0.7,
+                    lying: headY - feetY < 0.62 && span > 0.7 && headY - heightAt(enemy.root.position.x, enemy.root.position.z) < 0.85,
                 })
             }
             return out
@@ -3285,156 +3294,267 @@ function jointTint(tint: string): string {
     return '#' + mix(r, 0xe8) + mix(g, 0xc4) + mix(b, 0xa4)
 }
 
-type TerrainLayout = {
-    seed: number
-    biome: string
+export { bindTerrainLayout, terrainHeight }
+
+function alignGemRing(mesh: THREE.Object3D, x: number, z: number): void {
+    const ring = mesh.getObjectByName('gem-ring')
+    if (ring == null) return
+    const grade = slopeGradient(x, z)
+    const tilt = slopeTilt(grade.dx, grade.dz)
+    ring.position.y = -0.52
+    ring.rotation.set(Math.PI / 2 + tilt.pitch, 0, tilt.roll)
+}
+
+function seatPondWaters(
+    architecture: ArchitectureHandle,
+    marks: { kind: string, x: number, z: number, r: number }[],
     hills: number
-    paths: { points: { x: number, z: number }[] }[]
-    marks: { x: number, z: number, r: number }[]
-}
-
-let activeTerrain: TerrainLayout = { seed: 1, biome: 'meadow', hills: 0.35, paths: [], marks: [] }
-
-export function bindTerrainLayout(spec: WorldSpec): void {
-    const paths = Array.isArray(spec.paths) && spec.paths.length > 0 ? spec.paths : buildPaths(spec)
-    const marks = Array.isArray(spec.landmarks)
-        ? spec.landmarks.map(mark => ({ x: mark.x, z: mark.z, r: mark.r }))
-        : []
-    activeTerrain = {
-        seed: typeof spec.seed === 'number' ? spec.seed : 1,
-        biome: spec.biome || 'meadow',
-        hills: spec.hills,
-        paths,
-        marks,
+): void {
+    for (let i = 0; i < architecture.waters.length; i++) {
+        const water = architecture.waters[i]
+        let best: { kind: string, x: number, z: number, r: number } | null = null
+        let bestD = 1e9
+        for (let m = 0; m < marks.length; m++) {
+            if (marks[m].kind !== 'pond' && marks[m].kind !== 'dock') continue
+            const d = Math.hypot(water.mesh.position.x - marks[m].x, water.mesh.position.z - marks[m].z)
+            if (d < bestD) {
+                bestD = d
+                best = marks[m]
+            }
+        }
+        if (best == null) continue
+        const waterY = best.kind === 'pond' ? pondWaterY(best, hills) : pondRimY(best, hills) - 0.12
+        water.mesh.position.y = waterY
     }
 }
 
-function fade(t: number): number {
-    return t * t * (3 - 2 * t)
-}
-
-function hash2(ix: number, iz: number, seed: number): number {
-    let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(seed, 1442695041)
-    n = Math.imul(n ^ (n >>> 13), 1274126177)
-    return ((n ^ (n >>> 16)) >>> 0) / 4294967296
-}
-
-function valueNoise(x: number, z: number, seed: number): number {
-    const x0 = Math.floor(x)
-    const z0 = Math.floor(z)
-    const tx = fade(x - x0)
-    const tz = fade(z - z0)
-    const a = hash2(x0, z0, seed)
-    const b = hash2(x0 + 1, z0, seed)
-    const c = hash2(x0, z0 + 1, seed)
-    const d = hash2(x0 + 1, z0 + 1, seed)
-    return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz
-}
-
-function fbm(x: number, z: number, seed: number): number {
-    let sum = 0
-    let amp = 0.5
-    let freq = 1
-    let norm = 0
-    for (let i = 0; i < 5; i++) {
-        sum += (valueNoise(x * freq, z * freq, seed + i * 19) * 2 - 1) * amp
-        norm += amp
-        amp *= 0.5
-        freq *= 2.03
+function spawnPondBasins(
+    scene: THREE.Scene,
+    marks: { kind: string, x: number, z: number, r: number }[],
+    heightAt: (x: number, z: number) => number,
+    spec: WorldSpec
+): void {
+    const kind = biomeKind(spec)
+    const bank = new THREE.Color(kind === 'ember' ? '#5e5250' : kind === 'beach' || kind === 'dunes' ? '#c4b07a' : kind === 'frost' ? '#c5d4e0' : '#6a7a48')
+    const wet = new THREE.Color(kind === 'ember' ? '#3a3238' : '#4d6a52')
+    bank.convertSRGBToLinear()
+    wet.convertSRGBToLinear()
+    for (let m = 0; m < marks.length; m++) {
+        const mark = marks[m]
+        if (mark.kind !== 'pond') continue
+        const radius = Math.max(1.6, mark.r) * 1.16
+        const rings = 7
+        const segs = 28
+        const positions: number[] = []
+        const colors: number[] = []
+        const indices: number[] = []
+        for (let ring = 0; ring <= rings; ring++) {
+            const t = ring / rings
+            const rad = radius * t
+            for (let s = 0; s <= segs; s++) {
+                const ang = (s / segs) * Math.PI * 2
+                const x = mark.x + Math.cos(ang) * rad
+                const z = mark.z + Math.sin(ang) * rad
+                const y = heightAt(x, z) + 0.015
+                positions.push(x, y, z)
+                const tint = bank.clone().lerp(wet, 1 - t)
+                colors.push(tint.r, tint.g, tint.b)
+            }
+        }
+        const stride = segs + 1
+        for (let ring = 0; ring < rings; ring++) {
+            for (let s = 0; s < segs; s++) {
+                const a = ring * stride + s
+                const b = a + stride
+                indices.push(a, b, a + 1, a + 1, b, b + 1)
+            }
+        }
+        const geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+        geo.setIndex(indices)
+        geo.computeVertexNormals()
+        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.92,
+            metalness: 0,
+        }))
+        mesh.receiveShadow = true
+        mesh.name = 'pond-basin'
+        scene.add(mesh)
     }
-    return sum / Math.max(0.001, norm)
 }
 
-function ridgeNoise(x: number, z: number, seed: number): number {
-    const n = 1 - Math.abs(fbm(x, z, seed))
-    return n * n
+function cullSpawnTrees(foliage: FoliageHandle): void {
+    const hide = new THREE.Matrix4().makeScale(0, 0, 0)
+    for (let i = foliage.canopies.length - 1; i >= 0; i--) {
+        const canopy = foliage.canopies[i]
+        if (Math.hypot(canopy.x, canopy.z) >= 6.2) continue
+        canopy.mesh.setMatrixAt(canopy.index, hide)
+        canopy.mesh.instanceMatrix.needsUpdate = true
+        foliage.canopies.splice(i, 1)
+    }
 }
 
-function distToPaths(x: number, z: number): number {
-    let best = 1e9
-    const paths = activeTerrain.paths
-    for (let i = 0; i < paths.length; i++) {
-        const points = paths[i].points
-        for (let p = 1; p < points.length; p++) {
-            const ax = points[p - 1].x
-            const az = points[p - 1].z
-            const bx = points[p].x
-            const bz = points[p].z
+function spawnPathStory(
+    scene: THREE.Scene,
+    spec: WorldSpec,
+    heightAt: (x: number, z: number) => number,
+    waterMarks: { kind: string, x: number, z: number, r: number }[]
+): void {
+    const paths = Array.isArray(spec.paths) ? spec.paths : []
+    const dummy = new THREE.Object3D()
+    const lanternCount = 18
+    const cairnCount = 14
+    const signCount = 8
+    const bloomCount = 36
+    const rockCount = 16
+    const wood = new THREE.MeshStandardMaterial({ color: '#6b4a2e', roughness: 0.86, metalness: 0 })
+    const glow = new THREE.MeshStandardMaterial({ color: '#ffe27a', emissive: '#ffcc66', emissiveIntensity: 0.35, roughness: 0.45 })
+    const stone = new THREE.MeshStandardMaterial({ color: '#8c897e', roughness: 0.92, metalness: 0.02 })
+    const moss = new THREE.MeshStandardMaterial({ color: '#6e8b45', roughness: 0.9 })
+    const petal = new THREE.MeshStandardMaterial({ color: '#f2d56a', roughness: 0.7 })
+    const postGeo = new THREE.CylinderGeometry(0.045, 0.06, 1.05, 5)
+    postGeo.translate(0, 0.52, 0)
+    const lampGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16)
+    lampGeo.translate(0, 1.12, 0)
+    const cairnGeo = new THREE.DodecahedronGeometry(0.16, 0)
+    cairnGeo.translate(0, 0.12, 0)
+    const signGeo = new THREE.BoxGeometry(0.42, 0.12, 0.04)
+    signGeo.translate(0.18, 0.92, 0)
+    const bloomGeo = new THREE.ConeGeometry(0.05, 0.16, 4)
+    bloomGeo.translate(0, 0.08, 0)
+    const rockGeo = new THREE.DodecahedronGeometry(0.22, 0)
+    rockGeo.scale(1.15, 0.62, 0.95)
+    rockGeo.translate(0, 0.1, 0)
+    const posts = new THREE.InstancedMesh(postGeo, wood, lanternCount)
+    const lamps = new THREE.InstancedMesh(lampGeo, glow, lanternCount)
+    const cairns = new THREE.InstancedMesh(cairnGeo, stone, cairnCount)
+    const mossCaps = new THREE.InstancedMesh(cairnGeo, moss, cairnCount)
+    const signs = new THREE.InstancedMesh(signGeo, wood, signCount)
+    const blooms = new THREE.InstancedMesh(bloomGeo, petal, bloomCount)
+    const rocks = new THREE.InstancedMesh(rockGeo, stone, rockCount)
+    posts.name = 'path-lanterns'
+    lamps.name = 'path-lantern-glow'
+    cairns.name = 'path-cairns'
+    signs.name = 'path-signs'
+    blooms.name = 'ridge-blooms'
+    rocks.name = 'ridge-rocks'
+    posts.castShadow = true
+    cairns.castShadow = true
+    rocks.castShadow = true
+
+    function blocked(x: number, z: number): boolean {
+        if (Math.hypot(x, z) < 7.5) return true
+        if (Math.hypot(x, z) > PLAY_RADIUS - 4) return true
+        for (let i = 0; i < waterMarks.length; i++) {
+            const mark = waterMarks[i]
+            const pad = mark.kind === 'pond' || mark.kind === 'dock' ? 1.1 : 0.8
+            if (Math.hypot(x - mark.x, z - mark.z) < mark.r + pad) return true
+        }
+        return false
+    }
+
+    let lanterns = 0
+    let cairnPlaced = 0
+    let signsPlaced = 0
+    for (let p = 0; p < paths.length; p++) {
+        const points = paths[p].points
+        if (points == null || points.length < 2) continue
+        let walked = 0
+        for (let i = 1; i < points.length; i++) {
+            const ax = points[i - 1].x
+            const az = points[i - 1].z
+            const bx = points[i].x
+            const bz = points[i].z
+            const seg = Math.hypot(bx - ax, bz - az)
+            walked += seg
+            if (walked < 11) continue
+            walked = 0
             const dx = bx - ax
             const dz = bz - az
-            const len2 = dx * dx + dz * dz
-            let t = len2 < 1e-8 ? 0 : ((x - ax) * dx + (z - az) * dz) / len2
-            if (t < 0) t = 0
-            else if (t > 1) t = 1
-            const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t))
-            if (d < best) best = d
+            const len = Math.max(0.001, Math.hypot(dx, dz))
+            const side = (p + i) % 2 === 0 ? 1 : -1
+            const x = bx + (-dz / len) * 2.55 * side
+            const z = bz + (dx / len) * 2.55 * side
+            if (blocked(x, z)) continue
+            const y = heightAt(x, z)
+            dummy.position.set(x, y, z)
+            dummy.rotation.set(0, Math.atan2(dx, dz), 0)
+            dummy.scale.setScalar(1)
+            dummy.updateMatrix()
+            if (lanterns < lanternCount && (i + p) % 2 === 0) {
+                posts.setMatrixAt(lanterns, dummy.matrix)
+                lamps.setMatrixAt(lanterns, dummy.matrix)
+                lanterns += 1
+            } else if (cairnPlaced < cairnCount) {
+                dummy.scale.setScalar(0.9 + (i % 3) * 0.08)
+                dummy.updateMatrix()
+                cairns.setMatrixAt(cairnPlaced, dummy.matrix)
+                dummy.position.y = y + 0.16
+                dummy.scale.setScalar(0.55)
+                dummy.updateMatrix()
+                mossCaps.setMatrixAt(cairnPlaced, dummy.matrix)
+                cairnPlaced += 1
+            }
+            if (signsPlaced < signCount && i === Math.floor(points.length / 2)) {
+                dummy.position.set(x, y, z)
+                dummy.rotation.set(0, Math.atan2(dx, dz) + side * 0.4, 0)
+                dummy.scale.setScalar(1)
+                dummy.updateMatrix()
+                signs.setMatrixAt(signsPlaced, dummy.matrix)
+                signsPlaced += 1
+            }
         }
     }
-    return best
-}
+    posts.count = lanterns
+    lamps.count = lanterns
+    cairns.count = cairnPlaced
+    mossCaps.count = cairnPlaced
+    signs.count = signsPlaced
+    posts.instanceMatrix.needsUpdate = true
+    lamps.instanceMatrix.needsUpdate = true
+    cairns.instanceMatrix.needsUpdate = true
+    mossCaps.instanceMatrix.needsUpdate = true
+    signs.instanceMatrix.needsUpdate = true
 
-function rawHeight(x: number, z: number, hills: number): number {
-    const seed = activeTerrain.seed || 1
-    const biome = activeTerrain.biome
-    const r = Math.hypot(x, z)
-    const rolling = fbm(x * 0.018, z * 0.018, seed) * (5.1 + hills * 3.2)
-    const detail = fbm(x * 0.055, z * 0.055, seed + 7) * (1.1 + hills * 0.7)
-    const ridges = ridgeNoise(x * 0.012, z * 0.012, seed + 3) * (2.2 + hills * 1.4)
-    const overlook = (8.8 + hills * 0.4) * Math.exp(-(x * x + z * z) / (2 * 12 * 12))
-    const basin = -2.2 * Math.min(1, Math.max(0, (r - 10) / 42))
-    let h = 1.15 + rolling + detail + ridges + overlook + basin
-    if (r > RIM_START) {
-        const t = Math.min(1, (r - RIM_START) / 16)
-        const rise = biome === 'beach'
-            ? -2.4 + ridgeNoise(x * 0.02, z * 0.02, seed + 11) * 4.2
-            : 16 + ridgeNoise(x * 0.016, z * 0.016, seed + 11) * 12
-        h = h + (rise - h) * fade(t)
+    let bloomPlaced = 0
+    let rockPlaced = 0
+    const seed = typeof spec.seed === 'number' ? spec.seed : 1
+    for (let i = 0; i < 80 && (bloomPlaced < bloomCount || rockPlaced < rockCount); i++) {
+        const ang = (i * 2.399 + seed * 0.01) % (Math.PI * 2)
+        const rad = 28 + (i % 9) * 6.4
+        const x = Math.cos(ang) * rad
+        const z = Math.sin(ang) * rad
+        if (blocked(x, z)) continue
+        const y = heightAt(x, z)
+        dummy.position.set(x, y, z)
+        dummy.rotation.set(0, ang, 0)
+        dummy.scale.setScalar(0.85 + (i % 4) * 0.08)
+        dummy.updateMatrix()
+        if (bloomPlaced < bloomCount && i % 2 === 0) {
+            blooms.setMatrixAt(bloomPlaced, dummy.matrix)
+            bloomPlaced += 1
+        } else if (rockPlaced < rockCount) {
+            rocks.setMatrixAt(rockPlaced, dummy.matrix)
+            rockPlaced += 1
+        }
     }
-    return h
-}
-
-export function terrainHeight(x: number, z: number, hills = 0.35): number {
-    let h = rawHeight(x, z, hills)
-    const pathD = distToPaths(x, z)
-    let inPlaza = false
-    for (let i = 0; i < activeTerrain.marks.length; i++) {
-        const mark = activeTerrain.marks[i]
-        if (Math.hypot(x - mark.x, z - mark.z) < mark.r + 0.2) inPlaza = true
+    blooms.count = bloomPlaced
+    rocks.count = rockPlaced
+    blooms.instanceMatrix.needsUpdate = true
+    rocks.instanceMatrix.needsUpdate = true
+    if (lanterns > 0) {
+        scene.add(posts)
+        scene.add(lamps)
     }
-    if (!inPlaza && pathD < PATH_HALF_WIDTH + 1.4) {
-        const w = 1 - Math.min(1, Math.max(0, (pathD - 0.7) / (PATH_HALF_WIDTH + 0.7)))
-        const along = rawHeight(x, z, hills)
-        const flat = along * 0.42 + rawHeight(x * 0.15, z * 0.15, hills) * 0.08
-        h = h * (1 - w * 0.78) + flat * (w * 0.78)
-        h -= w * 0.18
+    if (cairnPlaced > 0) {
+        scene.add(cairns)
+        scene.add(mossCaps)
     }
-    for (let i = 0; i < activeTerrain.marks.length; i++) {
-        const mark = activeTerrain.marks[i]
-        const d = Math.hypot(x - mark.x, z - mark.z)
-        const reach = Math.max(4.5, mark.r + 3.2)
-        if (d >= reach) continue
-        const padH = rawHeight(mark.x, mark.z, hills)
-        const t = 1 - d / reach
-        const w = t * t * (3 - 2 * t)
-        h = h * (1 - w) + padH * w
-    }
-    const spawnR = Math.hypot(x, z)
-    if (spawnR < 15) {
-        const plateau = rawHeight(0, 0, hills)
-        const w = 1 - spawnR / 15
-        h = h * (1 - w * 0.92) + plateau * (w * 0.92)
-    }
-    return h
-}
-
-function pathWeight(x: number, z: number): number {
-    const marks = activeTerrain.marks
-    for (let i = 0; i < marks.length; i++) {
-        if (Math.hypot(x - marks[i].x, z - marks[i].z) < marks[i].r + 0.35) return 0
-    }
-    const d = distToPaths(x, z)
-    if (d >= PATH_HALF_WIDTH + 0.8) return 0
-    return 1 - Math.min(1, Math.max(0, (d - 0.55) / (PATH_HALF_WIDTH + 0.25)))
+    if (signsPlaced > 0) scene.add(signs)
+    if (bloomPlaced > 0) scene.add(blooms)
+    if (rockPlaced > 0) scene.add(rocks)
 }
 
 function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, x: number, z: number, r: number }[]): THREE.Mesh {

@@ -6,7 +6,9 @@
 const PLAY_RADIUS = 135
 const RIM_START = 122
 const WORLD_GROUND_SIZE = 340
-const WORLD_GROUND_SEGMENTS = 96
+const SKIRT_INNER = 148
+const SKIRT_OUTER = 340
+const WORLD_GROUND_SEGMENTS = 112
 const SPAWN_YAW = 0.62
 const LOOK_X = -Math.sin(SPAWN_YAW)
 const LOOK_Z = -Math.cos(SPAWN_YAW)
@@ -43,6 +45,8 @@ module.exports = {
     PLAY_RADIUS,
     RIM_START,
     WORLD_GROUND_SIZE,
+    SKIRT_INNER,
+    SKIRT_OUTER,
     WORLD_GROUND_SEGMENTS,
     SPAWN_YAW,
     LOOK_X,

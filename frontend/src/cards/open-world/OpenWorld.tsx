@@ -141,6 +141,9 @@ export default function OpenWorld(): JSX.Element {
     const [biomesOpen, setBiomesOpen] = useState(false)
     const [worldOpen, setWorldOpen] = useState(false)
     const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
+    const [gliding, setGliding] = useState(false)
+    const [compass, setCompass] = useState<{ glyph: string, left: number, quest: boolean, dist: number }[]>([])
+    const [compassLead, setCompassLead] = useState<{ dist: number, arrow: string } | null>(null)
     const [playingLocal, setPlayingLocal] = useState(true)
     const [toast, setToast] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
@@ -427,6 +430,53 @@ export default function OpenWorld(): JSX.Element {
         const timer = window.setTimeout(() => setToast(null), NOTICE_MS)
         return () => window.clearTimeout(timer)
     }, [toast])
+
+    useEffect(() => {
+        const timer = window.setInterval(() => {
+            const world = worldRef.current
+            if (world == null) return
+            const pose = world.getPose()
+            const flying = world.gliding()
+            setGliding(flying)
+            const targets = world.compassTargets()
+            const yaw = pose.yaw
+            const pips: { glyph: string, left: number, quest: boolean, dist: number }[] = []
+            let lead: { dist: number, arrow: string } | null = null
+            let questId = ''
+            let questDist = 1e9
+            for (let i = 0; i < targets.length; i++) {
+                if (targets[i].kind !== 'landmark') continue
+                if (targets[i].distance < questDist) {
+                    questDist = targets[i].distance
+                    questId = targets[i].id
+                }
+            }
+            for (let i = 0; i < targets.length; i++) {
+                const target = targets[i]
+                if (target.kind !== 'landmark') continue
+                if (target.distance > 92 && target.id !== questId) continue
+                let rel = target.bearing - yaw
+                while (rel > Math.PI) rel -= Math.PI * 2
+                while (rel < -Math.PI) rel += Math.PI * 2
+                const left = 50 + (rel / (Math.PI * 0.72)) * 46
+                if (left < 6 || left > 94) continue
+                const quest = target.id === questId
+                pips.push({
+                    glyph: quest ? '◆' : '●',
+                    left,
+                    quest,
+                    dist: target.distance,
+                })
+                if (quest) {
+                    const arrow = rel < -0.35 ? '←' : rel > 0.35 ? '→' : '↑'
+                    lead = { dist: target.distance, arrow }
+                }
+            }
+            setCompass(pips.slice(0, 5))
+            setCompassLead(lead)
+        }, 140)
+        return () => window.clearInterval(timer)
+    }, [])
 
     useEffect(() => {
         if (notice == null) return undefined
@@ -1093,7 +1143,6 @@ export default function OpenWorld(): JSX.Element {
     function openPractice(spec: WorldSpec): void {
         setPlayingLocal(true)
         setBanner(null)
-        setToast('Practice world. It works with no server.')
         showWorld(withCurrency(spec), null, null, null, null, null)
     }
 
@@ -1382,6 +1431,13 @@ export default function OpenWorld(): JSX.Element {
                         {questCount > 0 && <DotBadge>{questCount}</DotBadge>}
                     </IconBtn>
                 </CornerPill>
+                {compass.length > 0 && <CompassStrip data-compass aria-hidden="true">
+                    {touch && compassLead != null
+                        ? <CompassLead>{compassLead.arrow + ' ' + Math.round(compassLead.dist) + ' m'}</CompassLead>
+                        : compass.map((pip, index) => (
+                            <CompassPip key={index} $quest={pip.quest} style={{ left: pip.left + '%' }}>{pip.glyph}</CompassPip>
+                        ))}
+                </CompassStrip>}
             </TopStrip>
             {worldOpen && <WorldDrawer data-control="world-menu" data-game-ui>
                 <Prompt onSubmit={onImagine}>
@@ -1498,6 +1554,7 @@ export default function OpenWorld(): JSX.Element {
                 <SpeechLine data-dialogue-line>{dialogue.line}</SpeechLine>
             </Speech>}
             {showNearby && !worldOpen && <Nearby data-game-ui data-game-nearby>{field.nearby}</Nearby>}
+            {gliding && <GlideBadge data-glide aria-hidden="true">⌃</GlideBadge>}
         </Hud>
         {!bagOpen && !journalOpen && !worldOpen && dialogue == null && <QuestTracker
             quests={session.spec.quests || []}
@@ -2827,6 +2884,53 @@ const Problem = styled.p`
     font-size: 13px;
     color: #f0b4a8;
     pointer-events: auto;
+`
+
+const CompassStrip = styled.div`
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: fit-content;
+    min-width: 140px;
+    max-width: 180px;
+    height: 16px;
+    pointer-events: none;
+    color: #f4efe4;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72), 0 0 8px rgba(12, 16, 20, 0.45);
+`
+
+const CompassPip = styled.span<{ $quest: boolean }>`
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    font-size: ${p => p.$quest ? '12px' : '9px'};
+    line-height: 16px;
+    color: ${p => p.$quest ? '#f3e2b3' : 'rgba(244, 239, 228, 0.82)'};
+`
+
+const CompassLead = styled.span`
+    display: block;
+    font-size: 12px;
+    line-height: 16px;
+    text-align: center;
+    white-space: nowrap;
+    color: #f3e2b3;
+`
+
+const GlideBadge = styled.div`
+    position: absolute;
+    left: 50%;
+    bottom: 148px;
+    transform: translateX(-50%);
+    width: 28px;
+    height: 18px;
+    line-height: 18px;
+    text-align: center;
+    font-size: 14px;
+    color: rgba(244, 239, 228, 0.88);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+    pointer-events: none;
 `
 
 const Whisper = styled.div`

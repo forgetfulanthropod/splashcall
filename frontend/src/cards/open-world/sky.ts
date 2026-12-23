@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SKIRT_INNER, SKIRT_OUTER } from './constants'
 import { mulberry32 } from './rng'
 import { WorldSpec } from './spec'
 
@@ -316,8 +317,8 @@ function buildRing(
 
 function buildSkirt(kind: SkyBiome, look: VistaLook): THREE.BufferGeometry {
     const segs = 128
-    const inner = 50
-    const outer = 150
+    const inner = SKIRT_INNER
+    const outer = SKIRT_OUTER
     const positions: number[] = []
     const colors: number[] = []
     const innerHex = kind === 'beach' ? '#e3cca0'
@@ -327,11 +328,15 @@ function buildSkirt(kind: SkyBiome, look: VistaLook): THREE.BufferGeometry {
                     : '#6e8b45'
     const innerTint = lin(innerHex)
     const outerTint = lin(kind === 'beach' ? '#d7c49a' : look.near)
+    const hazeTint = lin(look.haze)
+    outerTint.lerp(hazeTint, 0.42)
     for (let i = 0; i < segs; i++) {
         const a0 = (i / segs) * Math.PI * 2
         const a1 = ((i + 1) / segs) * Math.PI * 2
-        const y0 = -0.18 + Math.sin(a0 * 3.0) * 0.35
-        const y1 = -0.18 + Math.sin(a1 * 3.0) * 0.35
+        const yInner0 = -1.35 + Math.sin(a0 * 3.0) * 0.18
+        const yInner1 = -1.35 + Math.sin(a1 * 3.0) * 0.18
+        const yOuter0 = -3.4 + Math.sin(a0 * 2.0) * 0.22
+        const yOuter1 = -3.4 + Math.sin(a1 * 2.0) * 0.22
         const ix0 = Math.sin(a0) * inner
         const iz0 = Math.cos(a0) * inner
         const ix1 = Math.sin(a1) * inner
@@ -340,8 +345,8 @@ function buildSkirt(kind: SkyBiome, look: VistaLook): THREE.BufferGeometry {
         const oz0 = Math.cos(a0) * outer
         const ox1 = Math.sin(a1) * outer
         const oz1 = Math.cos(a1) * outer
-        pushTriV(positions, colors, ix0, y0, iz0, ox0, y0 + 0.7, oz0, ox1, y1 + 0.7, oz1, innerTint, outerTint, outerTint)
-        pushTriV(positions, colors, ix0, y0, iz0, ox1, y1 + 0.7, oz1, ix1, y1, iz1, innerTint, outerTint, innerTint)
+        pushTriV(positions, colors, ix0, yInner0, iz0, ox0, yOuter0, oz0, ox1, yOuter1, oz1, innerTint, outerTint, outerTint)
+        pushTriV(positions, colors, ix0, yInner0, iz0, ox1, yOuter1, oz1, ix1, yInner1, iz1, innerTint, outerTint, innerTint)
     }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
@@ -351,7 +356,7 @@ function buildSkirt(kind: SkyBiome, look: VistaLook): THREE.BufferGeometry {
 }
 
 function buildOcean(color: string): THREE.Mesh {
-    const geo = new THREE.RingGeometry(48, VISTA_RADIUS + 40, 64, 1)
+    const geo = new THREE.RingGeometry(SKIRT_INNER, VISTA_RADIUS + 40, 64, 1)
     geo.rotateX(-Math.PI / 2)
     const mat = new THREE.MeshBasicMaterial({
         color: lin(color),
@@ -359,7 +364,7 @@ function buildOcean(color: string): THREE.Mesh {
         depthWrite: false,
     })
     const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.y = -0.35
+    mesh.position.y = -1.55
     mesh.name = 'vista-ocean'
     mesh.renderOrder = -1
     mesh.frustumCulled = false
