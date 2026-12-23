@@ -15,14 +15,23 @@ const {
 const {
     BAG_GUTTER,
     BUTTON,
+    DESKTOP_BUTTON,
     HINT_MAX,
+    HP_HEIGHT,
+    HP_WIDTH,
     IMAGINE_DISABLED_OPACITY,
+    JOYSTICK_SIZE,
     NOTICE_MS,
+    PHONE_BTN,
     PHONE_PLACEHOLDER,
+    TOP_STRIP,
     TOUCH_MIN,
+    TRACKER_HEIGHT,
     anyOverlap,
     bagRect,
     box,
+    cardsSafeRect,
+    coverageRatio,
     DIALOGUE_MS,
     DIALOGUE_PER_CHAR_MS,
     dialogueCanClose,
@@ -34,41 +43,56 @@ const {
     desktopActions,
     dialogueRect,
     hintRect,
+    hpRect,
     joystickRect,
     panelOutOfReach,
     phoneActions,
     sheetRect,
+    topStripRect,
+    trackerRect,
+    unionArea,
 } = require('../src/cards/open-world/layout')
 
 const WIDE_CHROME = [44, 64, 72]
 
-test('desktop action stack sits clear of Mic, Sound, and Reload', function () {
+test('desktop micro-dock sits clear of Mic, Sound, Reload, and Cards', function () {
     const actions = desktopActions()
     assert.equal(actions[0].id, 'attack')
-    assert.equal(actions[0].left, 16)
-    assert.equal(actions[0].bottom, 76)
-    assert.equal(actions[1].bottom, 76 + BUTTON + 12)
+    assert.equal(actions[0].left, 216)
+    assert.equal(actions[0].bottom, 16)
+    assert.equal(actions[0].width, DESKTOP_BUTTON)
+    assert.equal(actions[1].left, 216 + DESKTOP_BUTTON + 8)
     assert.equal(actions[2].id, 'bag')
     assert.equal(actions[3].id, 'quests')
+    assert.equal(actions[4].id, 'help')
     assert.equal(anyOverlap(actions, chromeButtons(false, WIDE_CHROME)), false)
     const right = Math.max.apply(null, actions.map(action => action.right))
     assert.ok(right < 1280 - SWITCHER_INSET)
+    const safe = cardsSafeRect(1280, 800, false)
+    assert.equal(anyOverlap(actions, [safe]), false)
 })
 
-test('phone action grid is 2 by 2 and clears the joystick and chrome', function () {
+test('phone action row clears the joystick, chrome, and Cards safe area', function () {
     const actions = phoneActions()
-    const columns = actions.map(action => action.left).sort(function (a, b) { return a - b })
-    const rows = actions.map(action => action.bottom).sort(function (a, b) { return a - b })
-    assert.deepEqual([columns[0], columns[2]], [150, 230])
-    assert.deepEqual([rows[0], rows[2]], [24, 108])
+    assert.equal(actions[0].id, 'attack')
+    assert.equal(actions[1].id, 'interact')
+    assert.equal(actions[2].id, 'jump')
+    assert.equal(actions[0].width, PHONE_BTN)
+    assert.ok(PHONE_BTN >= 44)
+    assert.equal(actions[0].left, 118)
+    assert.equal(actions[0].bottom, 28)
     const right = Math.max.apply(null, actions.map(action => action.right))
-    assert.equal(right, 302)
+    assert.equal(right, 278)
     for (const width of [390, 412]) {
         assert.ok(right <= width - SWITCHER_INSET)
         assert.equal(anyOverlap(actions, chromeButtons(true, WIDE_CHROME)), false)
         assert.equal(anyOverlap(actions, [joystickRect()]), false)
         assert.equal(anyOverlap(chromeButtons(true, WIDE_CHROME), [joystickRect()]), false)
+        assert.equal(anyOverlap(actions, [cardsSafeRect(width, 915, true)]), false)
+        assert.equal(anyOverlap([joystickRect()], [cardsSafeRect(width, 915, true)]), false)
     }
+    assert.equal(JOYSTICK_SIZE, 88)
+    assert.ok(JOYSTICK_SIZE >= 84 && JOYSTICK_SIZE <= 92)
 })
 
 test('the phone bag stays inside the 112px gutter and above the controls', function () {
@@ -82,23 +106,57 @@ test('the phone bag stays inside the 112px gutter and above the controls', funct
         assert.equal(bag.bottom, 240)
     }
     const desk = bagRect(1280, 800, false)
-    assert.equal(desk.left, 108)
+    assert.equal(desk.left, 16)
     assert.equal(desk.bottom, 68)
-    assert.ok(desk.left >= 16 + BUTTON)
     assert.ok(desk.right <= 1280 - BAG_GUTTER)
     assert.equal(anyOverlap([box(desk.left, desk.bottom, desk.width, 160)], chromeButtons(false, WIDE_CHROME)), false)
 })
 
 test('the desktop hint is centred between the controls and the switcher', function () {
     const hint = hintRect(1280)
-    assert.equal(hint.leftInset, 176)
+    assert.equal(hint.leftInset, 216)
     assert.equal(hint.rightInset, 140)
     assert.equal(hint.maxWidth, HINT_MAX)
     assert.equal(hint.width, 640)
-    const areaCenter = (176 + (1280 - 140)) / 2
+    const areaCenter = (216 + (1280 - 140)) / 2
     assert.ok(Math.abs((hint.left + hint.right) / 2 - areaCenter) < 1)
-    assert.ok(hint.left > 16 + BUTTON)
     assert.ok(hint.right <= 1280 - 140)
+})
+
+test('collapsed HUD geometry stays slim and under the coverage budget', function () {
+    assert.equal(TOP_STRIP, 36)
+    assert.ok(TOP_STRIP <= 36)
+    assert.equal(TRACKER_HEIGHT, 28)
+    assert.equal(HP_WIDTH, 96)
+    assert.ok(HP_HEIGHT >= 4 && HP_HEIGHT <= 6)
+    const phoneStrip = topStripRect(412)
+    assert.equal(phoneStrip.height, 36)
+    const phoneTracker = trackerRect(412, true, 915)
+    assert.ok(phoneTracker.width <= 180)
+    assert.equal(phoneTracker.height, 28)
+    assert.ok(phoneTracker.top >= 96)
+    const deskTracker = trackerRect(1280, false, 800)
+    assert.ok(deskTracker.width <= 210)
+    const phoneIdle = [
+        { left: phoneStrip.left, top: phoneStrip.top, right: phoneStrip.right, bottom: phoneStrip.top + phoneStrip.height },
+        { left: phoneTracker.left, top: phoneTracker.top, right: phoneTracker.right, bottom: phoneTracker.top + phoneTracker.height },
+        { left: 16, top: 915 - 16 - 88, right: 16 + 88, bottom: 915 - 16 },
+        { left: 118, top: 915 - 28 - 48, right: 278, bottom: 915 - 28 },
+    ]
+    const phonePct = coverageRatio(phoneIdle, 412, 915)
+    assert.ok(phonePct <= 0.15, 'phone idle coverage ' + phonePct)
+    const deskStrip = topStripRect(1280)
+    const deskIdle = [
+        { left: deskStrip.left, top: deskStrip.top, right: deskStrip.right, bottom: deskStrip.top + deskStrip.height },
+        { left: deskTracker.left, top: deskTracker.top, right: deskTracker.right, bottom: deskTracker.top + deskTracker.height },
+        { left: 216, top: 800 - 16 - 40, right: 216 + 5 * 40 + 4 * 8, bottom: 800 - 16 },
+    ]
+    const deskPct = coverageRatio(deskIdle, 1280, 800)
+    assert.ok(deskPct <= 0.10, 'desktop idle coverage ' + deskPct)
+    assert.equal(unionArea([{ left: 0, top: 0, right: 10, bottom: 10 }, { left: 5, top: 0, right: 15, bottom: 10 }]), 150)
+    const hp = hpRect()
+    assert.equal(hp.width, 96)
+    assert.equal(hp.height, HP_HEIGHT)
 })
 
 test('dialogue stays readable and closes once the speaker is out of reach', function () {
@@ -109,7 +167,6 @@ test('dialogue stays readable and closes once the speaker is out of reach', func
     assert.equal(dialogueMs('x'.repeat(49)), 4000 + 49 * 60)
     const lina = 'The meadow is quiet. Nobody here swings first.'
     assert.equal(dialogueMs(lina), 4000 + lina.length * 60)
-    // The old 6s cap would have closed this line early. There is no upper cap.
     assert.equal(dialogueMs('x'.repeat(34)), 4000 + 34 * 60)
     assert.ok(dialogueMs('x'.repeat(34)) > 6000)
     assert.equal(dialogueMs('x'.repeat(200)), 4000 + 200 * 60)
@@ -180,6 +237,7 @@ test('coarse touch targets and the disabled imagine button stay readable', funct
     assert.equal(IMAGINE_DISABLED_OPACITY, 0.5)
     assert.equal(PHONE_PLACEHOLDER, 'Imagine a world…')
     assert.equal(NOTICE_MS, 3000)
+    assert.equal(BUTTON, 48)
 })
 
 test('space jumps once, and the camera pulls in without clipping the player', function () {

@@ -162,7 +162,8 @@ for (const size of viewports) {
                 const berries = rows.filter(row => row.id === 'berries-for-bram')[0]
                 return berries == null ? '' : berries.state
             }).toBe('completed')
-            await expect(page.locator('[data-wallet]')).toContainText('Gems 5')
+            await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '5')
+            await expect(page.locator('[data-wallet]')).toContainText('5')
             await closeTalk(page)
 
             await page.evaluate(() => {

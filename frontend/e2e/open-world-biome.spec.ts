@@ -73,7 +73,15 @@ async function controlReady(page: Page, selector: string): Promise<boolean> {
     }), selector)
 }
 
+async function openWorldMenu(page: Page): Promise<void> {
+    const drawer = page.locator('[data-control="world-menu"]')
+    if (await drawer.isVisible()) return
+    await page.locator('[data-control="world"]').click({ force: true })
+    await expect(drawer).toBeVisible({ timeout: 10_000 })
+}
+
 async function setIdea(page: Page, idea: string): Promise<void> {
+    await openWorldMenu(page)
     await page.evaluate((value) => {
         const input = document.querySelector('input[aria-label="What world do you imagine?"]')
         if (!(input instanceof HTMLInputElement)) return

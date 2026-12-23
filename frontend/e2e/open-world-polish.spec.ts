@@ -57,7 +57,15 @@ async function takeItem(page: Page, itemId: string): Promise<void> {
     }, itemId)).toBeGreaterThan(0)
 }
 
+async function openWorldMenu(page: Page): Promise<void> {
+    const drawer = page.locator('[data-control="world-menu"]')
+    if (await drawer.isVisible()) return
+    await page.locator('[data-control="world"]').click({ force: true })
+    await expect(drawer).toBeVisible({ timeout: 10_000 })
+}
+
 async function setIdea(page: Page, idea: string): Promise<void> {
+    await openWorldMenu(page)
     await page.evaluate((value) => {
         const input = document.querySelector('input[aria-label="What world do you imagine?"]')
         if (!(input instanceof HTMLInputElement)) return
@@ -141,7 +149,9 @@ for (const size of viewports) {
                 if (!(sheet instanceof HTMLElement) || !(close instanceof HTMLElement) || !(gear instanceof HTMLElement)) {
                     return { sticky: false, closeTop: 0, sheetTop: 0 }
                 }
-                sheet.scrollTop = 240
+                const body = sheet.querySelector('[data-sheet-body]')
+                if (body instanceof HTMLElement) body.scrollTop = 240
+                else sheet.scrollTop = 240
                 const closeBox = close.getBoundingClientRect()
                 const sheetBox = sheet.getBoundingClientRect()
                 return {
@@ -155,7 +165,9 @@ for (const size of viewports) {
             expect(pin.gearVisible).toBe(true)
             await page.evaluate(() => {
                 const sheet = document.querySelector('[data-control="bag-panel"]')
-                if (sheet instanceof HTMLElement) sheet.scrollTop = 0
+                const body = sheet instanceof HTMLElement ? sheet.querySelector('[data-sheet-body]') : null
+                if (body instanceof HTMLElement) body.scrollTop = 0
+                else if (sheet instanceof HTMLElement) sheet.scrollTop = 0
             })
 
             const unequip = page.locator('[data-paper-doll] [data-control="unequip"][data-slot="head"]')
@@ -178,6 +190,7 @@ for (const size of viewports) {
             await page.locator('[data-control="bag-panel"] [data-control="bag-close"]').click({ force: true })
 
             await setIdea(page, 'a quiet beach')
+            await openWorldMenu(page)
             await page.locator('[data-control="imagine"]').click({ force: true })
             await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })
             await expect.poll(async () => page.evaluate(() => {
@@ -187,6 +200,7 @@ for (const size of viewports) {
             await page.screenshot({ path: '/opt/cursor/artifacts/p7-beach-' + size.slug + '.png' })
 
             await setIdea(page, 'ember ridge')
+            await openWorldMenu(page)
             await page.locator('[data-control="imagine"]').click({ force: true })
             await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })
             await expect.poll(async () => page.evaluate(() => {
@@ -196,6 +210,7 @@ for (const size of viewports) {
             await page.screenshot({ path: '/opt/cursor/artifacts/p7-ember-' + size.slug + '.png' })
 
             await setIdea(page, 'a lantern meadow')
+            await openWorldMenu(page)
             await page.locator('[data-control="imagine"]').click({ force: true })
             await expect(page.locator('[data-game-note]')).toContainText('credits', { timeout: 15000 })
             const note = await page.locator('[data-game-note]').innerText()
@@ -221,6 +236,7 @@ for (const size of viewports) {
             })
             await openWorld(page, '&ai=0')
             await setIdea(page, 'a lantern meadow')
+            await openWorldMenu(page)
             await page.locator('[data-control="imagine"]').click({ force: true })
             await page.waitForTimeout(900)
             expect(posts).toEqual([])

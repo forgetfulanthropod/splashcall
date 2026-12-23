@@ -302,6 +302,8 @@ for (const size of viewports) {
             expect(after.health).toBe(before.health)
             expect(after.mood === 'peaceful' || after.mood === 'neutral').toBe(true)
 
+            await page.locator('[data-control="world"]').click({ force: true })
+            await expect(page.locator('[data-control="world-menu"]')).toBeVisible()
             await page.locator('input[aria-label="What world do you imagine?"]').fill('a misty fishing village')
             await page.locator('[data-control="imagine"]').click({ force: true })
             await expect.poll(async () => {
