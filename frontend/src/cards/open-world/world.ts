@@ -20,6 +20,7 @@ import {
 import {
     applyFoliageLook,
     biomeKind,
+    foliageTintFor,
     buildBiomePixels,
     bumpFromPixels,
     createWorldArt,
@@ -30,6 +31,7 @@ import {
     varyInstanceColors,
     WorldArtHandle,
 } from './art'
+import { applyTerrainArt, updateTerrainArt } from './terrain-art'
 import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
 import { calmAll, homeMood, nearestStrike, NpcState, stepNpc, strikeReport, STRIKE_REACH, strikeDamage } from './game'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
@@ -277,7 +279,7 @@ export function mountWorld(
     scene.fog = new THREE.Fog(fogColor, dressFog != null ? dressFog.near : look.fogNear, dressFog != null ? dressFog.far : look.fogFar)
     scene.background = fogColor
 
-    const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 280)
+    const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 1100)
     const clock = new THREE.Clock()
 
     const hemi = new THREE.HemisphereLight(look.hemiSky, look.hemiGround, look.hemiIntensity)
@@ -303,10 +305,10 @@ export function mountWorld(
     scene.add(sun)
     scene.add(sun.target)
 
-    const ground = makeGround(spec, texturePixels)
-    scene.add(ground)
     const landmarkList = Array.isArray(spec.landmarks) ? spec.landmarks : []
     const waterMarks = landmarkList.map(mark => ({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z, r: mark.r }))
+    const ground = makeGround(spec, texturePixels, waterMarks)
+    scene.add(ground)
     const art = createWorldArt(scene, spec, waterMarks, heightAt)
     const sky = art.sky
     const sunDir = new THREE.Vector3(0.38, 0.78, 0.32).normalize()
@@ -497,9 +499,17 @@ export function mountWorld(
         const hidden: THREE.Object3D[] = []
         if (sampling != null) {
             localRoot.visible = false
+            remoteRoot.visible = false
             const extras: THREE.Object3D[] = [art.sun, art.moon]
             if (art.particles != null) extras.push(art.particles.points)
             for (let i = 0; i < art.groundLife.length; i++) extras.push(art.groundLife[i])
+            for (let i = 0; i < art.waters.length; i++) extras.push(art.waters[i].mesh)
+            for (let i = 0; i < enemies.length; i++) extras.push(enemies[i].root)
+            for (let i = 0; i < gems.length; i++) extras.push(gems[i].mesh)
+            for (let i = 0; i < pickups.length; i++) extras.push(pickups[i].mesh)
+            scene.traverse((obj) => {
+                if (obj.name === 'shore-rim' || obj.name === 'dressing') extras.push(obj)
+            })
             for (let i = 0; i < extras.length; i++) {
                 if (!extras[i].visible) continue
                 extras[i].visible = false
@@ -510,6 +520,7 @@ export function mountWorld(
         if (sampling != null) {
             sampleRequest = null
             localRoot.visible = true
+            if (remoteHas) remoteRoot.visible = true
             for (let i = 0; i < hidden.length; i++) hidden[i].visible = true
             sampling.resolve(readCanvas(renderer, canvas, sampling.x, sampling.y))
         }
@@ -630,11 +641,21 @@ export function mountWorld(
         stepCombat(dt)
         placeCamera(dt)
         tintDay(dt)
-        sun.position.set(pos.x + 14, pos.y + 22, pos.z + 8)
+        const lightsNow = lightingFor(biomeKind(spec))
+        const elev = (lightsNow.sunElev * Math.PI) / 180
+        const lookX = -Math.sin(0.62)
+        const lookZ = -Math.cos(0.62)
+        const perpX = -lookZ
+        const perpZ = lookX
+        const reach = 26
+        sun.position.set(
+            pos.x + lookX * reach * 0.62 + perpX * reach * 0.48,
+            pos.y + Math.tan(elev) * reach,
+            pos.z + lookZ * reach * 0.62 + perpZ * reach * 0.48
+        )
         sun.target.position.set(pos.x, pos.y, pos.z)
         sun.target.updateMatrixWorld()
         sunDir.copy(sun.position).sub(sun.target.position).normalize()
-        sky.position.set(camera.position.x, 0, camera.position.z)
         art.tick({ time: clock.elapsedTime, reduceMotion, sunDir, camera })
         updateRemote(dt)
     }
@@ -1848,7 +1869,7 @@ export function mountWorld(
             const lava = kind === 'ember'
             const rim = makeShoreRim(radius, lava, y + 0.03, mark.x, mark.z)
             scene.add(rim)
-            const water = makeWaterSurface(radius * 0.96, lava, y + 0.08, mark.x, mark.z)
+            const water = makeWaterSurface(radius * 0.96, lava, y + 0.08, mark.x, mark.z, kind)
             scene.add(water.mesh)
             art.waters.push(water)
         } else {
@@ -2150,7 +2171,7 @@ export function mountWorld(
         const nextPixels = pixels != null && pixels.byteLength === TEXTURE_SIZE * TEXTURE_SIZE * 4
             ? pixels
             : buildBiomePixels(spec, textureSeed(spec))
-        paintGround(ground, spec, nextPixels)
+        paintGround(ground, spec, nextPixels, waterMarks)
         const lights = lightingFor(biomeKind(spec))
         const dressFogNow = spec.dressing != null ? spec.dressing.fog : null
         const fog = scene.fog as THREE.Fog
@@ -2160,8 +2181,8 @@ export function mountWorld(
             fog.far = dressFogNow != null ? dressFogNow.far : lights.fogFar
             scene.background = fog.color
         }
-        hemi.color.set(spec.sky.top).convertSRGBToLinear()
-        hemi.groundColor.set(spec.palette.low).convertSRGBToLinear()
+        hemi.color.set(lights.hemiSky).convertSRGBToLinear()
+        hemi.groundColor.set(lights.hemiGround).convertSRGBToLinear()
         hemi.intensity = lights.hemiIntensity
         sun.color.set(lights.sun).convertSRGBToLinear()
         sun.intensity = lights.sunIntensity
@@ -2905,7 +2926,7 @@ function jointTint(tint: string): string {
     return '#' + mix(r, 0xe8) + mix(g, 0xc4) + mix(b, 0xa4)
 }
 
-function terrainHeight(x: number, z: number, hills = 0.35): number {
+export function terrainHeight(x: number, z: number, hills = 0.35): number {
     const r = Math.hypot(x, z)
     const amp = 0.65 + hills * 0.9
     const gentle =
@@ -2916,7 +2937,7 @@ function terrainHeight(x: number, z: number, hills = 0.35): number {
     return gentle + Math.pow(Math.min(1, t), 1.35) * 1.7
 }
 
-function makeGround(spec: WorldSpec, pixels: Uint8Array): THREE.Mesh {
+function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, x: number, z: number, r: number }[]): THREE.Mesh {
     const size = 104
     const seg = 64
     const geo = new THREE.PlaneGeometry(size, size, seg, seg)
@@ -2953,18 +2974,19 @@ function makeGround(spec: WorldSpec, pixels: Uint8Array): THREE.Mesh {
     const mat = new THREE.MeshStandardMaterial({
         map: tex,
         bumpMap: bump,
-        bumpScale: 0.18,
+        bumpScale: 0.08,
         vertexColors: true,
-        roughness: 0.92,
+        roughness: 0.9,
         metalness: 0.02,
     })
+    applyTerrainArt(mat, spec, marks, kind)
     const mesh = new THREE.Mesh(geo, mat)
     mesh.receiveShadow = true
     mesh.name = 'ground'
     return mesh
 }
 
-function paintGround(mesh: THREE.Mesh, spec: WorldSpec, pixels: Uint8Array): void {
+function paintGround(mesh: THREE.Mesh, spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, x: number, z: number, r: number }[]): void {
     const geo = mesh.geometry
     const positions = geo.attributes.position
     let colors = geo.attributes.color
@@ -2997,6 +3019,7 @@ function paintGround(mesh: THREE.Mesh, spec: WorldSpec, pixels: Uint8Array): voi
     mat.map = textureFromPixels(pixels)
     mat.bumpMap = textureFromPixels(bumpFromPixels(pixels))
     mat.bumpMap.encoding = THREE.LinearEncoding
+    updateTerrainArt(mat, spec, marks, kind)
     mat.needsUpdate = true
 }
 
@@ -3155,9 +3178,10 @@ function addProps(
             occluders.push(mesh)
             if (proto.parts[p].cutout) {
                 const mat = mesh.material as THREE.MeshStandardMaterial
-                applyFoliageLook(mat, spec.palette.high, true)
+                const foliage = foliageTintFor(biomeKind(spec), spec.palette.high)
+                applyFoliageLook(mat, foliage, true)
                 art.windMats.push(mat)
-                varyInstanceColors(mesh, spec.palette.high, (spec.seed || 1) + p * 17)
+                varyInstanceColors(mesh, foliage, (spec.seed || 1) + p * 17)
             }
         }
     })

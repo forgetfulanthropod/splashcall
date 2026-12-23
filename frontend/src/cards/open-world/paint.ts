@@ -21,7 +21,8 @@ export function acceptArt(value: unknown): WorldArt | null {
     return art.ground || art.enemy || art.weapon ? art : null
 }
 
-/** Draw a generated ground picture into the world's repeating texture. */
+/** Draw a generated ground picture into the world's repeating texture.
+ *  Pass 1B painterly defaults sit underneath; live AI art still layers on top. */
 export function imageToTexturePixels(dataUrl: string): Promise<Uint8Array | null> {
     return new Promise(function (resolve) {
         const img = new Image()
