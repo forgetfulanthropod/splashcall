@@ -4,10 +4,10 @@
  */
 
 const { ASSET_INFO } = require('./spec')
+const { LOOK_X, LOOK_Z, PLAY_RADIUS } = require('./constants')
 
-const PLAY_RADIUS = 23
-const GEM_MIN = 8
-const GEM_MAX = 14
+const GEM_MIN = 12
+const GEM_MAX = 18
 const GEM_SPACING = 1.5
 const NEAR_SPAWN = 6
 const SPAWN_CLEAR = 0.85
@@ -55,6 +55,16 @@ function rollValue(rand) {
     return 5
 }
 
+function pathPoints(spec) {
+    const paths = spec != null && Array.isArray(spec.paths) ? spec.paths : []
+    const points = []
+    for (let i = 0; i < paths.length; i++) {
+        const list = paths[i] && Array.isArray(paths[i].points) ? paths[i].points : []
+        for (let p = 0; p < list.length; p++) points.push(list[p])
+    }
+    return points
+}
+
 function placeGems(spec, rand, placements) {
     const roll = typeof rand === 'function' ? rand : function half() { return 0.5 }
     const count = GEM_MIN + Math.floor(roll() * (GEM_MAX - GEM_MIN + 1))
@@ -97,6 +107,24 @@ function placeGems(spec, rand, placements) {
         })
     }
 
+    function tryAt(x, z) {
+        if (gems.length >= count) return false
+        if (!clear(x, z)) return false
+        pushAt(x, z)
+        return true
+    }
+
+    // Two readable stones just down the spawn path so the first steps pay off.
+    const nearSlots = [
+        { x: LOOK_X * 3.4, z: LOOK_Z * 3.4 },
+        { x: LOOK_X * 5.1 + 0.8, z: LOOK_Z * 5.1 - 0.4 },
+        { x: LOOK_X * 4.2 - 0.9, z: LOOK_Z * 4.2 + 0.5 },
+        { x: 2.4, z: -2.1 },
+        { x: -2.2, z: 2.6 },
+    ]
+    for (let i = 0; i < nearSlots.length && gems.length < 2; i++) {
+        tryAt(nearSlots[i].x, nearSlots[i].z)
+    }
     let guard = 0
     while (gems.length < 2 && guard < 240) {
         guard += 1
@@ -105,35 +133,53 @@ function placeGems(spec, rand, placements) {
         const x = Math.cos(ang) * radius
         const z = Math.sin(ang) * radius
         if (Math.hypot(round3(x), round3(z)) > NEAR_SPAWN) continue
-        if (!clear(x, z)) continue
-        pushAt(x, z)
+        tryAt(x, z)
     }
     if (gems.length < 2) {
         for (let ix = -5; ix <= 5 && gems.length < 2; ix++) {
             for (let iz = -5; iz <= 5 && gems.length < 2; iz++) {
                 if (Math.hypot(ix, iz) > NEAR_SPAWN) continue
-                if (!clear(ix, iz)) continue
-                pushAt(ix, iz)
+                tryAt(ix, iz)
             }
+        }
+    }
+
+    const trail = pathPoints(spec)
+    for (let i = 0; i < trail.length && gems.length < count; i++) {
+        if (i % 2 !== 0) continue
+        const pt = trail[i]
+        const side = (i % 4 === 0 ? 1 : -1) * (1.15 + roll() * 0.7)
+        tryAt(pt.x + side * 0.85, pt.z - side * 0.55)
+    }
+
+    const marks = spec != null && Array.isArray(spec.landmarks) ? spec.landmarks : []
+    for (let m = 0; m < marks.length && gems.length < count; m++) {
+        const mark = marks[m]
+        const ring = Math.max(2.2, (Number(mark.r) || 3) + 0.8)
+        const n = mark.hero === true ? 3 : 2
+        for (let k = 0; k < n && gems.length < count; k++) {
+            const ang = (k / n) * Math.PI * 2 + roll() * 0.4
+            tryAt(mark.x + Math.cos(ang) * ring, mark.z + Math.sin(ang) * ring)
         }
     }
 
     guard = 0
     while (gems.length < count && guard < count * 90) {
         guard += 1
+        if (trail.length > 0 && roll() < 0.7) {
+            const pt = trail[Math.floor(roll() * trail.length)]
+            tryAt(pt.x + (roll() - 0.5) * 3.2, pt.z + (roll() - 0.5) * 3.2)
+            continue
+        }
         const ang = roll() * Math.PI * 2
         const radius = Math.sqrt(roll()) * (PLAY_RADIUS - 1.2)
-        const x = Math.cos(ang) * radius
-        const z = Math.sin(ang) * radius
-        if (!clear(x, z)) continue
-        pushAt(x, z)
+        tryAt(Math.cos(ang) * radius, Math.sin(ang) * radius)
     }
     if (gems.length < count) {
-        for (let ix = -21; ix <= 21 && gems.length < count; ix++) {
-            for (let iz = -21; iz <= 21 && gems.length < count; iz++) {
+        for (let ix = -120; ix <= 120 && gems.length < count; ix += 7) {
+            for (let iz = -120; iz <= 120 && gems.length < count; iz += 7) {
                 if ((ix + iz) % 2 !== 0) continue
-                if (!clear(ix * 1.15, iz * 1.15)) continue
-                pushAt(ix * 1.15, iz * 1.15)
+                tryAt(ix * 1.05, iz * 1.05)
             }
         }
     }

@@ -13,10 +13,12 @@ const { goodsFromDefs, legacyToItemDefs, sanitizeItemDefs } = require('./items')
 const { hashString, mulberry32 } = require('./rng')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { sanitizeCast } = require('./npc')
+const { PLAY_RADIUS } = require('./constants')
 
 const TEXTURE_SIZE = 256
 const MAX_PROP_GROUPS = 6
-const MAX_PROP_INSTANCES = 110
+const MAX_PROP_INSTANCES = 148
+const PLAY_EDGE = PLAY_RADIUS - 4
 const MAX_ENEMY_KINDS = 4
 // The model schema still asks for at most 4 kinds. An offline cast may have 6 people.
 const OFFLINE_CAST = 6
@@ -42,14 +44,14 @@ const BEHAVIORS = ['wander', 'chase', 'ranged']
 const ENEMY_MODELS = ['character', 'procedural', 'rock']
 
 const ASSET_INFO = {
-    CommonTree_1: { minR: 6, maxR: 17.5, gap: 3.4, collide: 0.62, targetHeight: 6.4, castShadow: true },
-    CommonTree_5: { minR: 5, maxR: 17.2, gap: 3.1, collide: 0.55, targetHeight: 5.6, castShadow: true },
-    Rock_Medium_1: { minR: 3.5, maxR: 18.5, gap: 1.6, collide: 0.42, targetHeight: 0.85, castShadow: true },
-    Rock_Medium_3: { minR: 4, maxR: 19, gap: 1.5, collide: 0.38, targetHeight: 0.7, castShadow: true },
-    Flower_4_Single: { minR: 1.6, maxR: 16, gap: 0.7, collide: 0, targetHeight: 0.48, castShadow: false },
-    Flower_3_Single: { minR: 1.8, maxR: 16.5, gap: 0.65, collide: 0, targetHeight: 0.42, castShadow: false },
-    Grass_Common_Short: { minR: 1.2, maxR: 18, gap: 0.45, collide: 0, targetHeight: 0.55, castShadow: false },
-    Clover_1: { minR: 1.2, maxR: 17, gap: 0.4, collide: 0, targetHeight: 0.28, castShadow: false },
+    CommonTree_1: { minR: 10, maxR: 122, gap: 4.2, collide: 0.62, targetHeight: 6.4, castShadow: true },
+    CommonTree_5: { minR: 9, maxR: 118, gap: 3.8, collide: 0.55, targetHeight: 5.6, castShadow: true },
+    Rock_Medium_1: { minR: 6, maxR: 126, gap: 2.1, collide: 0.42, targetHeight: 0.85, castShadow: true },
+    Rock_Medium_3: { minR: 6.5, maxR: 124, gap: 1.9, collide: 0.38, targetHeight: 0.7, castShadow: true },
+    Flower_4_Single: { minR: 1.8, maxR: 54, gap: 0.85, collide: 0, targetHeight: 0.48, castShadow: false },
+    Flower_3_Single: { minR: 2, maxR: 52, gap: 0.8, collide: 0, targetHeight: 0.42, castShadow: false },
+    Grass_Common_Short: { minR: 1.4, maxR: 56, gap: 0.55, collide: 0, targetHeight: 0.55, castShadow: false },
+    Clover_1: { minR: 1.4, maxR: 50, gap: 0.5, collide: 0, targetHeight: 0.28, castShadow: false },
 }
 
 const HEROES = [
@@ -191,8 +193,8 @@ const WORLD_SCHEMA = {
                 required: ['item', 'x', 'z'],
                 properties: {
                     item: { type: 'string', maxLength: 16 },
-                    x: { type: 'number', minimum: -16, maximum: 16 },
-                    z: { type: 'number', minimum: -16, maximum: 16 },
+                    x: { type: 'number', minimum: -128, maximum: 128 },
+                    z: { type: 'number', minimum: -128, maximum: 128 },
                 },
             },
         },
@@ -434,7 +436,7 @@ function sanitizeGems(value) {
     if (!Array.isArray(value) || value.length === 0) return null
     const gems = []
     const seen = {}
-    for (let i = 0; i < value.length && gems.length < 14; i++) {
+    for (let i = 0; i < value.length && gems.length < 22; i++) {
         const item = value[i]
         if (item == null || typeof item !== 'object') continue
         const id = sanitizeSlug(item.id, 12, 'g' + gems.length)
@@ -442,8 +444,8 @@ function sanitizeGems(value) {
         seen[id] = true
         gems.push({
             id,
-            x: round3(clamp(item.x, -22.5, 22.5, 0)),
-            z: round3(clamp(item.z, -22.5, 22.5, 0)),
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
             value: sanitizeGemValue(item.value),
         })
     }
@@ -454,7 +456,7 @@ function sanitizeLandmarks(value) {
     if (!Array.isArray(value) || value.length === 0) return null
     const marks = []
     const seen = {}
-    for (let i = 0; i < value.length && marks.length < 5; i++) {
+    for (let i = 0; i < value.length && marks.length < 6; i++) {
         const item = value[i]
         if (item == null || typeof item !== 'object') continue
         const kind = oneOf(LANDMARK_KINDS, item.kind, 'grove')
@@ -462,14 +464,16 @@ function sanitizeLandmarks(value) {
         if (seen[id] === true) continue
         seen[id] = true
         const name = cleanName(item.name, kind).slice(0, 20)
-        marks.push({
+        const mark = {
             id,
             name: name.length > 0 ? name : kind,
             kind,
-            x: round3(clamp(item.x, -18, 18, 0)),
-            z: round3(clamp(item.z, -18, 18, 0)),
-            r: round3(clamp(item.r, 1.5, 5, 2)),
-        })
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
+            r: round3(clamp(item.r, 1.5, 9.5, 2)),
+        }
+        if (item.hero === true) mark.hero = true
+        marks.push(mark)
     }
     return marks.length > 0 ? marks : null
 }
@@ -532,8 +536,8 @@ function sanitizeWorld(raw) {
         if (ids[item] !== true) continue
         pickups.push({
             item: item,
-            x: round3(clamp(Number(spot.x), -16, 16, 0)),
-            z: round3(clamp(Number(spot.z), -16, 16, 0)),
+            x: round3(clamp(Number(spot.x), -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(Number(spot.z), -PLAY_EDGE, PLAY_EDGE, 0)),
         })
     }
     const cast = Array.isArray(source.enemies) ? source.enemies : source.npcs
@@ -564,7 +568,54 @@ function sanitizeWorld(raw) {
     const dressing = sanitizeDressing(source.dressing)
     if (dressing != null) world.dressing = dressing
     if (Array.isArray(source.quests) && source.quests.length > 0) world.quests = source.quests
+    const chests = sanitizeChests(source.chests)
+    if (chests != null) world.chests = chests
+    const paths = sanitizePaths(source.paths)
+    if (paths != null) world.paths = paths
     return world
+}
+
+function sanitizeChests(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const chests = []
+    const seen = {}
+    for (let i = 0; i < value.length && chests.length < 6; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        const id = sanitizeSlug(item.id, 12, 'c' + chests.length)
+        if (seen[id] === true) continue
+        seen[id] = true
+        chests.push({
+            id: id,
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
+            kind: item.kind === 'relic' ? 'relic' : 'chest',
+            gems: clampInt(item.gems, 1, 12, 5),
+        })
+    }
+    return chests.length > 0 ? chests : null
+}
+
+function sanitizePaths(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const paths = []
+    for (let i = 0; i < value.length && paths.length < 8; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object' || !Array.isArray(item.points)) continue
+        const points = []
+        for (let p = 0; p < item.points.length && points.length < 48; p++) {
+            const pt = item.points[p]
+            if (pt == null || typeof pt !== 'object') continue
+            points.push({
+                x: round3(clamp(pt.x, -PLAY_RADIUS, PLAY_RADIUS, 0)),
+                z: round3(clamp(pt.z, -PLAY_RADIUS, PLAY_RADIUS, 0)),
+            })
+        }
+        if (points.length < 2) continue
+        const id = sanitizeSlug(item.id, 24, 'path-' + paths.length)
+        paths.push({ id: id, points: points })
+    }
+    return paths.length > 0 ? paths : null
 }
 
 const DRESS_KITS = ['meadow', 'village', 'bazaar']
@@ -644,8 +695,8 @@ function sanitizeDressProps(raw) {
         props.push({
             id: id,
             kind: item.kind,
-            x: round3(clamp(item.x, -22, 22, 0)),
-            z: round3(clamp(item.z, -22, 22, 0)),
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
             yaw: round3(clamp(item.yaw, -6.3, 6.3, 0)),
             scale: round3(clamp(item.scale, 0.6, 1.8, 1)),
             collide: round3(clamp(item.collide, 0.2, 3, 0.8)),
@@ -735,7 +786,7 @@ const WORLD_LAYER_SCHEMA = {
         },
         landmarks: {
             type: 'array',
-            maxItems: 5,
+            maxItems: 6,
             items: {
                 type: 'object',
                 additionalProperties: false,
@@ -839,7 +890,7 @@ function skeletonOf(raw) {
     }
     return {
         biome: biome,
-        landmarkIds: ids(source.landmarkIds, 16, 5),
+        landmarkIds: ids(source.landmarkIds, 16, 6),
         npcIds: ids(source.npcIds, 24, 8),
         archetypes: archetypes,
         itemIds: ids(source.itemIds, 16, 24),
@@ -1404,11 +1455,60 @@ function occupyLandmark(mark) {
     return { x: mark.x, z: mark.z, r: (waterRadius(mark) + 1.15) / 0.35 }
 }
 
+function distToSegment(px, pz, ax, az, bx, bz) {
+    const dx = bx - ax
+    const dz = bz - az
+    const len2 = dx * dx + dz * dz
+    let t = len2 < 1e-8 ? 0 : ((px - ax) * dx + (pz - az) * dz) / len2
+    if (t < 0) t = 0
+    else if (t > 1) t = 1
+    return Math.hypot(px - (ax + dx * t), pz - (az + dz * t))
+}
+
+function nearPath(x, z, paths, pad) {
+    if (!Array.isArray(paths)) return false
+    const need = pad == null ? 3.1 : pad
+    for (let i = 0; i < paths.length; i++) {
+        const points = paths[i] && Array.isArray(paths[i].points) ? paths[i].points : []
+        for (let p = 1; p < points.length; p++) {
+            if (distToSegment(x, z, points[p - 1].x, points[p - 1].z, points[p].x, points[p].z) < need) return true
+        }
+    }
+    return false
+}
+
+function inSightCone(x, z) {
+    const along = x * (-Math.sin(0.62)) + z * (-Math.cos(0.62))
+    const lat = x * Math.cos(0.62) + z * (-Math.sin(0.62))
+    return along > 1.5 && along < 34 && Math.abs(lat) < 5.4
+}
+
+function groveCenters(world, rand) {
+    const centers = []
+    const marks = Array.isArray(world.landmarks) ? world.landmarks : []
+    for (let i = 0; i < marks.length; i++) {
+        if (marks[i].kind !== 'grove' && marks[i].kind !== 'shrine') continue
+        centers.push({ x: marks[i].x, z: marks[i].z })
+    }
+    let guard = 0
+    while (centers.length < 7 && guard < 40) {
+        guard += 1
+        const ang = rand() * Math.PI * 2
+        const radius = 22 + rand() * 88
+        const x = Math.cos(ang) * radius
+        const z = Math.sin(ang) * radius
+        if (inSightCone(x, z)) continue
+        centers.push({ x: x, z: z })
+    }
+    return centers
+}
+
 function buildPlacements(spec) {
     const world = sanitizeWorld(spec)
     const rand = mulberry32(placementSeed(world) || 1)
-    const occupied = [{ x: 0, z: 0, r: 2.6 }]
+    const occupied = [{ x: 0, z: 0, r: 8.5 }]
     const landmarks = Array.isArray(world.landmarks) ? world.landmarks : []
+    const paths = Array.isArray(world.paths) ? world.paths : (Array.isArray(spec.paths) ? spec.paths : [])
     for (let i = 0; i < landmarks.length; i++) {
         // tooClose reach is gap + r * 0.35, so this circle keeps every prop at least 2 m out.
         occupied.push(occupyLandmark(landmarks[i]))
@@ -1417,6 +1517,7 @@ function buildPlacements(spec) {
     const groups = world.props.map(function (item) {
         return { asset: item.asset, scale: item.scale, left: item.count }
     })
+    const groves = groveCenters(world, rand)
     for (let h = 0; h < HEROES.length; h++) {
         const hero = HEROES[h]
         let group = null
@@ -1428,6 +1529,7 @@ function buildPlacements(spec) {
         }
         if (group == null) continue
         if (nearLandmark(hero.x, hero.z, landmarks)) continue
+        if (inSightCone(hero.x, hero.z) && /Tree|Rock/.test(group.asset)) continue
         group.left -= 1
         out.push({ asset: group.asset, x: round3(hero.x), z: round3(hero.z), yaw: round3(hero.yaw), scale: group.scale })
         occupied.push({ x: hero.x, z: hero.z, r: ASSET_INFO[group.asset].gap })
@@ -1435,15 +1537,30 @@ function buildPlacements(spec) {
     for (let g = 0; g < groups.length; g++) {
         const group = groups[g]
         const info = ASSET_INFO[group.asset]
+        const woody = /Tree|Rock/.test(group.asset)
         let guard = 0
-        while (group.left > 0 && guard < group.left * 40) {
+        while (group.left > 0 && guard < group.left * 70) {
             guard += 1
-            const ang = rand() * Math.PI * 2
-            const radius = info.minR + Math.sqrt(rand()) * (info.maxR - info.minR)
-            const x = Math.cos(ang) * radius
-            const z = Math.sin(ang) * radius
+            let x
+            let z
+            if (woody && groves.length > 0 && rand() < 0.72) {
+                const grove = groves[Math.floor(rand() * groves.length)]
+                const ang = rand() * Math.PI * 2
+                const radius = 2.4 + rand() * 7.5
+                x = grove.x + Math.cos(ang) * radius
+                z = grove.z + Math.sin(ang) * radius
+            } else {
+                const ang = rand() * Math.PI * 2
+                const radius = info.minR + Math.sqrt(rand()) * (info.maxR - info.minR)
+                x = Math.cos(ang) * radius
+                z = Math.sin(ang) * radius
+            }
+            if (Math.hypot(x, z) > PLAY_RADIUS - 3) continue
+            if (woody && Math.hypot(x, z) < 12) continue
             if (tooClose(occupied, x, z, info.gap)) continue
             if (nearLandmark(x, z, landmarks) && /Tree/.test(group.asset)) continue
+            if (nearPath(x, z, paths, woody ? 3.4 : 2.2)) continue
+            if (inSightCone(x, z) && woody) continue
             const scale = round3(group.scale * (1 + (rand() - 0.5) * 0.28))
             group.left -= 1
             out.push({
@@ -1468,8 +1585,8 @@ function sanitizePlacements(raw, spec) {
         if (PROP_ASSETS.indexOf(item.asset) < 0) continue
         out.push({
             asset: item.asset,
-            x: round3(clamp(item.x, -22, 22, 0)),
-            z: round3(clamp(item.z, -22, 22, 0)),
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
             yaw: round3(clamp(item.yaw, -7, 7, 0)),
             scale: round3(clamp(item.scale, 0.35, 1.8, 1)),
         })
@@ -1555,4 +1672,5 @@ module.exports = {
     sanitizePlacements,
     buildGrassPixels,
     textureSeed,
+    PLAY_RADIUS,
 }

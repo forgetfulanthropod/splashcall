@@ -19,6 +19,12 @@ const CHASE_FAR = 14
 // A player swing reaches about 2 m inside a 60° cone (30° each side of facing).
 const STRIKE_REACH = 2
 const STRIKE_COS = Math.cos(Math.PI / 6)
+const WALK_SPEED = 3.55
+const RUN_SPEED = 8.8
+const GRAVITY = 18
+const JUMP_SPEED = 8.6
+const GLIDE_GRAVITY = 4.4
+const GLIDE_FORWARD = 5.4
 
 const NAMES = ['Lina', 'Bram', 'Nia', 'Pip', 'Sora', 'Wren', 'Otto', 'Mira', 'Cal', 'June', 'Ned', 'Ada']
 const TITLES = ['Quiet Glen', 'Kind Road', 'Stillwater', 'Open Pasture', 'Little Ridge', 'Sun Hollow']
@@ -35,6 +41,22 @@ const BITE_TABLE = [
     { id: 'bread', name: 'Bread', stack: 4, hp: 18 },
     { id: 'water', name: 'Water', stack: 6, hp: 8 },
 ]
+
+function glideStep(vy, dt, holding, descending) {
+    const falling = descending === true || vy < 0
+    if (holding === true && falling) {
+        return {
+            vy: vy - GLIDE_GRAVITY * dt,
+            gliding: true,
+            gravity: GLIDE_GRAVITY,
+        }
+    }
+    return {
+        vy: vy - GRAVITY * dt,
+        gliding: false,
+        gravity: GRAVITY,
+    }
+}
 
 function clamp(value, min, max, fallback) {
     const number = typeof value === 'number' ? value : Number(value)
@@ -659,4 +681,11 @@ module.exports = {
     decorateNpc,
     sanitizeGoods,
     generateContent,
+    WALK_SPEED,
+    RUN_SPEED,
+    GRAVITY,
+    JUMP_SPEED,
+    GLIDE_GRAVITY,
+    GLIDE_FORWARD,
+    glideStep,
 }

@@ -3,7 +3,11 @@
  * these helpers how far to pull in and which canopies to fade.
  */
 
+const { SPAWN_YAW } = require('./constants')
+
 const CAM_MIN = 1.45
+const SPAWN_PITCH = 0.33
+const SPAWN_CAM_YAW = SPAWN_YAW
 const CAM_GAP = 0.32
 // A solid hit used to pull the boom to about 1.92 m, so the player filled most of
 // a phone. Stop the pull at 5.5 m: at a 58° view that keeps the player under
@@ -90,6 +94,8 @@ module.exports = {
     FADE_OPACITY,
     NEAR_FADE_M,
     NEAR_FADE_OPACITY,
+    SPAWN_PITCH,
+    SPAWN_CAM_YAW,
     pullCamera,
     betweenCamera,
     segmentHitsSphere,

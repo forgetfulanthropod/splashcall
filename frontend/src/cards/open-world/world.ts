@@ -36,8 +36,21 @@ import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle } from
 import { spawnFoliage } from './foliage'
 import { spawnWildlife, styleGemMesh, WildlifeHandle } from './wildlife'
 import { disposeDust, ensureDust, findTraveler, makeTraveler, poseTraveler, puffDust, tickDust } from './traveler'
-import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
-import { calmAll, homeMood, nearestStrike, NpcState, stepNpc, strikeReport, STRIKE_REACH, strikeDamage } from './game'
+import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind, SPAWN_CAM_YAW, SPAWN_PITCH } from './camera'
+import {
+    COVER_CULL_M,
+    LOOK_X,
+    LOOK_Z,
+    PATH_HALF_WIDTH,
+    PLAY_RADIUS,
+    RIM_START,
+    TREE_CULL_M,
+    WORLD_GROUND_SEGMENTS,
+    WORLD_GROUND_SIZE,
+    pathColorFor,
+} from './constants'
+import { calmAll, glideStep, GLIDE_FORWARD, GRAVITY, homeMood, JUMP_SPEED, nearestStrike, NpcState, RUN_SPEED, stepNpc, strikeReport, STRIKE_REACH, strikeDamage, WALK_SPEED } from './game'
+import { buildPaths } from './worldgen'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
 import {
     ASSET_INFO,
@@ -50,12 +63,6 @@ import {
     WorldSpec,
 } from './spec'
 
-const PLAY_RADIUS = 23
-const RIM_START = 22
-const WALK_SPEED = 3.15
-const RUN_SPEED = 6.4
-const GRAVITY = 18
-const JUMP_SPEED = 8.1
 const PLAYER_RADIUS = 0.36
 const CAM_DIST = 6.4
 const CAM_LOOK_Y = 1.32
@@ -205,6 +212,9 @@ export type WorldHandle = {
     help: (id: string, delta: number, text?: string) => void
     applyLayer: (patch: WorldSpec, pixels?: Uint8Array | null) => void
     fallenPose: () => { id: string, headY: number, feetY: number, span: number, lying: boolean }[]
+    compassTargets: () => { id: string, kind: string, x: number, z: number, bearing: number, distance: number }[]
+    gliding: () => boolean
+    chests: () => { id: string, x: number, z: number, opened: boolean }[]
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -228,6 +238,7 @@ type ClipSet = {
 const ANIM_INDEX: Record<AnimName, number> = { idle: 0, walk: 1, run: 2, jump: 3 }
 
 const PLAYER_MAX_HEALTH = 100
+const cullDummy = new THREE.Object3D()
 
 let keptRenderer: { canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer } | null = null
 
@@ -261,6 +272,7 @@ export function mountWorld(
     const texturePixels = options.texturePixels != null && options.texturePixels.byteLength === TEXTURE_SIZE * TEXTURE_SIZE * 4
         ? options.texturePixels
         : buildBiomePixels(spec, textureSeed(spec))
+    bindTerrainLayout(spec)
     const heightAt = (x: number, z: number): number => terrainHeight(x, z, spec.hills)
     const rangedWeapon = spec.weapon.type === 'bow' || spec.weapon.type === 'blaster'
 
@@ -356,12 +368,31 @@ export function mountWorld(
     let coyote = 0
     let jumpBuffer = 0
     const savedYaw = spawn != null && Number.isFinite(spawn.yaw) ? spawn.yaw : null
-    let camYaw = savedYaw == null ? 0.62 : savedYaw - Math.PI
-    let camPitch = 0.32
+    let camYaw = savedYaw == null ? SPAWN_CAM_YAW : savedYaw - Math.PI
+    let camPitch = savedYaw == null ? SPAWN_PITCH : 0.32
     let facing = savedYaw == null ? camYaw + Math.PI : savedYaw
     let snapCam = true
     let anim: AnimName = 'idle'
     let jumpPhase: 'none' | 'start' | 'air' | 'land' = 'none'
+    let jumpHeld = false
+    let glidingNow = false
+    const onJumpDown = (event: KeyboardEvent): void => {
+        if (event.code === 'Space') jumpHeld = true
+    }
+    const onJumpUp = (event: KeyboardEvent): void => {
+        if (event.code === 'Space') jumpHeld = false
+    }
+    const onJumpPointer = (event: PointerEvent): void => {
+        const target = event.target
+        if (!(target instanceof Element)) return
+        if (target.closest('[data-control="jump"]') == null) return
+        jumpHeld = event.type !== 'pointerup' && event.type !== 'pointercancel'
+    }
+    window.addEventListener('keydown', onJumpDown)
+    window.addEventListener('keyup', onJumpUp)
+    window.addEventListener('pointerdown', onJumpPointer)
+    window.addEventListener('pointerup', onJumpPointer)
+    window.addEventListener('pointercancel', onJumpPointer)
 
     const localRoot = new THREE.Group()
     localRoot.scale.setScalar(spec.player.scale)
@@ -417,10 +448,35 @@ export function mountWorld(
         spawnPickup(pickupList[i].item, pickupList[i].x, pickupList[i].z)
     }
     const gems: Gem[] = []
+    const gemMesh = new THREE.InstancedMesh(
+        new THREE.OctahedronGeometry(0.22, 0),
+        new THREE.MeshStandardMaterial({
+            color: '#2fc6d6',
+            emissive: '#2fc6d6',
+            emissiveIntensity: 0.35,
+            roughness: 0.3,
+            metalness: 0.04,
+        }),
+        32
+    )
+    gemMesh.count = 0
+    gemMesh.frustumCulled = false
+    gemMesh.name = 'gems'
+    // Pass 2B crystals are the visible gems. The instanced octahedra stay
+    // allocated for the Pass 2A pickup bookkeeping, and stay hidden so a
+    // second gem is not drawn on top of each crystal.
+    gemMesh.visible = false
+    scene.add(gemMesh)
+    const gemDummy = new THREE.Object3D()
     const gemList = Array.isArray(spec.gems) ? spec.gems : []
     const collectedGems = Array.isArray(options.collectedGems) ? options.collectedGems : []
     for (let i = 0; i < gemList.length; i++) {
         spawnGem(gemList[i], collectedGems.indexOf(gemList[i].id) >= 0)
+    }
+    const chests: Chest[] = []
+    const chestList = Array.isArray(spec.chests) ? spec.chests : []
+    for (let i = 0; i < chestList.length; i++) {
+        spawnChest(chestList[i], collectedGems.indexOf(chestList[i].id) >= 0)
     }
     const landmarks: { id: string, kind: string, x: number, z: number }[] = []
     for (let i = 0; i < landmarkList.length; i++) {
@@ -494,6 +550,18 @@ export function mountWorld(
         raf = requestAnimationFrame(frame)
         if (document.hidden) return
         const dt = Math.min(0.05, clock.getDelta())
+        const host = window as Window & { __openWorld?: { compassTargets?: unknown, gliding?: unknown, chests?: unknown } }
+        if (host.__openWorld != null && host.__openWorld.compassTargets == null) {
+            host.__openWorld.compassTargets = listCompass
+            host.__openWorld.gliding = function (): boolean { return glidingNow }
+            host.__openWorld.chests = function (): { id: string, x: number, z: number, opened: boolean }[] {
+                const out: { id: string, x: number, z: number, opened: boolean }[] = []
+                for (let i = 0; i < chests.length; i++) {
+                    out.push({ id: chests[i].id, x: chests[i].x, z: chests[i].z, opened: chests[i].opened })
+                }
+                return out
+            }
+        }
         step(dt)
         const sampling = sampleRequest
         const hidden: THREE.Object3D[] = []
@@ -505,7 +573,7 @@ export function mountWorld(
             for (let i = 0; i < art.groundLife.length; i++) extras.push(art.groundLife[i])
             for (let i = 0; i < art.waters.length; i++) extras.push(art.waters[i].mesh)
             for (let i = 0; i < enemies.length; i++) extras.push(enemies[i].root)
-            for (let i = 0; i < gems.length; i++) extras.push(gems[i].mesh)
+            extras.push(gemMesh)
             for (let i = 0; i < pickups.length; i++) extras.push(pickups[i].mesh)
             scene.traverse((obj) => {
                 if (obj.name === 'shore-rim' || obj.name === 'dressing') extras.push(obj)
@@ -590,13 +658,24 @@ export function mountWorld(
             jumpBuffer = 0
             justJumped = true
         }
+        glidingNow = false
         if (!grounded) {
-            vy -= GRAVITY * dt
+            const holding = jumpHeld || input.jump
+            const glide = glideStep(vy, dt, holding, vy < 0.15)
+            vy = glide.vy
+            glidingNow = glide.gliding
+            if (glidingNow && moving) {
+                tryMove(wishX / wishLen * GLIDE_FORWARD * dt, wishZ / wishLen * GLIDE_FORWARD * dt)
+            } else if (glidingNow) {
+                tryMove(-Math.sin(facing) * GLIDE_FORWARD * 0.55 * dt, -Math.cos(facing) * GLIDE_FORWARD * 0.55 * dt)
+            }
             pos.y += vy * dt
-            if (pos.y <= groundY) {
-                pos.y = groundY
+            const landY = heightAt(pos.x, pos.z)
+            if (pos.y <= landY) {
+                pos.y = landY
                 vy = 0
                 grounded = true
+                glidingNow = false
             }
         } else {
             pos.y = groundY
@@ -642,6 +721,7 @@ export function mountWorld(
         wildlife.tick(clock.elapsedTime, reduceMotion)
         tickDust(dt)
         if (moving && grounded && Math.sin(clock.elapsedTime * (running ? 10 : 7)) > 0.92) puffDust(pos.x, pos.y, pos.z)
+        cullCover(pos.x, pos.z)
         bobPickups(dt)
         collectGemsUnderfoot()
         stepCombat(dt)
@@ -679,7 +759,7 @@ export function mountWorld(
     function canStand(x: number, z: number): boolean {
         if (Math.hypot(x, z) > PLAY_RADIUS) return false
         const rise = heightAt(x, z) - heightAt(pos.x, pos.z)
-        if (grounded && rise > 0.7) return false
+        if (grounded && rise > 1.15) return false
         for (let i = 0; i < colliders.length; i++) {
             const c = colliders[i]
             const dx = x - c.x
@@ -1769,8 +1849,15 @@ export function mountWorld(
     }
 
     function enemySpot(index: number): { x: number, z: number } {
+        const marks = Array.isArray(spec.landmarks) ? spec.landmarks : []
+        if (index === 0) return { x: LOOK_X * 8.6, z: LOOK_Z * 8.6 }
+        if (marks.length > 0) {
+            const mark = marks[index % marks.length]
+            const ang = index * 2.399963 + 0.7
+            return { x: mark.x + Math.cos(ang) * 2.6, z: mark.z + Math.sin(ang) * 2.6 }
+        }
         const ang = index * 2.399963 + 0.7
-        const radius = 7.2 + (index % 5) * 1.6
+        const radius = 18 + (index % 5) * 9
         return { x: Math.cos(ang) * radius, z: Math.sin(ang) * radius }
     }
 
@@ -1869,6 +1956,17 @@ export function mountWorld(
         return 0.18
     }
 
+    function writeGemInstance(index: number, gem: { x: number, z: number, value: number, alive: boolean, phase: number }, y: number, yaw: number): void {
+        const scale = gem.alive ? gemRadius(gem.value) / 0.22 : 0
+        gemDummy.position.set(gem.x, y, gem.z)
+        gemDummy.rotation.set(0, yaw, 0)
+        gemDummy.scale.setScalar(scale)
+        gemDummy.updateMatrix()
+        gemMesh.setMatrixAt(index, gemDummy.matrix)
+        gemMesh.count = Math.max(gemMesh.count, index + 1)
+        gemMesh.instanceMatrix.needsUpdate = true
+    }
+
     function spawnGem(gem: { id: string, x: number, z: number, value: number }, collected: boolean): void {
         const mesh = styleGemMesh(gem.value)
         mesh.castShadow = false
@@ -1885,6 +1983,7 @@ export function mountWorld(
             alive: !collected,
             mesh,
         })
+        writeGemInstance(gems.length - 1, gems[gems.length - 1], mesh.position.y, 0)
     }
 
     function spawnLandmark(mark: { id: string, kind: string, x: number, z: number, r: number }): void {
@@ -1902,13 +2001,13 @@ export function mountWorld(
             art.waters.push(water)
         } else {
             const rim = new THREE.Mesh(
-                new THREE.CylinderGeometry(radius * 1.06, radius * 1.1, 0.1, 40),
+                new THREE.CylinderGeometry(radius * 1.06, radius * 1.1, 0.1, 24),
                 padMaterial(style.rim, false)
             )
             rim.position.set(mark.x, y + 0.02, mark.z)
             scene.add(rim)
             const pad = new THREE.Mesh(
-                new THREE.CylinderGeometry(radius * 0.82, radius * 0.82, 0.045, 40),
+                new THREE.CylinderGeometry(radius * 0.82, radius * 0.82, 0.045, 24),
                 padMaterial(style.fill, false)
             )
             pad.position.set(mark.x, y + 0.06, mark.z)
@@ -1920,10 +2019,40 @@ export function mountWorld(
                 padMaterial(style.rim, false)
             )
             post.position.set(mark.x, y + 0.28, mark.z)
-            post.castShadow = true
+            post.castShadow = false
             scene.add(post)
         }
         landmarks.push({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z })
+    }
+
+    function spawnChest(chest: { id: string, x: number, z: number, gems?: number, kind?: string }, opened: boolean): void {
+        const group = new THREE.Group()
+        const body = new THREE.Mesh(
+            new THREE.BoxGeometry(0.72, 0.38, 0.48),
+            new THREE.MeshStandardMaterial({ color: chest.kind === 'relic' ? '#8a6232' : '#7a4e28', roughness: 0.72, metalness: 0.08 })
+        )
+        body.position.y = 0.2
+        const lid = new THREE.Mesh(
+            new THREE.BoxGeometry(0.74, 0.12, 0.5),
+            new THREE.MeshStandardMaterial({ color: '#c4a15a', roughness: 0.55, metalness: 0.18 })
+        )
+        lid.position.set(0, 0.44, 0)
+        const merged = mergeLandmarkMeshes([body, lid])
+        group.add(merged)
+        const y = heightAt(chest.x, chest.z)
+        group.position.set(chest.x, y, chest.z)
+        group.visible = !opened
+        scene.add(group)
+        colliders.push({ x: chest.x, z: chest.z, r: 0.55 })
+        chests.push({
+            id: chest.id,
+            x: chest.x,
+            z: chest.z,
+            gems: Math.max(1, Math.round(Number(chest.gems) || 5)),
+            opened,
+            mesh: group,
+            lid: merged,
+        })
     }
 
     function spawnPickup(itemId: string, x: number, z: number): void {
@@ -2023,6 +2152,77 @@ export function mountWorld(
         return { gem, gemDist, pickup, pickupDist, npc, npcDist }
     }
 
+    function nearestChest(): { chest: Chest | null, dist: number } {
+        let chest: Chest | null = null
+        let dist = 2.15
+        for (let i = 0; i < chests.length; i++) {
+            if (chests[i].opened) continue
+            const d = Math.hypot(chests[i].x - pos.x, chests[i].z - pos.z)
+            if (d < dist) {
+                dist = d
+                chest = chests[i]
+            }
+        }
+        return { chest, dist }
+    }
+
+    function openChest(chest: Chest): void {
+        if (chest.opened) return
+        const accepted = options.onEvent == null
+            ? true
+            : options.onEvent({ type: 'gem', id: chest.id, value: chest.gems }) !== false
+        if (!accepted) return
+        chest.opened = true
+        chest.mesh.visible = false
+        chest.lid.rotation.x = -1.05
+    }
+
+    function listCompass(): { id: string, kind: string, x: number, z: number, bearing: number, distance: number }[] {
+        const out: { id: string, kind: string, x: number, z: number, bearing: number, distance: number }[] = []
+        function push(id: string, kind: string, x: number, z: number): void {
+            const dx = x - pos.x
+            const dz = z - pos.z
+            out.push({
+                id,
+                kind,
+                x,
+                z,
+                bearing: Math.atan2(dx, dz),
+                distance: Math.hypot(dx, dz),
+            })
+        }
+        for (let i = 0; i < landmarks.length; i++) push(landmarks[i].id, 'landmark', landmarks[i].x, landmarks[i].z)
+        for (let i = 0; i < chests.length; i++) {
+            if (!chests[i].opened) push(chests[i].id, 'chest', chests[i].x, chests[i].z)
+        }
+        return out
+    }
+
+    function cullCover(px: number, pz: number): void {
+        scene.traverse((obj) => {
+            const mesh = obj as THREE.InstancedMesh
+            if (mesh.isInstancedMesh !== true) return
+            const cover = mesh.userData.fadeKind === 'cover'
+            const tree = mesh.userData.fadeKind === 'tree' || mesh.userData.occluder === 'canopy' || mesh.userData.occluder === 'solid'
+            if (!cover && !tree) return
+            const homes = mesh.userData.homes as { x: number, z: number, matrix: THREE.Matrix4 }[] | undefined
+            if (homes == null) return
+            const limit = cover ? COVER_CULL_M : TREE_CULL_M
+            const dummy = cullDummy
+            for (let i = 0; i < homes.length; i++) {
+                const far = Math.hypot(homes[i].x - px, homes[i].z - pz) > limit
+                if (far) {
+                    dummy.matrix.identity()
+                    dummy.matrix.makeScale(0, 0, 0)
+                    mesh.setMatrixAt(i, dummy.matrix)
+                } else {
+                    mesh.setMatrixAt(i, homes[i].matrix)
+                }
+            }
+            mesh.instanceMatrix.needsUpdate = true
+        })
+    }
+
     function takeGem(gem: Gem): boolean {
         const accepted = options.onEvent == null
             ? true
@@ -2030,6 +2230,8 @@ export function mountWorld(
         if (!accepted) return false
         gem.alive = false
         gem.mesh.visible = false
+        const index = gems.indexOf(gem)
+        if (index >= 0) writeGemInstance(index, gem, gem.mesh.position.y, gem.mesh.rotation.y)
         return true
     }
 
@@ -2119,6 +2321,11 @@ export function mountWorld(
             near.pickup.mesh.visible = false
             return
         }
+        const box = nearestChest()
+        if (box.chest != null && (near.npc == null || box.dist <= near.npcDist) && (near.gem == null || box.dist <= near.gemDist) && (near.pickup == null || box.dist <= near.pickupDist)) {
+            openChest(box.chest)
+            return
+        }
         if (near.npc == null || options.onEvent == null) return
         const lines = near.npc.dialogue.length > 0 ? near.npc.dialogue : ['The day is quiet.']
         const line = lines[near.npc.talkAt % lines.length]
@@ -2145,6 +2352,8 @@ export function mountWorld(
             nearby = 'Take ' + itemLabel(near.pickup.item)
         } else if (near.gem != null) {
             nearby = 'Take ◆ Gem'
+        } else if (nearestChest().chest != null) {
+            nearby = 'Open chest'
         } else if (near.npc != null) {
             nearby = 'Talk to ' + near.npc.name
         }
@@ -2271,6 +2480,11 @@ export function mountWorld(
             cancelAnimationFrame(raf)
             observer.disconnect()
             disposeDust()
+            window.removeEventListener('keydown', onJumpDown)
+            window.removeEventListener('keyup', onJumpUp)
+            window.removeEventListener('pointerdown', onJumpPointer)
+            window.removeEventListener('pointerup', onJumpPointer)
+            window.removeEventListener('pointercancel', onJumpPointer)
             const leftover = scene
             // Free the old meshes after the replacement world has a frame.
             // Doing it inline was stalling the first paint of the new place.
@@ -2560,6 +2774,7 @@ export function mountWorld(
         applyLayer(patch: WorldSpec, pixels?: Uint8Array | null): void {
             if (patch == null || typeof patch !== 'object') return
             spec = patch
+            bindTerrainLayout(spec)
             const cast = spec.npcs == null ? [] : spec.npcs
             for (let i = 0; i < enemies.length; i++) {
                 const enemy = enemies[i]
@@ -2589,6 +2804,19 @@ export function mountWorld(
             }
             refreshWorldLook(pixels)
         },
+        compassTargets(): { id: string, kind: string, x: number, z: number, bearing: number, distance: number }[] {
+            return listCompass()
+        },
+        gliding(): boolean {
+            return glidingNow
+        },
+        chests(): { id: string, x: number, z: number, opened: boolean }[] {
+            const out: { id: string, x: number, z: number, opened: boolean }[] = []
+            for (let i = 0; i < chests.length; i++) {
+                out.push({ id: chests[i].id, x: chests[i].x, z: chests[i].z, opened: chests[i].opened })
+            }
+            return out
+        },
         fallenPose(): { id: string, headY: number, feetY: number, span: number, lying: boolean }[] {
             const out: { id: string, headY: number, feetY: number, span: number, lying: boolean }[] = []
             for (let i = 0; i < enemies.length; i++) {
@@ -2608,7 +2836,7 @@ export function mountWorld(
                     headY: round2(headY),
                     feetY: round2(feetY),
                     span: round2(span),
-                    lying: headY - feetY < 0.62 && span > 0.7 && headY < 0.7,
+                    lying: headY - feetY < 0.62 && span > 0.7 && headY - heightAt(enemy.x, enemy.z) < 0.7,
                 })
             }
             return out
@@ -2820,6 +3048,16 @@ export function mountWorld(
     }
 }
 
+type Chest = {
+    id: string
+    x: number
+    z: number
+    gems: number
+    opened: boolean
+    mesh: THREE.Object3D
+    lid: THREE.Object3D
+}
+
 type Gem = {
     id: string
     x: number
@@ -2960,6 +3198,35 @@ function recolorRoot(root: THREE.Object3D, tint: string): void {
     })
 }
 
+function mergeLandmarkMeshes(meshes: THREE.Mesh[]): THREE.Mesh {
+    const positions: number[] = []
+    const colors: number[] = []
+    for (let i = 0; i < meshes.length; i++) {
+        const mesh = meshes[i]
+        mesh.updateMatrix()
+        const geo = mesh.geometry.index != null ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
+        geo.applyMatrix4(mesh.matrix)
+        const pos = geo.getAttribute('position')
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        const tint = mat.color
+        for (let v = 0; v < pos.count; v++) {
+            positions.push(pos.getX(v), pos.getY(v), pos.getZ(v))
+            colors.push(tint.r, tint.g, tint.b)
+        }
+        geo.dispose()
+        mesh.geometry.dispose()
+    }
+    const merged = new THREE.BufferGeometry()
+    merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+    merged.computeVertexNormals()
+    const material = new THREE.MeshBasicMaterial({ vertexColors: true })
+    material.toneMapped = false
+    const out = new THREE.Mesh(merged, material)
+    out.receiveShadow = true
+    return out
+}
+
 function jointTint(tint: string): string {
     const hex = tint.replace('#', '')
     const r = parseInt(hex.slice(0, 2), 16)
@@ -2970,20 +3237,162 @@ function jointTint(tint: string): string {
     return '#' + mix(r, 0xe8) + mix(g, 0xc4) + mix(b, 0xa4)
 }
 
-export function terrainHeight(x: number, z: number, hills = 0.35): number {
+type TerrainLayout = {
+    seed: number
+    biome: string
+    hills: number
+    paths: { points: { x: number, z: number }[] }[]
+    marks: { x: number, z: number, r: number }[]
+}
+
+let activeTerrain: TerrainLayout = { seed: 1, biome: 'meadow', hills: 0.35, paths: [], marks: [] }
+
+export function bindTerrainLayout(spec: WorldSpec): void {
+    const paths = Array.isArray(spec.paths) && spec.paths.length > 0 ? spec.paths : buildPaths(spec)
+    const marks = Array.isArray(spec.landmarks)
+        ? spec.landmarks.map(mark => ({ x: mark.x, z: mark.z, r: mark.r }))
+        : []
+    activeTerrain = {
+        seed: typeof spec.seed === 'number' ? spec.seed : 1,
+        biome: spec.biome || 'meadow',
+        hills: spec.hills,
+        paths,
+        marks,
+    }
+}
+
+function fade(t: number): number {
+    return t * t * (3 - 2 * t)
+}
+
+function hash2(ix: number, iz: number, seed: number): number {
+    let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(seed, 1442695041)
+    n = Math.imul(n ^ (n >>> 13), 1274126177)
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296
+}
+
+function valueNoise(x: number, z: number, seed: number): number {
+    const x0 = Math.floor(x)
+    const z0 = Math.floor(z)
+    const tx = fade(x - x0)
+    const tz = fade(z - z0)
+    const a = hash2(x0, z0, seed)
+    const b = hash2(x0 + 1, z0, seed)
+    const c = hash2(x0, z0 + 1, seed)
+    const d = hash2(x0 + 1, z0 + 1, seed)
+    return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz
+}
+
+function fbm(x: number, z: number, seed: number): number {
+    let sum = 0
+    let amp = 0.5
+    let freq = 1
+    let norm = 0
+    for (let i = 0; i < 5; i++) {
+        sum += (valueNoise(x * freq, z * freq, seed + i * 19) * 2 - 1) * amp
+        norm += amp
+        amp *= 0.5
+        freq *= 2.03
+    }
+    return sum / Math.max(0.001, norm)
+}
+
+function ridgeNoise(x: number, z: number, seed: number): number {
+    const n = 1 - Math.abs(fbm(x, z, seed))
+    return n * n
+}
+
+function distToPaths(x: number, z: number): number {
+    let best = 1e9
+    const paths = activeTerrain.paths
+    for (let i = 0; i < paths.length; i++) {
+        const points = paths[i].points
+        for (let p = 1; p < points.length; p++) {
+            const ax = points[p - 1].x
+            const az = points[p - 1].z
+            const bx = points[p].x
+            const bz = points[p].z
+            const dx = bx - ax
+            const dz = bz - az
+            const len2 = dx * dx + dz * dz
+            let t = len2 < 1e-8 ? 0 : ((x - ax) * dx + (z - az) * dz) / len2
+            if (t < 0) t = 0
+            else if (t > 1) t = 1
+            const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t))
+            if (d < best) best = d
+        }
+    }
+    return best
+}
+
+function rawHeight(x: number, z: number, hills: number): number {
+    const seed = activeTerrain.seed || 1
+    const biome = activeTerrain.biome
     const r = Math.hypot(x, z)
-    const amp = 0.65 + hills * 0.9
-    const gentle =
-        Math.sin(x * 0.15) * Math.cos(z * 0.13) * 0.25 * amp +
-        Math.sin(x * 0.05 + 2.0) * Math.sin(z * 0.055) * 0.38 * amp
-    if (r <= RIM_START) return gentle
-    const t = (r - RIM_START) / 8
-    return gentle + Math.pow(Math.min(1, t), 1.35) * 1.7
+    const rolling = fbm(x * 0.018, z * 0.018, seed) * (5.1 + hills * 3.2)
+    const detail = fbm(x * 0.055, z * 0.055, seed + 7) * (1.1 + hills * 0.7)
+    const ridges = ridgeNoise(x * 0.012, z * 0.012, seed + 3) * (2.2 + hills * 1.4)
+    const overlook = (8.8 + hills * 0.4) * Math.exp(-(x * x + z * z) / (2 * 12 * 12))
+    const basin = -2.2 * Math.min(1, Math.max(0, (r - 10) / 42))
+    let h = 1.15 + rolling + detail + ridges + overlook + basin
+    if (r > RIM_START) {
+        const t = Math.min(1, (r - RIM_START) / 16)
+        const rise = biome === 'beach'
+            ? -2.4 + ridgeNoise(x * 0.02, z * 0.02, seed + 11) * 4.2
+            : 16 + ridgeNoise(x * 0.016, z * 0.016, seed + 11) * 12
+        h = h + (rise - h) * fade(t)
+    }
+    return h
+}
+
+export function terrainHeight(x: number, z: number, hills = 0.35): number {
+    let h = rawHeight(x, z, hills)
+    const pathD = distToPaths(x, z)
+    let inPlaza = false
+    for (let i = 0; i < activeTerrain.marks.length; i++) {
+        const mark = activeTerrain.marks[i]
+        if (Math.hypot(x - mark.x, z - mark.z) < mark.r + 0.2) inPlaza = true
+    }
+    if (!inPlaza && pathD < PATH_HALF_WIDTH + 1.4) {
+        const w = 1 - Math.min(1, Math.max(0, (pathD - 0.7) / (PATH_HALF_WIDTH + 0.7)))
+        const along = rawHeight(x, z, hills)
+        const flat = along * 0.42 + rawHeight(x * 0.15, z * 0.15, hills) * 0.08
+        h = h * (1 - w * 0.78) + flat * (w * 0.78)
+        h -= w * 0.18
+    }
+    for (let i = 0; i < activeTerrain.marks.length; i++) {
+        const mark = activeTerrain.marks[i]
+        const d = Math.hypot(x - mark.x, z - mark.z)
+        const reach = Math.max(4.5, mark.r + 3.2)
+        if (d >= reach) continue
+        const padH = rawHeight(mark.x, mark.z, hills)
+        const t = 1 - d / reach
+        const w = t * t * (3 - 2 * t)
+        h = h * (1 - w) + padH * w
+    }
+    const spawnR = Math.hypot(x, z)
+    if (spawnR < 15) {
+        const plateau = rawHeight(0, 0, hills)
+        const w = 1 - spawnR / 15
+        h = h * (1 - w * 0.92) + plateau * (w * 0.92)
+    }
+    return h
+}
+
+function pathWeight(x: number, z: number): number {
+    const marks = activeTerrain.marks
+    for (let i = 0; i < marks.length; i++) {
+        if (Math.hypot(x - marks[i].x, z - marks[i].z) < marks[i].r + 0.35) return 0
+    }
+    const d = distToPaths(x, z)
+    if (d >= PATH_HALF_WIDTH + 0.8) return 0
+    return 1 - Math.min(1, Math.max(0, (d - 0.55) / (PATH_HALF_WIDTH + 0.25)))
 }
 
 function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, x: number, z: number, r: number }[]): THREE.Mesh {
-    const size = 104
-    const seg = 64
+    bindTerrainLayout(spec)
+    const size = WORLD_GROUND_SIZE
+    const seg = WORLD_GROUND_SEGMENTS
     const geo = new THREE.PlaneGeometry(size, size, seg, seg)
     geo.rotateX(-Math.PI / 2)
     const positions = geo.attributes.position
@@ -2993,9 +3402,11 @@ function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, 
     const high = new THREE.Color(kind === 'beach' || kind === 'dunes' || kind === 'bazaar' ? spec.palette.low : spec.palette.high)
     if (kind === 'beach' || kind === 'dunes' || kind === 'bazaar') high.offsetHSL(0.02, -0.08, 0.12)
     const bank = new THREE.Color(spec.palette.rock)
+    const pathTint = new THREE.Color(pathColorFor(kind === 'dunes' ? 'desert' : kind === 'ember' ? 'volcanic' : kind === 'frost' ? 'snow' : kind))
     low.convertSRGBToLinear()
     high.convertSRGBToLinear()
     bank.convertSRGBToLinear()
+    pathTint.convertSRGBToLinear()
     const tint = new THREE.Color()
     for (let i = 0; i < positions.count; i++) {
         const x = positions.getX(i)
@@ -3005,7 +3416,9 @@ function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, 
         const n = Math.sin(x * 0.47) * Math.cos(z * 0.41) * 0.5 + 0.5
         tint.copy(low).lerp(high, n)
         const r = Math.hypot(x, z)
-        if (r > RIM_START) tint.lerp(bank, clamp((r - RIM_START) / 8, 0, 1))
+        if (r > RIM_START) tint.lerp(bank, clamp((r - RIM_START) / 18, 0, 1))
+        const pw = pathWeight(x, z)
+        if (pw > 0) tint.lerp(pathTint, pw * 0.82)
         colors[i * 3] = tint.r
         colors[i * 3 + 1] = tint.g
         colors[i * 3 + 2] = tint.b
@@ -3031,6 +3444,7 @@ function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, 
 }
 
 function paintGround(mesh: THREE.Mesh, spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, x: number, z: number, r: number }[]): void {
+    bindTerrainLayout(spec)
     const geo = mesh.geometry
     const positions = geo.attributes.position
     let colors = geo.attributes.color
@@ -3043,19 +3457,26 @@ function paintGround(mesh: THREE.Mesh, spec: WorldSpec, pixels: Uint8Array, mark
     const high = new THREE.Color(kind === 'beach' || kind === 'dunes' || kind === 'bazaar' ? spec.palette.low : spec.palette.high)
     if (kind === 'beach' || kind === 'dunes' || kind === 'bazaar') high.offsetHSL(0.02, -0.08, 0.12)
     const bank = new THREE.Color(spec.palette.rock)
+    const pathTint = new THREE.Color(pathColorFor(kind === 'dunes' ? 'desert' : kind === 'ember' ? 'volcanic' : kind === 'frost' ? 'snow' : kind))
     low.convertSRGBToLinear()
     high.convertSRGBToLinear()
     bank.convertSRGBToLinear()
+    pathTint.convertSRGBToLinear()
     const tint = new THREE.Color()
     for (let i = 0; i < positions.count; i++) {
         const x = positions.getX(i)
         const z = positions.getZ(i)
+        positions.setY(i, terrainHeight(x, z, spec.hills))
         const n = Math.sin(x * 0.47) * Math.cos(z * 0.41) * 0.5 + 0.5
         tint.copy(low).lerp(high, n)
         const r = Math.hypot(x, z)
-        if (r > RIM_START) tint.lerp(bank, clamp((r - RIM_START) / 8, 0, 1))
+        if (r > RIM_START) tint.lerp(bank, clamp((r - RIM_START) / 18, 0, 1))
+        const pw = pathWeight(x, z)
+        if (pw > 0) tint.lerp(pathTint, pw * 0.82)
         colors.setXYZ(i, tint.r, tint.g, tint.b)
     }
+    positions.needsUpdate = true
+    geo.computeVertexNormals()
     colors.needsUpdate = true
     const mat = mesh.material as THREE.MeshStandardMaterial
     if (mat.map != null) mat.map.dispose()
@@ -3219,6 +3640,15 @@ function addProps(
                 mesh.receiveShadow = true
             }
             if (mesh.parent == null) scene.add(mesh)
+            const homes: { x: number, z: number, matrix: THREE.Matrix4 }[] = []
+            const mat4 = new THREE.Matrix4()
+            const posAttr = new THREE.Vector3()
+            for (let n = 0; n < mesh.count; n++) {
+                mesh.getMatrixAt(n, mat4)
+                posAttr.setFromMatrixPosition(mat4)
+                homes.push({ x: posAttr.x, z: posAttr.z, matrix: mat4.clone() })
+            }
+            mesh.userData.homes = homes
             occluders.push(mesh)
             if (proto.parts[p].cutout) {
                 const mat = mesh.material as THREE.MeshStandardMaterial

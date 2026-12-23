@@ -3,7 +3,7 @@
  * validation, and the offline templates. No rendering and no network.
  */
 
-const PLAY_RADIUS = 23
+const { PLAY_RADIUS } = require('./constants')
 
 const QUEST_TYPES = ['fetch', 'deliver', 'find', 'escort', 'gather-gems', 'talk-to', 'tutorial']
 const QUEST_STATES = ['locked', 'available', 'active', 'ready', 'completed', 'failed', 'abandoned']

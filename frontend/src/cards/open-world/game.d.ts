@@ -84,3 +84,10 @@ export function catalogFrom(world: {
     itemDefs?: import('./items').ItemDef[]
 }): Record<string, CatalogEntry>
 export function offlineNotice(status: number, serverMessage: string): string
+export const WALK_SPEED: number
+export const RUN_SPEED: number
+export const GRAVITY: number
+export const JUMP_SPEED: number
+export const GLIDE_GRAVITY: number
+export const GLIDE_FORWARD: number
+export function glideStep(vy: number, dt: number, holding: boolean, descending?: boolean): { vy: number, gliding: boolean, gravity: number }

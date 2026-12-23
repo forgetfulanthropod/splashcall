@@ -154,7 +154,7 @@ test('validator rejects unknown refs and impossible counts, and repairs where it
         prerequisites: [],
         rewards: { gems: 1 },
         source: 'template',
-    }, Object.assign({}, world, { landmarks: (world.landmarks || []).concat([{ id: 'lm-void', x: 40, z: 0, r: 2 }]) }))
+    }, Object.assign({}, world, { landmarks: (world.landmarks || []).concat([{ id: 'lm-void', x: 180, z: 0, r: 2 }]) }))
     assert.equal(far.ok, false)
 })
 
