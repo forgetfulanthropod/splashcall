@@ -487,33 +487,178 @@ export function poseTraveler(root: THREE.Object3D, anim: string, time: number, s
     const amp = run ? 0.72 : walk ? 0.48 : 0.06
     const phase = time * freq
     rig.phase = phase
-    const swingLeg = Math.sin(phase) * amp
-    const swingArm = Math.sin(phase) * amp * 0.85
-    rig.legL.rotation.x = jump ? -0.35 : swingLeg
-    rig.legR.rotation.x = jump ? 0.25 : -swingLeg
-    const shinL = rig.legL.userData.shin as THREE.Object3D
-    const shinR = rig.legR.userData.shin as THREE.Object3D
-    if (shinL != null) shinL.rotation.x = jump ? 0.45 : Math.max(0, -swingLeg) * 0.7
-    if (shinR != null) shinR.rotation.x = jump ? 0.35 : Math.max(0, swingLeg) * 0.7
-    rig.armL.rotation.x = jump ? -0.8 : -swingArm + swing * 0.2
-    rig.armR.rotation.x = jump ? -0.6 : swingArm - swing * 1.15
-    rig.armR.rotation.z = -swing * 0.35
-    rig.chest.rotation.y = walk ? Math.sin(phase) * 0.08 : 0
-    rig.chest.rotation.x = run ? 0.12 : 0
-    rig.head.rotation.x = Math.sin(time * 1.4) * 0.03
-    rig.pelvis.position.y = 0.78 + (walk ? Math.abs(Math.sin(phase)) * 0.03 : Math.sin(time * 1.6) * 0.008)
-    const flutter = walk || run ? 0.48 + speed * 0.05 : 0.16
+    rig.armL.rotation.y = 0
+    rig.armL.rotation.z = 0
+    rig.armR.rotation.y = 0
+    rig.pelvis.rotation.set(0, 0, 0)
+    rig.spine.rotation.set(0, 0, 0)
+    rig.chest.rotation.z = 0
+    const ability = poseAbility(rig, anim, time, swing)
+    if (!ability) {
+        const swingLeg = Math.sin(phase) * amp
+        const swingArm = Math.sin(phase) * amp * 0.85
+        rig.legL.rotation.x = jump ? -0.35 : swingLeg
+        rig.legR.rotation.x = jump ? 0.25 : -swingLeg
+        const shinL = rig.legL.userData.shin as THREE.Object3D
+        const shinR = rig.legR.userData.shin as THREE.Object3D
+        if (shinL != null) shinL.rotation.x = jump ? 0.45 : Math.max(0, -swingLeg) * 0.7
+        if (shinR != null) shinR.rotation.x = jump ? 0.35 : Math.max(0, swingLeg) * 0.7
+        rig.armL.rotation.x = jump ? -0.8 : -swingArm + swing * 0.2
+        rig.armR.rotation.x = jump ? -0.6 : swingArm - swing * 1.15
+        rig.armR.rotation.z = -swing * 0.35
+        rig.chest.rotation.y = walk ? Math.sin(phase) * 0.08 : 0
+        rig.chest.rotation.x = run ? 0.12 : 0
+        rig.head.rotation.x = Math.sin(time * 1.4) * 0.03
+        rig.pelvis.position.y = 0.78 + (walk ? Math.abs(Math.sin(phase)) * 0.03 : Math.sin(time * 1.6) * 0.008)
+        if (anim === 'glide' || anim === 'fall') {
+            rig.armL.rotation.z = 0.85
+            rig.armR.rotation.z = -0.85
+            rig.armL.rotation.x = -0.2
+            rig.armR.rotation.x = -0.2
+            rig.chest.rotation.x = anim === 'fall' ? 0.28 : -0.08
+        } else if (anim === 'hurt') {
+            rig.chest.rotation.x = -0.22
+            rig.head.rotation.x = -0.18
+            rig.armL.rotation.x = -0.4
+        } else if (anim === 'attack' && swing <= 0) {
+            rig.armR.rotation.x = -1.15
+            rig.armR.rotation.z = -0.45
+            rig.chest.rotation.y = 0.18
+        }
+    }
+    const flutter = walk || run || anim === 'spin' || anim === 'gale' ? 0.48 + speed * 0.05 : 0.16
+    const scarfBoost = anim === 'spin' || anim === 'gale' || anim === 'glide' ? 1.35 : 1
     for (let i = 0; i < rig.scarfSegs.length; i++) {
-        rig.scarfSegs[i].rotation.x = 0.32 + Math.sin(time * 5.4 + i) * flutter
-        rig.scarfSegs[i].rotation.z = Math.sin(time * 3.6 + i * 0.7) * (walk || run ? 0.28 : 0.16)
+        rig.scarfSegs[i].rotation.x = 0.32 + Math.sin(time * 5.4 + i) * flutter * scarfBoost
+        rig.scarfSegs[i].rotation.z = Math.sin(time * 3.6 + i * 0.7) * (walk || run ? 0.28 : 0.16) * scarfBoost
         rig.scarfSegs[i].rotation.y = Math.sin(time * 2.8 + i) * (walk || run ? 0.18 : 0.06)
     }
     if (rig.hemRoot != null) {
         const bounce = walk || run ? Math.abs(Math.sin(phase)) * (run ? 0.07 : 0.045) : Math.sin(time * 1.6) * 0.008
         rig.hemRoot.position.y = -0.18 - bounce
-        rig.hemRoot.rotation.x = walk || run ? Math.sin(phase) * 0.08 : 0
-        rig.hemRoot.rotation.z = walk || run ? Math.sin(phase * 0.5) * 0.05 : 0
+        rig.hemRoot.rotation.x = walk || run ? Math.sin(phase) * 0.08 : (anim === 'gale' || anim === 'glide' ? -0.35 : 0)
+        rig.hemRoot.rotation.z = walk || run ? Math.sin(phase * 0.5) * 0.05 : (anim === 'spin' ? Math.sin(time * 14) * 0.2 : 0)
+        if (anim === 'gale' || anim === 'glide') rig.hemRoot.scale.set(1.15, 1.2, 1.15)
+        else rig.hemRoot.scale.set(1, 1, 1)
     }
+}
+
+function poseAbility(
+    rig: {
+        pelvis: THREE.Object3D
+        spine: THREE.Object3D
+        chest: THREE.Object3D
+        head: THREE.Object3D
+        armL: THREE.Object3D
+        armR: THREE.Object3D
+        legL: THREE.Object3D
+        legR: THREE.Object3D
+    },
+    anim: string,
+    time: number,
+    swing: number
+): boolean {
+    const shinL = rig.legL.userData.shin as THREE.Object3D
+    const shinR = rig.legR.userData.shin as THREE.Object3D
+    if (shinL != null) shinL.rotation.x = 0
+    if (shinR != null) shinR.rotation.x = 0
+    if (anim === 'gale') {
+        const lift = Math.min(1, 0.35 + Math.sin(time * 3) * 0.08)
+        rig.pelvis.position.y = 0.7
+        rig.legL.rotation.x = 0.55
+        rig.legR.rotation.x = 0.35
+        if (shinL != null) shinL.rotation.x = 0.7
+        if (shinR != null) shinR.rotation.x = 0.55
+        rig.armL.rotation.x = -2.35
+        rig.armR.rotation.x = -2.35
+        rig.armL.rotation.z = 0.35
+        rig.armR.rotation.z = -0.35
+        rig.chest.rotation.x = -0.18 * lift
+        rig.head.rotation.x = -0.25
+        return true
+    }
+    if (anim === 'spin') {
+        rig.pelvis.position.y = 0.76
+        rig.chest.rotation.y = time * 14
+        rig.spine.rotation.y = time * 6
+        rig.armR.rotation.x = -1.35
+        rig.armR.rotation.z = -1.15
+        rig.armL.rotation.x = -0.4
+        rig.armL.rotation.z = 0.9
+        rig.legL.rotation.x = 0.2
+        rig.legR.rotation.x = -0.15
+        return true
+    }
+    if (anim === 'ward' || anim === 'guard') {
+        rig.pelvis.position.y = 0.74
+        rig.legL.rotation.x = 0.28
+        rig.legR.rotation.x = -0.12
+        if (shinL != null) shinL.rotation.x = 0.2
+        rig.armL.rotation.x = -1.15
+        rig.armL.rotation.z = 0.55
+        rig.armR.rotation.x = -0.55
+        rig.chest.rotation.x = 0.08
+        rig.head.rotation.x = 0.05
+        return true
+    }
+    if (anim === 'pulse') {
+        rig.pelvis.position.y = 0.62
+        rig.legL.rotation.x = 1.05
+        rig.legR.rotation.x = 0.15
+        if (shinL != null) shinL.rotation.x = 1.15
+        rig.armR.rotation.x = 0.85
+        rig.armL.rotation.x = -0.2
+        rig.chest.rotation.x = 0.45
+        rig.head.rotation.x = 0.35
+        return true
+    }
+    if (anim === 'dodge') {
+        rig.pelvis.position.y = 0.58
+        rig.pelvis.rotation.z = 0.45
+        rig.chest.rotation.z = 0.25
+        rig.legL.rotation.x = 0.8
+        rig.legR.rotation.x = -0.35
+        rig.armL.rotation.x = -0.6
+        rig.armR.rotation.x = 0.4
+        return true
+    }
+    if (anim === 'windup') {
+        const lean = Math.min(1, swing > 0 ? swing : 0.7)
+        rig.pelvis.position.y = 0.74
+        rig.chest.rotation.y = -0.45 * lean
+        rig.armR.rotation.x = 0.55 * lean
+        rig.armR.rotation.z = -0.35
+        rig.armL.rotation.x = -0.25
+        rig.legL.rotation.x = 0.18
+        rig.head.rotation.x = 0.08
+        return true
+    }
+    return false
+}
+
+export function makeTravelerAbilityAura(kind: string): THREE.Group {
+    const group = new THREE.Group()
+    group.name = 'traveler-ability-aura'
+    const hex = kind === 'gale' ? '#4fd1c5'
+        : kind === 'spin' ? '#f6ad55'
+            : kind === 'ward' || kind === 'guard' ? '#63b3ed'
+                : kind === 'pulse' ? '#d6bcfa'
+                    : '#e6fffa'
+    const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.42, 0.55, 20),
+        new THREE.MeshBasicMaterial({
+            color: new THREE.Color(hex).convertSRGBToLinear(),
+            transparent: true,
+            opacity: 0.55,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+        })
+    )
+    ring.rotation.x = -Math.PI / 2
+    ring.position.y = 0.04
+    ring.castShadow = false
+    group.add(ring)
+    return group
 }
 
 function dressNpcHipWeapon(root: THREE.Object3D): void {
