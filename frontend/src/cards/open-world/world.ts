@@ -3080,6 +3080,9 @@ export function mountWorld(
             camYaw = facing + Math.PI
             camPitch = 0.72
             snapCam = true
+            // Project and sample can run before the next animation frame.
+            // Snap now so those reads see the landmark camera, not the walk camera.
+            placeCamera(0)
             return true
         },
         setRemote(pose: Pose): void {
