@@ -74,8 +74,8 @@ export function applyRim(mat: THREE.MeshStandardMaterial, rimHex: string): void 
             '#include <output_fragment>',
             [
                 '#include <output_fragment>',
-                'float owRim = pow(1.0 - max(dot(normalize(normal), normalize(vViewPosition)), 0.0), 2.4);',
-                'gl_FragColor.rgb += uRim * owRim * 0.28;',
+                'float owRim = pow(1.0 - max(dot(normalize(normal), normalize(vViewPosition)), 0.0), 2.1);',
+                'gl_FragColor.rgb += uRim * owRim * 0.46;',
                 '#ifdef USE_COLOR',
                 'vec3 owKeep = vColor;',
                 '#else',
@@ -89,7 +89,7 @@ export function applyRim(mat: THREE.MeshStandardMaterial, rimHex: string): void 
             ].join('\n')
         )
     }
-    mat.customProgramCacheKey = () => 'ow-traveler-rim-v4'
+    mat.customProgramCacheKey = () => 'ow-traveler-rim-v5'
 }
 
 function playerOutfit(): Outfit {
@@ -98,8 +98,8 @@ function playerOutfit(): Outfit {
         hair: '#3a2a22',
         tunic: '#121826',
         cloak: '#05070e',
-        scarf: '#cbb892',
-        trim: '#d8c8a4',
+        scarf: '#f2e6cf',
+        trim: '#efe4cc',
         pants: '#060910',
         leather: '#3A2B24',
         hat: 'leaf',
@@ -251,11 +251,20 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
     if (opts.role === 'remote') {
         outfit.tunic = '#1b2438'
         outfit.cloak = '#121826'
-        outfit.scarf = '#F2E5C7'
+        outfit.scarf = '#f2e6cf'
+        outfit.trim = '#efe4cc'
     }
-    const rim = opts.role === 'player' ? '#f0c090' : '#e8d2b0'
+    if ((opts.role === 'player' || opts.role === 'remote') && biome === 'ember') {
+        outfit.cloak = '#f2e6cf'
+        outfit.tunic = '#d7c4a2'
+        outfit.pants = '#e8d2b0'
+        outfit.scarf = '#f2e6cf'
+        outfit.trim = '#efe4cc'
+    }
+    const rim = opts.role === 'player' ? '#ffe2b0' : '#e8d2b0'
     const bodyMat = cloth('#ffffff', rim)
     bodyMat.vertexColors = true
+    bodyMat.emissiveIntensity = opts.role === 'player' ? 0.08 : 0.03
     const root = new THREE.Group()
     root.name = 'traveler'
     root.userData.traveler = true
@@ -390,7 +399,7 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
     chest.add(hemRoot)
     const hemBit = new THREE.CylinderGeometry(0.3, 0.38, 0.16, 8, 1, true, Math.PI * 0.2, Math.PI * 1.6)
     hemBit.translate(0, -0.08, -0.02)
-    addMesh(hemRoot, mergePainted([paintGeo(hemBit, outfit.cloak)]), bodyMat, false)
+    addMesh(hemRoot, mergePainted([paintGeo(hemBit, opts.role === 'player' ? outfit.trim : outfit.cloak)]), bodyMat, false)
 
     function makeArm(side: number, name: string, handName: string): THREE.Group {
         const arm = new THREE.Group()

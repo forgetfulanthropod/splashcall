@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { BufferGeometryUtils } from 'three/examples/jsm/utils/BufferGeometryUtils'
 import { BiomeKind } from './art'
 import { mulberry32 } from './rng'
 
@@ -150,12 +151,18 @@ export function spawnWildlife(
 export function styleGemMesh(value: number): THREE.Group {
     const group = new THREE.Group()
     const radius = value >= 5 ? 0.3 : value >= 3 ? 0.24 : 0.18
+    const body = new THREE.OctahedronGeometry(radius, 0)
+    const spark = new THREE.OctahedronGeometry(radius * 0.34, 0)
+    spark.translate(0.08, 0.12, 0.06)
+    const crystalGeo = BufferGeometryUtils.mergeBufferGeometries([body, spark], false)
+    body.dispose()
+    spark.dispose()
     const crystal = new THREE.Mesh(
-        new THREE.OctahedronGeometry(radius, 0),
+        crystalGeo == null ? new THREE.OctahedronGeometry(radius, 0) : crystalGeo,
         new THREE.MeshStandardMaterial({
             color: lin('#5ad4de'),
             emissive: lin('#2fc6d6'),
-            emissiveIntensity: 0.42,
+            emissiveIntensity: 0.48,
             roughness: 0.28,
             metalness: 0.12,
         })
@@ -168,13 +175,8 @@ export function styleGemMesh(value: number): THREE.Group {
     ring.castShadow = false
     ring.receiveShadow = true
     ring.name = 'gem-ring'
-    const glint = new THREE.Mesh(
-        new THREE.OctahedronGeometry(radius * 0.38, 0),
-        new THREE.MeshBasicMaterial({ color: '#f4ffff', transparent: true, opacity: 0.72, depthWrite: false })
-    )
+    const glint = new THREE.Object3D()
     glint.name = 'gem-glint'
-    glint.position.set(0.08, 0.12, 0.06)
-    glint.castShadow = false
     crystal.add(glint)
     group.add(crystal, ring)
     group.castShadow = false
