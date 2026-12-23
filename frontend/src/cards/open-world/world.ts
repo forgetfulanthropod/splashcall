@@ -36,7 +36,7 @@ import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle } from
 import { FoliageHandle, spawnFoliage } from './foliage'
 import { spawnWildlife, styleGemMesh, WildlifeHandle } from './wildlife'
 import { disposeDust, ensureDust, findTraveler, makeTraveler, poseTraveler, puffDust, tickDust } from './traveler'
-import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind, SPAWN_CAM_YAW, SPAWN_PITCH } from './camera'
+import { battleFocusPose, betweenCamera, fadeOpacity, FADE_RAY_RADIUS, pullCamera, segmentHitsSphere, shouldFadeKind, SPAWN_CAM_YAW, SPAWN_PITCH } from './camera'
 import {
     COVER_CULL_M,
     LOOK_X,
@@ -49,8 +49,11 @@ import {
     pathColorFor,
 } from './constants'
 import { calmAll, glideStep, GLIDE_FORWARD, GRAVITY, homeMood, JUMP_SPEED, nearestStrike, NpcState, RUN_SPEED, stepNpc, strikeReport, STRIKE_REACH, strikeDamage, WALK_SPEED } from './game'
-import { fallenDrawOffset, settleFallenY, slopeTilt } from './fallen'
-import { bindTerrainLayout, pathWeight, pondRimY, pondWaterY, slopeGradient, terrainHeight } from './terrain'
+import { fallenDrawOffset, gemSeatY, settleFallenY, slopeTilt, starSeatY } from './fallen'
+import { bindTerrainLayout, pathWeight, pondRimY, pondWaterY, slopeDegrees, slopeGradient, terrainHeight } from './terrain'
+import { inSpawnSightCone, updraftLift } from './elevation'
+import { cloneFoes, hitNearbyFoes, interactFoe, respawnFoe, scanNearby } from './foes'
+import { foundationCorners } from './villages'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
 import {
     ASSET_INFO,
@@ -215,6 +218,25 @@ export type WorldHandle = {
     compassTargets: () => { id: string, kind: string, x: number, z: number, bearing: number, distance: number }[]
     gliding: () => boolean
     chests: () => { id: string, x: number, z: number, opened: boolean }[]
+    getBuildings: () => NonNullable<WorldSpec['buildings']>
+    getForestZones: () => NonNullable<WorldSpec['forestZones']>
+    getCliffZones: () => NonNullable<WorldSpec['cliffZones']>
+    getBridgeSpans: () => NonNullable<WorldSpec['bridgeSpans']>
+    getUpdrafts: () => NonNullable<WorldSpec['updrafts']>
+    getWildFoes: () => NonNullable<WorldSpec['wildFoes']>
+    getTerrainInfo: () => { playRadius: number, minY: number, maxY: number, relief: number, slopeAt: (x: number, z: number) => number }
+    setBattleFocus: (targetId: string | null) => void
+    applyImpulse: (vx: number, vy: number, vz: number) => void
+    hitNearby: (radius: number, damage: number, knockback?: number) => { hits: { id: string, name: string, damage: number, x: number, y: number, z: number, defeated: boolean, stagger: number }[] }
+    scanPulse: (radius: number) => {
+        chests: { id: string, kind: string, x: number, z: number, distance: number }[]
+        gems: { id: string, kind: string, x: number, z: number, distance: number }[]
+        shrines: { id: string, kind: string, x: number, z: number, distance: number }[]
+        foes: { id: string, kind: string, x: number, z: number, distance: number }[]
+        quests: { id: string, kind: string, x: number, z: number, distance: number }[]
+    }
+    triggerAbilityFx: (abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') => void
+    interactWildFoe: (id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) => { hits: { id: string, name: string, damage: number, x: number, y: number, z: number, defeated: boolean, stagger: number }[] }
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -364,7 +386,17 @@ export function mountWorld(
     let playerFlashed = false
     let swingArmed = false
     let vy = 0
+    let vx = 0
+    let vz = 0
     let grounded = true
+    let battleFocusId: string | null = null
+    let battleBlend = 0
+    const wildFoes = cloneFoes(Array.isArray(spec.wildFoes) ? spec.wildFoes : [])
+    const foeRoots: { [id: string]: THREE.Group } = {}
+    const foeRespawn: { [id: string]: number } = {}
+    const abilityFx: { mesh: THREE.Mesh, life: number }[] = []
+    let scanRing: THREE.Mesh | null = null
+    let scanLife = 0
     let coyote = 0
     let jumpBuffer = 0
     const savedYaw = spawn != null && Number.isFinite(spawn.yaw) ? spawn.yaw : null
@@ -482,6 +514,7 @@ export function mountWorld(
     for (let i = 0; i < landmarkList.length; i++) {
         landmarks.push({ id: landmarkList[i].id, kind: landmarkList[i].kind, x: landmarkList[i].x, z: landmarkList[i].z })
     }
+    spawnPass5aWorld(scene, spec, heightAt, colliders, wildFoes, foeRoots)
     const architecture: ArchitectureHandle = spawnArchitecture(scene, spec, waterMarks, heightAt, biomeKind(spec))
     for (let i = 0; i < architecture.waters.length; i++) art.waters.push(architecture.waters[i])
     seatPondWaters(architecture, landmarkList, spec.hills)
@@ -555,8 +588,8 @@ export function mountWorld(
         raf = requestAnimationFrame(frame)
         if (document.hidden) return
         const dt = Math.min(0.05, clock.getDelta())
-        const host = window as Window & { __openWorld?: { compassTargets?: unknown, gliding?: unknown, chests?: unknown } }
-        if (host.__openWorld != null && host.__openWorld.compassTargets == null) {
+        const host = window as Window & { __openWorld?: { [key: string]: unknown } }
+        if (host.__openWorld != null && host.__openWorld.getBuildings == null) {
             host.__openWorld.compassTargets = listCompass
             host.__openWorld.gliding = function (): boolean { return glidingNow }
             host.__openWorld.chests = function (): { id: string, x: number, z: number, opened: boolean }[] {
@@ -565,6 +598,50 @@ export function mountWorld(
                     out.push({ id: chests[i].id, x: chests[i].x, z: chests[i].z, opened: chests[i].opened })
                 }
                 return out
+            }
+            host.__openWorld.getBuildings = function () { return Array.isArray(spec.buildings) ? spec.buildings : [] }
+            host.__openWorld.getForestZones = function () { return Array.isArray(spec.forestZones) ? spec.forestZones : [] }
+            host.__openWorld.getCliffZones = function () { return Array.isArray(spec.cliffZones) ? spec.cliffZones : [] }
+            host.__openWorld.getBridgeSpans = function () { return Array.isArray(spec.bridgeSpans) ? spec.bridgeSpans : [] }
+            host.__openWorld.getUpdrafts = function () { return Array.isArray(spec.updrafts) ? spec.updrafts : [] }
+            host.__openWorld.getWildFoes = function () { return wildFoes.map(item => Object.assign({}, item)) }
+            host.__openWorld.getTerrainInfo = function () {
+                let minY = 1e9
+                let maxY = -1e9
+                for (let x = -PLAY_RADIUS; x <= PLAY_RADIUS; x += 8) {
+                    for (let z = -PLAY_RADIUS; z <= PLAY_RADIUS; z += 8) {
+                        if (Math.hypot(x, z) > PLAY_RADIUS) continue
+                        const y = heightAt(x, z)
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+                return { playRadius: PLAY_RADIUS, minY: minY, maxY: maxY, relief: maxY - minY, slopeAt: (sx: number, sz: number) => slopeDegrees(sx, sz, spec.hills) }
+            }
+            host.__openWorld.setBattleFocus = function (targetId: string | null) { battleFocusId = targetId }
+            host.__openWorld.applyImpulse = function (ivx: number, ivy: number, ivz: number) {
+                vx += Number(ivx) || 0
+                vy += Number(ivy) || 0
+                vz += Number(ivz) || 0
+                if ((Number(ivy) || 0) > 0.2) grounded = false
+            }
+            host.__openWorld.hitNearby = function (radius: number, damage: number, knockback?: number) { return hitNearbyWild(radius, damage, knockback) }
+            host.__openWorld.scanPulse = function (radius: number) {
+                scanLife = 0.7
+                return scanNearby({ x: pos.x, z: pos.z }, radius, {
+                    chests: chests.map(chest => ({ id: chest.id, x: chest.x, z: chest.z })),
+                    gems: gems.filter(gem => gem.alive).map(gem => ({ id: gem.id, x: gem.x, z: gem.z })),
+                    shrines: (spec.landmarks || []).filter(mark => mark.kind === 'shrine'),
+                    foes: wildFoes.filter(foe => !foe.defeated),
+                    quests: spec.landmarks || [],
+                })
+            }
+            host.__openWorld.triggerAbilityFx = function (abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') { spawnAbilityFx(abilityId) }
+            host.__openWorld.interactWildFoe = function (id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) {
+                const result = interactFoe(wildFoes, id, opts, { x: pos.x, z: pos.z })
+                for (let i = 0; i < result.foes.length; i++) wildFoes[i] = result.foes[i]
+                if (result.hit != null) awardFoeHit(result.hit)
+                return { hits: result.hit == null ? [] : [result.hit] }
             }
         }
         step(dt)
@@ -645,6 +722,11 @@ export function mountWorld(
             tryMove(dx, dz)
             facing = dampAngle(facing, Math.atan2(wishX, wishZ), dt, 12)
         }
+        if (Math.abs(vx) > 0.01 || Math.abs(vz) > 0.01) {
+            tryMove(vx * dt, vz * dt)
+            vx *= Math.max(0, 1 - 3.4 * dt)
+            vz *= Math.max(0, 1 - 3.4 * dt)
+        }
 
         if (input.jump) {
             jumpBuffer = 0.14
@@ -669,10 +751,16 @@ export function mountWorld(
             const glide = glideStep(vy, dt, holding, vy < 0.15)
             vy = glide.vy
             glidingNow = glide.gliding
+            const lift = updraftLift(pos.x, pos.y, pos.z, spec.updrafts)
+            if (lift > 0.4) {
+                vy += lift * dt
+                glidingNow = true
+            }
+            vy += 0
             if (glidingNow && moving) {
-                tryMove(wishX / wishLen * GLIDE_FORWARD * dt, wishZ / wishLen * GLIDE_FORWARD * dt)
+                tryMove(wishX / wishLen * (GLIDE_FORWARD + 1.4) * dt, wishZ / wishLen * (GLIDE_FORWARD + 1.4) * dt)
             } else if (glidingNow) {
-                tryMove(-Math.sin(facing) * GLIDE_FORWARD * 0.55 * dt, -Math.cos(facing) * GLIDE_FORWARD * 0.55 * dt)
+                tryMove(-Math.sin(facing) * GLIDE_FORWARD * 0.7 * dt, -Math.cos(facing) * GLIDE_FORWARD * 0.7 * dt)
             }
             pos.y += vy * dt
             const landY = heightAt(pos.x, pos.z)
@@ -686,6 +774,9 @@ export function mountWorld(
             pos.y = groundY
             vy = 0
         }
+        tickWildFoes(dt)
+        tickAbilityFx(dt)
+        tickUpdrafts(clock.elapsedTime)
 
         const wading = inWater(pos.x, pos.z, waterMarks, 0)
         localRoot.position.set(pos.x, pos.y - (wading && grounded ? 0.12 : 0), pos.z)
@@ -821,6 +912,19 @@ export function mountWorld(
             poseTalk(talkEnemy)
             desiredCam.lerp(talkCam, blend)
             camLook.lerp(talkLook, blend)
+        }
+        battleBlend += ((battleFocusId != null ? 1 : 0) - battleBlend) * (1 - Math.exp(-6 * dt))
+        if (battleBlend > 0.01) {
+            const focus = battleFocusTarget()
+            if (focus != null) {
+                const pose = battleFocusPose(
+                    { x: pos.x, y: pos.y, z: pos.z },
+                    { x: focus.x, y: focus.y, z: focus.z },
+                    facing
+                )
+                desiredCam.lerp(new THREE.Vector3(pose.camX, pose.camY, pose.camZ), battleBlend)
+                camLook.lerp(new THREE.Vector3(pose.lookX, pose.lookY, pose.lookZ), battleBlend)
+            }
         }
         resolveOcclusion(camLook)
         if (blend > 0.92 && talkEnemy != null && talkEnemy.alive) {
@@ -993,6 +1097,10 @@ export function mountWorld(
             }
             const mat = slot.clone.material as THREE.MeshStandardMaterial
             mat.opacity = fadeOpacity(true, dist)
+            const shader = mat.userData.shader as { uniforms?: { owLook?: { value: THREE.Vector3 } } } | undefined
+            if (shader != null && shader.uniforms != null && shader.uniforms.owLook != null) {
+                shader.uniforms.owLook.value.copy(camLook)
+            }
         })
     }
 
@@ -1118,24 +1226,44 @@ export function mountWorld(
         mat.depthWrite = false
         mat.opacity = fadeOpacity(true, 4)
         mat.alphaTest = 0
-        mat.onBeforeCompile = (shader) => {
-            shader.fragmentShader = shader.fragmentShader.replace(
-                '#include <dithering_fragment>',
-                [
-                    'float owBx = mod(floor(gl_FragCoord.x), 4.0);',
-                    'float owBy = mod(floor(gl_FragCoord.y), 4.0);',
-                    'float owBayer = 0.0;',
-                    'if (owBy < 1.0) { owBayer = owBx < 1.0 ? 0.0 : owBx < 2.0 ? 8.0 : owBx < 3.0 ? 2.0 : 10.0; }',
-                    'else if (owBy < 2.0) { owBayer = owBx < 1.0 ? 12.0 : owBx < 2.0 ? 4.0 : owBx < 3.0 ? 14.0 : 6.0; }',
-                    'else if (owBy < 3.0) { owBayer = owBx < 1.0 ? 3.0 : owBx < 2.0 ? 11.0 : owBx < 3.0 ? 1.0 : 9.0; }',
-                    'else { owBayer = owBx < 1.0 ? 15.0 : owBx < 2.0 ? 7.0 : owBx < 3.0 ? 13.0 : 5.0; }',
-                    'if ((owBayer + 0.5) / 16.0 > opacity) discard;',
-                    '#include <dithering_fragment>',
-                ].join('\n')
-            )
-        }
         mat.customProgramCacheKey = () => 'ow-occluder-dither'
+        mat.userData.owLook = camLook
+        mat.onBeforeCompile = (shader) => {
+            shader.uniforms.owLook = { value: camLook }
+            shader.uniforms.owFadeR = { value: FADE_RAY_RADIUS }
+            mat.userData.shader = shader
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nvarying vec3 vOwWorld;')
+                .replace('#include <project_vertex>', '#include <project_vertex>\nvOwWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+            shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', '#include <common>\nvarying vec3 vOwWorld;\nuniform vec3 owLook;\nuniform float owFadeR;')
+                .replace(
+                    '#include <dithering_fragment>',
+                    [
+                        'vec3 owRay = owLook - cameraPosition;',
+                        'float owLen = max(0.001, length(owRay));',
+                        'vec3 owDir = owRay / owLen;',
+                        'vec3 owTo = vOwWorld - cameraPosition;',
+                        'float owT = clamp(dot(owTo, owDir), 0.0, owLen);',
+                        'float owRadial = length(vOwWorld - (cameraPosition + owDir * owT));',
+                        'if (owRadial < owFadeR) {',
+                        '  float owBx = mod(floor(gl_FragCoord.x), 4.0);',
+                        '  float owBy = mod(floor(gl_FragCoord.y), 4.0);',
+                        '  float owBayer = 0.0;',
+                        '  if (owBy < 1.0) { owBayer = owBx < 1.0 ? 0.0 : owBx < 2.0 ? 8.0 : owBx < 3.0 ? 2.0 : 10.0; }',
+                        '  else if (owBy < 2.0) { owBayer = owBx < 1.0 ? 12.0 : owBx < 2.0 ? 4.0 : owBx < 3.0 ? 14.0 : 6.0; }',
+                        '  else if (owBy < 3.0) { owBayer = owBx < 1.0 ? 3.0 : owBx < 2.0 ? 11.0 : owBx < 3.0 ? 1.0 : 9.0; }',
+                        '  else { owBayer = owBx < 1.0 ? 15.0 : owBx < 2.0 ? 7.0 : owBx < 3.0 ? 13.0 : 5.0; }',
+                        '  if ((owBayer + 0.5) / 16.0 > opacity) discard;',
+                        '}',
+                        '#include <dithering_fragment>',
+                    ].join('\n')
+                )
+        }
         mat.needsUpdate = true
+        const scale = new THREE.Vector3()
+        saved.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale)
+        if (scale.x * scale.y * scale.z < 1e-5) return
         const clone = new THREE.Mesh(mesh.geometry, mat)
         clone.name = 'occluder-fade'
         clone.matrixAutoUpdate = false
@@ -1267,6 +1395,7 @@ export function mountWorld(
         if (swingArmed && swing < 0.72) {
             swingArmed = false
             melee()
+            hitNearbyWild(STRIKE_REACH + 0.4, strikeDamage(kit.attack, 0), 0.7)
         }
 
         for (let i = 0; i < enemies.length; i++) stepEnemy(enemies[i], dt, i)
@@ -1388,8 +1517,10 @@ export function mountWorld(
                 enemy.root.position.y += settleFallenY(fallenBox.min.y, ground)
                 if (enemy.stars != null) {
                     enemy.stars.visible = true
-                    enemy.stars.position.set(drawX, ground + 0.72, drawZ)
-                    enemy.stars.rotation.y += reduceMotion ? 0 : dt * 6
+                enemy.stars.position.set(drawX, starSeatY(ground, grade.dx, grade.dz), drawZ)
+                enemy.stars.rotation.x = tilt.pitch
+                enemy.stars.rotation.z = tilt.roll
+                enemy.stars.rotation.y += reduceMotion ? 0 : dt * 6
                     enemy.stars.scale.setScalar(1)
                 }
                 enemy.bar.visible = false
@@ -1776,7 +1907,7 @@ export function mountWorld(
     }
 
     function spawnEnemies(): void {
-        const starGeo = new THREE.OctahedronGeometry(0.085, 0)
+        const starGeo = makeStarGeometry()
         const starMat = new THREE.MeshBasicMaterial({ color: '#ffcc33' })
         let index = 0
         for (let k = 0; k < spec.enemies.length; k++) {
@@ -1820,10 +1951,10 @@ export function mountWorld(
                 scene.add(root)
                 const stars = new THREE.Group()
                 stars.visible = false
-                for (let s = 0; s < 3; s++) {
+                for (let s = 0; s < 5; s++) {
                     const star = new THREE.Mesh(starGeo, starMat)
-                    const ang = s / 3 * Math.PI * 2
-                    star.position.set(Math.cos(ang) * 0.28, 0.05 * s, Math.sin(ang) * 0.28)
+                    const ang = s / 5 * Math.PI * 2
+                    star.position.set(Math.cos(ang) * 0.28, 0.04 * (s % 2), Math.sin(ang) * 0.28)
                     star.scale.setScalar(0.78)
                     stars.add(star)
                 }
@@ -2008,7 +2139,7 @@ export function mountWorld(
         const mesh = styleGemMesh(gem.value)
         mesh.castShadow = false
         mesh.visible = !collected
-        mesh.position.set(gem.x, heightAt(gem.x, gem.z) + 0.55, gem.z)
+        mesh.position.set(gem.x, gemSeatY(heightAt(gem.x, gem.z)), gem.z)
         alignGemRing(mesh, gem.x, gem.z)
         scene.add(mesh)
         const value = gem.value >= 5 ? 5 : gem.value >= 3 ? 3 : 1
@@ -2126,7 +2257,7 @@ export function mountWorld(
             if (!gem.alive) continue
             const bob = reduceMotion ? 0 : Math.sin(clock.elapsedTime * 3 + gem.phase) * 0.08
             const ground = heightAt(gem.x, gem.z)
-            gem.mesh.position.set(gem.x, ground + 0.55, gem.z)
+            gem.mesh.position.set(gem.x, gemSeatY(ground), gem.z)
             gem.mesh.rotation.set(0, 0, 0)
             const crystal = gem.mesh.getObjectByName('gem-crystal')
             if (crystal != null) {
@@ -2511,6 +2642,146 @@ export function mountWorld(
         }
     }
 
+    function battleFocusTarget(): { x: number, y: number, z: number } | null {
+        if (battleFocusId == null) return null
+        for (let i = 0; i < wildFoes.length; i++) {
+            if (wildFoes[i].id === battleFocusId && !wildFoes[i].defeated) {
+                return { x: wildFoes[i].x, y: wildFoes[i].y, z: wildFoes[i].z }
+            }
+        }
+        for (let i = 0; i < enemies.length; i++) {
+            if (enemies[i].npcId === battleFocusId || enemies[i].id === battleFocusId) {
+                return { x: enemies[i].x, y: heightAt(enemies[i].x, enemies[i].z), z: enemies[i].z }
+            }
+        }
+        return null
+    }
+
+    function awardFoeHit(hit: { id: string, gems?: number, defeated: boolean }): void {
+        if (hit.defeated !== true) return
+        foeRespawn[hit.id] = 18
+        const gemsWon = Math.max(3, Math.min(8, Math.round(Number(hit.gems) || 3)))
+        if (options.onEvent != null) options.onEvent({ type: 'gem', id: 'foe-' + hit.id + '-' + Math.round(clock.elapsedTime * 10), value: gemsWon })
+        const root = foeRoots[hit.id]
+        if (root != null) root.visible = false
+    }
+
+    function hitNearbyWild(radius: number, damage: number, knockback?: number): { hits: { id: string, name: string, damage: number, x: number, y: number, z: number, defeated: boolean, stagger: number }[] } {
+        const villagers = enemies.map(enemy => {
+            const rel = relations[enemy.npcId]
+            return {
+                id: enemy.npcId,
+                name: enemy.name,
+                x: enemy.x,
+                z: enemy.z,
+                y: heightAt(enemy.x, enemy.z),
+                mood: enemy.mood,
+                disposition: rel == null ? 'calm' : rel.disposition,
+                hostile: enemy.mood === 'aggro' || enemy.mood === 'provoked' || (rel != null && rel.disposition === 'hostile'),
+            }
+        })
+        const result = hitNearbyFoes(wildFoes, villagers, { x: pos.x, z: pos.z }, radius, damage, knockback)
+        for (let i = 0; i < result.foes.length; i++) wildFoes[i] = result.foes[i]
+        for (let i = 0; i < result.hits.length; i++) {
+            const hit = result.hits[i]
+            if (String(hit.id).indexOf('foe-') === 0) awardFoeHit(hit)
+        }
+        return { hits: result.hits }
+    }
+
+    function tickWildFoes(dt: number): void {
+        for (let i = 0; i < wildFoes.length; i++) {
+            const foe = wildFoes[i]
+            if (foe.defeated) {
+                foeRespawn[foe.id] = (foeRespawn[foe.id] == null ? 18 : foeRespawn[foe.id]) - dt
+                if (foeRespawn[foe.id] <= 0) {
+                    wildFoes[i] = respawnFoe(foe, heightAt)
+                    const revived = foeRoots[foe.id]
+                    if (revived != null) revived.visible = true
+                }
+                continue
+            }
+            const dist = Math.hypot(foe.x - pos.x, foe.z - pos.z)
+            if (dist < foe.aggroRadius) foe.state = foe.state === 'stagger' ? 'stagger' : 'aggro'
+            else foe.state = 'idle'
+            const hop = foe.kind === 'moss-slime' ? Math.abs(Math.sin(clock.elapsedTime * 3.2 + i)) * 0.28 : 0
+            if (foe.state === 'aggro' && dist > 1.6) {
+                const speed = foe.kind === 'training-golem' ? 1.1 : foe.kind === 'ruin-construct' ? 2.2 : 1.7
+                foe.x += ((pos.x - foe.x) / dist) * speed * dt
+                foe.z += ((pos.z - foe.z) / dist) * speed * dt
+            } else if (foe.state === 'idle') {
+                foe.x += (foe.homeX - foe.x) * Math.min(1, dt * 0.6)
+                foe.z += (foe.homeZ - foe.z) * Math.min(1, dt * 0.6)
+            }
+            foe.y = heightAt(foe.x, foe.z)
+            const root = foeRoots[foe.id]
+            if (root != null) {
+                root.position.set(foe.x, foe.y + hop, foe.z)
+                root.rotation.y += dt * (foe.kind === 'ruin-construct' ? 1.4 : 0.4)
+                if (foe.state === 'aggro' && dist < 1.8 && hurtWait <= 0) {
+                    damagePlayer(foe.atk, foe.x, foe.z)
+                }
+            }
+        }
+    }
+
+    function spawnAbilityFx(abilityId: 'gale' | 'spin' | 'aegis' | 'pulse'): void {
+        const color = abilityId === 'gale' ? '#b9e7ff' : abilityId === 'spin' ? '#ffe27a' : abilityId === 'aegis' ? '#9ad7c2' : '#d7c4ff'
+        const geo = abilityId === 'aegis' ? new THREE.SphereGeometry(1.15, 10, 8) : new THREE.RingGeometry(0.55, abilityId === 'spin' ? 1.7 : 1.25, 18)
+        const mat = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+        const mesh = new THREE.Mesh(geo, mat)
+        mesh.rotation.x = abilityId === 'aegis' ? 0 : -Math.PI / 2
+        mesh.position.set(pos.x, pos.y + 0.2, pos.z)
+        scene.add(mesh)
+        abilityFx.push({ mesh: mesh, life: 0.55 })
+    }
+
+    function tickAbilityFx(dt: number): void {
+        for (let i = abilityFx.length - 1; i >= 0; i--) {
+            const fx = abilityFx[i]
+            fx.life -= dt
+            fx.mesh.position.set(pos.x, pos.y + 0.25, pos.z)
+            fx.mesh.scale.multiplyScalar(1 + dt * 1.8)
+            const mat = fx.mesh.material as THREE.MeshBasicMaterial
+            mat.opacity = Math.max(0, fx.life)
+            if (fx.life <= 0) {
+                scene.remove(fx.mesh)
+                fx.mesh.geometry.dispose()
+                mat.dispose()
+                abilityFx.splice(i, 1)
+            }
+        }
+        if (scanRing != null) {
+            scanLife = Math.max(0, scanLife - dt)
+            scanRing.visible = scanLife > 0
+            scanRing.position.set(pos.x, heightAt(pos.x, pos.z) + 0.08, pos.z)
+            scanRing.scale.setScalar(1 + (0.7 - scanLife) * 8)
+        }
+        tickUpdraftMeshes(clock.elapsedTime)
+    }
+
+    function tickUpdraftMeshes(time: number): void {
+        const cols = Array.isArray(spec.updrafts) ? spec.updrafts : []
+        for (let i = 0; i < cols.length; i++) {
+            const ring = scene.getObjectByName('updraft-' + cols[i].id)
+            if (ring == null) continue
+            ring.rotation.y = time * 0.8
+            ring.position.y = cols[i].baseY + 1.2 + Math.sin(time * 1.6 + i) * 0.25
+        }
+    }
+
+    function tickUpdrafts(time: number): void {
+        tickUpdraftMeshes(time)
+    }
+
+    scanRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.6, 0.82, 20),
+        new THREE.MeshBasicMaterial({ color: '#d7f3ff', transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
+    )
+    scanRing.rotation.x = -Math.PI / 2
+    scanRing.visible = false
+    scene.add(scanRing)
+
     return {
         dispose(): void {
             if (disposed) return
@@ -2855,6 +3126,76 @@ export function mountWorld(
             }
             return out
         },
+        getBuildings() {
+            return Array.isArray(spec.buildings) ? spec.buildings.map(item => Object.assign({}, item)) : []
+        },
+        getForestZones() {
+            return Array.isArray(spec.forestZones) ? spec.forestZones.map(item => Object.assign({}, item)) : []
+        },
+        getCliffZones() {
+            return Array.isArray(spec.cliffZones) ? spec.cliffZones.map(item => Object.assign({}, item)) : []
+        },
+        getBridgeSpans() {
+            return Array.isArray(spec.bridgeSpans) ? spec.bridgeSpans.map(item => Object.assign({}, item)) : []
+        },
+        getUpdrafts() {
+            return Array.isArray(spec.updrafts) ? spec.updrafts.map(item => Object.assign({}, item)) : []
+        },
+        getWildFoes() {
+            return wildFoes.map(item => Object.assign({}, item))
+        },
+        getTerrainInfo() {
+            let minY = 1e9
+            let maxY = -1e9
+            for (let x = -PLAY_RADIUS; x <= PLAY_RADIUS; x += 8) {
+                for (let z = -PLAY_RADIUS; z <= PLAY_RADIUS; z += 8) {
+                    if (Math.hypot(x, z) > PLAY_RADIUS) continue
+                    const y = heightAt(x, z)
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+            return {
+                playRadius: PLAY_RADIUS,
+                minY: Math.round(minY * 100) / 100,
+                maxY: Math.round(maxY * 100) / 100,
+                relief: Math.round((maxY - minY) * 100) / 100,
+                slopeAt: (x: number, z: number) => slopeDegrees(x, z, spec.hills),
+            }
+        },
+        setBattleFocus(targetId: string | null) {
+            battleFocusId = typeof targetId === 'string' && targetId.length > 0 ? targetId : null
+        },
+        applyImpulse(ivx: number, ivy: number, ivz: number) {
+            vx += Number(ivx) || 0
+            vy += Number(ivy) || 0
+            vz += Number(ivz) || 0
+            if ((Number(ivy) || 0) > 0.2) grounded = false
+        },
+        hitNearby(radius: number, damage: number, knockback?: number) {
+            return hitNearbyWild(radius, damage, knockback)
+        },
+        scanPulse(radius: number) {
+            scanLife = 0.7
+            if (scanRing != null) scanRing.visible = true
+            const shrines = (spec.landmarks || []).filter(mark => mark.kind === 'shrine').map(mark => ({ id: mark.id, x: mark.x, z: mark.z }))
+            return scanNearby({ x: pos.x, z: pos.z }, radius, {
+                chests: chests.map(chest => ({ id: chest.id, x: chest.x, z: chest.z })),
+                gems: gems.filter(gem => gem.alive).map(gem => ({ id: gem.id, x: gem.x, z: gem.z })),
+                shrines: shrines,
+                foes: wildFoes.filter(foe => !foe.defeated).map(foe => ({ id: foe.id, x: foe.x, z: foe.z })),
+                quests: (spec.landmarks || []).map(mark => ({ id: mark.id, x: mark.x, z: mark.z })),
+            })
+        },
+        triggerAbilityFx(abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') {
+            spawnAbilityFx(abilityId)
+        },
+        interactWildFoe(id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) {
+            const result = interactFoe(wildFoes, id, opts, { x: pos.x, z: pos.z })
+            for (let i = 0; i < result.foes.length; i++) wildFoes[i] = result.foes[i]
+            if (result.hit != null) awardFoeHit(result.hit)
+            return { hits: result.hit == null ? [] : [result.hit] }
+        },
         fallenPose(): { id: string, headY: number, feetY: number, span: number, lying: boolean }[] {
             const out: { id: string, headY: number, feetY: number, span: number, lying: boolean }[] = []
             for (let i = 0; i < enemies.length; i++) {
@@ -3080,14 +3421,14 @@ export function mountWorld(
             if (mark == null && landmarks.length > 0) mark = landmarks[0]
             if (mark == null) return false
             const ang = Math.atan2(mark.x, mark.z)
-            pos.x = mark.x - Math.sin(ang) * 3.2
-            pos.z = mark.z - Math.cos(ang) * 3.2
+            pos.x = mark.x - Math.sin(ang) * 5.6
+            pos.z = mark.z - Math.cos(ang) * 5.6
             pos.y = heightAt(pos.x, pos.z)
             localRoot.position.set(pos.x, pos.y, pos.z)
             facing = Math.atan2(mark.x - pos.x, mark.z - pos.z)
             localRoot.rotation.y = facing
             camYaw = facing + Math.PI
-            camPitch = 0.72
+            camPitch = 0.52
             snapCam = true
             // Project and sample can run before the next animation frame.
             // Snap now so those reads see the landmark camera, not the walk camera.
@@ -3295,6 +3636,177 @@ function jointTint(tint: string): string {
 }
 
 export { bindTerrainLayout, terrainHeight }
+export { mountWorld as createOpenWorld }
+
+function makeStarGeometry(): THREE.BufferGeometry {
+    const shape = new THREE.Shape()
+    for (let i = 0; i < 10; i++) {
+        const ang = -Math.PI / 2 + i * Math.PI / 5
+        const rad = i % 2 === 0 ? 0.11 : 0.045
+        const x = Math.cos(ang) * rad
+        const y = Math.sin(ang) * rad
+        if (i === 0) shape.moveTo(x, y)
+        else shape.lineTo(x, y)
+    }
+    shape.closePath()
+    return new THREE.ShapeGeometry(shape)
+}
+
+function biomePalette(biome: string): { wall: string, roof: string, timber: string, stone: string, glow: string } {
+    if (biome === 'beach' || biome === 'coast') return { wall: '#f0e2c4', roof: '#c46a48', timber: '#8a5a32', stone: '#c4b48a', glow: '#ffe2a0' }
+    if (biome === 'volcanic' || biome === 'ember') return { wall: '#6a4a40', roof: '#3a2a28', timber: '#4a3028', stone: '#5a4a46', glow: '#ffb060' }
+    if (biome === 'desert' || biome === 'dunes' || biome === 'bazaar') return { wall: '#e6c98a', roof: '#2e7e7b', timber: '#a87848', stone: '#c4a15a', glow: '#ffe27a' }
+    if (biome === 'snow' || biome === 'frost') return { wall: '#d9e6f0', roof: '#5e6873', timber: '#6a5848', stone: '#9eb0c2', glow: '#ffe7b0' }
+    return { wall: '#eae0ce', roof: '#b6553e', timber: '#6b4a2e', stone: '#8c897e', glow: '#ffe27a' }
+}
+
+function spawnPass5aWorld(
+    scene: THREE.Scene,
+    spec: WorldSpec,
+    heightAt: (x: number, z: number) => number,
+    colliders: { x: number, z: number, r: number }[],
+    foes: NonNullable<WorldSpec['wildFoes']>,
+    foeRoots: { [id: string]: THREE.Group }
+): void {
+    const palette = biomePalette(spec.biome)
+    const wallMat = new THREE.MeshStandardMaterial({ color: palette.wall, roughness: 0.82 })
+    const roofMat = new THREE.MeshStandardMaterial({ color: palette.roof, roughness: 0.7 })
+    const timberMat = new THREE.MeshStandardMaterial({ color: palette.timber, roughness: 0.86 })
+    const stoneMat = new THREE.MeshStandardMaterial({ color: palette.stone, roughness: 0.9 })
+    const glowMat = new THREE.MeshStandardMaterial({ color: palette.glow, emissive: palette.glow, emissiveIntensity: 0.45, roughness: 0.4 })
+    const buildings = Array.isArray(spec.buildings) ? spec.buildings : []
+    for (let i = 0; i < buildings.length; i++) {
+        const bld = buildings[i]
+        const y = heightAt(bld.x, bld.z)
+        const group = new THREE.Group()
+        group.name = 'building-' + bld.id
+        const corners = foundationCorners(bld)
+        let minCorner = y
+        for (let c = 0; c < corners.length; c++) minCorner = Math.min(minCorner, heightAt(corners[c].x, corners[c].z))
+        const plinthH = Math.max(0.55, y - minCorner + 1.8)
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(bld.width + 0.5, plinthH, bld.depth + 0.5), stoneMat)
+        plinth.position.y = -plinthH + 0.12
+        plinth.castShadow = true
+        plinth.receiveShadow = true
+        group.add(plinth)
+        if (bld.kind === 'well' || bld.kind === 'dock') {
+            const well = new THREE.Mesh(new THREE.CylinderGeometry(bld.width * 0.38, bld.width * 0.42, 0.7, 10), stoneMat)
+            well.position.y = 0.35
+            group.add(well)
+        } else {
+            const body = new THREE.Mesh(new THREE.BoxGeometry(bld.width, bld.height * 0.62, bld.depth), wallMat)
+            body.position.y = bld.height * 0.31
+            body.castShadow = true
+            group.add(body)
+            const roof = bld.kind === 'windmill' || bld.kind === 'tower' || bld.kind === 'shrine'
+                ? new THREE.Mesh(new THREE.ConeGeometry(Math.max(bld.width, bld.depth) * 0.72, bld.height * 0.42, bld.kind === 'windmill' ? 8 : 6), roofMat)
+                : new THREE.Mesh(new THREE.ConeGeometry(Math.max(bld.width, bld.depth) * 0.78, bld.height * 0.38, 4), roofMat)
+            roof.position.y = bld.height * 0.62 + bld.height * 0.16
+            roof.rotation.y = Math.PI / 4
+            roof.castShadow = true
+            group.add(roof)
+            const win = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.08), glowMat)
+            win.position.set(0, bld.height * 0.34, bld.depth * 0.51)
+            group.add(win)
+        }
+        group.position.set(bld.x, y, bld.z)
+        group.rotation.y = bld.yaw
+        scene.add(group)
+        if (bld.kind !== 'well' && bld.kind !== 'stall' && bld.kind !== 'dock') {
+            colliders.push({ x: bld.x, z: bld.z, r: Math.max(bld.width, bld.depth) * 0.42 })
+        }
+    }
+    const bridges = Array.isArray(spec.bridgeSpans) ? spec.bridgeSpans : []
+    for (let i = 0; i < bridges.length; i++) {
+        const span = bridges[i]
+        const deck = new THREE.Mesh(
+            new THREE.BoxGeometry(span.width, 0.22, span.length),
+            span.kind === 'stone' ? stoneMat : timberMat
+        )
+        const y = Math.max(span.y, heightAt(span.x, span.z) + 1.4)
+        deck.position.set(span.x, y, span.z)
+        deck.rotation.y = span.yaw
+        deck.castShadow = true
+        deck.receiveShadow = true
+        deck.name = 'bridge-' + span.id
+        scene.add(deck)
+    }
+    const ups = Array.isArray(spec.updrafts) ? spec.updrafts : []
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#d7f4ff', transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false })
+    for (let i = 0; i < ups.length; i++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(ups[i].radius * 0.55, 0.08, 6, 16), ringMat)
+        ring.rotation.x = Math.PI / 2
+        ring.position.set(ups[i].x, ups[i].baseY + 1.2, ups[i].z)
+        ring.name = 'updraft-' + ups[i].id
+        scene.add(ring)
+    }
+    const launches = Array.isArray(spec.launches) ? spec.launches : []
+    for (let i = 0; i < launches.length; i++) {
+        const launch = launches[i]
+        const y = heightAt(launch.x, launch.z)
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.4, 6), timberMat)
+        pole.position.set(launch.x, y + 1.2, launch.z)
+        const sock = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.7, 6), new THREE.MeshStandardMaterial({ color: '#f2c14e', roughness: 0.6 }))
+        sock.rotation.z = Math.PI / 2
+        sock.position.set(launch.x + Math.sin(launch.yaw) * 0.45, y + 2.15, launch.z + Math.cos(launch.yaw) * 0.45)
+        scene.add(pole)
+        scene.add(sock)
+    }
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(12.6, 0.18, 6, 24), stoneMat)
+    lip.rotation.x = Math.PI / 2
+    lip.position.set(0, heightAt(0, 0) + 0.08, 0)
+    lip.name = 'spawn-lip'
+    scene.add(lip)
+    for (let i = 0; i < foes.length; i++) {
+        const foe = foes[i]
+        const root = makeWildFoeMesh(foe.kind, spec.biome)
+        root.position.set(foe.x, heightAt(foe.x, foe.z), foe.z)
+        scene.add(root)
+        foeRoots[foe.id] = root
+    }
+}
+
+function makeWildFoeMesh(kind: string, biome: string): THREE.Group {
+    const group = new THREE.Group()
+    if (kind === 'moss-slime') {
+        const tint = biome === 'snow' ? '#9ad7c8' : biome === 'desert' ? '#c6d46a' : '#3ecf7a'
+        const body = new THREE.Mesh(
+            new THREE.SphereGeometry(0.55, 10, 8),
+            new THREE.MeshStandardMaterial({ color: tint, transparent: true, opacity: 0.82, roughness: 0.35 })
+        )
+        body.scale.y = 0.78
+        body.position.y = 0.42
+        const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 6), new THREE.MeshBasicMaterial({ color: '#1d2a22' }))
+        const eyeR = eyeL.clone()
+        eyeL.position.set(-0.16, 0.5, 0.42)
+        eyeR.position.set(0.16, 0.5, 0.42)
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.28, 5), new THREE.MeshStandardMaterial({ color: '#6e8b45' }))
+        leaf.position.y = 0.92
+        group.add(body, eyeL, eyeR, leaf)
+    } else if (kind === 'ruin-construct') {
+        const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(0.55, 0.1, 6, 14),
+            new THREE.MeshStandardMaterial({ color: '#8c897e', roughness: 0.7 })
+        )
+        ring.position.y = 0.85
+        const core = new THREE.Mesh(
+            new THREE.SphereGeometry(0.18, 8, 8),
+            new THREE.MeshStandardMaterial({ color: '#7ad0c8', emissive: '#3ecfc4', emissiveIntensity: 0.7 })
+        )
+        core.position.y = 0.85
+        group.add(ring, core)
+    } else {
+        const body = new THREE.Mesh(
+            new THREE.BoxGeometry(0.9, 1.15, 0.7),
+            new THREE.MeshStandardMaterial({ color: '#7a756c', roughness: 0.92 })
+        )
+        body.position.y = 0.7
+        const moss = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.12, 0.5), new THREE.MeshStandardMaterial({ color: '#6e8b45' }))
+        moss.position.y = 1.28
+        group.add(body, moss)
+    }
+    return group
+}
 
 function alignGemRing(mesh: THREE.Object3D, x: number, z: number): void {
     const ring = mesh.getObjectByName('gem-ring')
@@ -3389,10 +3901,27 @@ function cullSpawnTrees(foliage: FoliageHandle): void {
     const hide = new THREE.Matrix4().makeScale(0, 0, 0)
     for (let i = foliage.canopies.length - 1; i >= 0; i--) {
         const canopy = foliage.canopies[i]
-        if (Math.hypot(canopy.x, canopy.z) >= 6.2) continue
+        const nearSpawn = Math.hypot(canopy.x, canopy.z) < 6.2
+        if (!nearSpawn && !inSpawnSightCone(canopy.x, canopy.z)) continue
         canopy.mesh.setMatrixAt(canopy.index, hide)
         canopy.mesh.instanceMatrix.needsUpdate = true
         foliage.canopies.splice(i, 1)
+    }
+    for (let m = 0; m < foliage.occluders.length; m++) {
+        const mesh = foliage.occluders[m]
+        const matrix = new THREE.Matrix4()
+        const pos = new THREE.Vector3()
+        const quat = new THREE.Quaternion()
+        const scale = new THREE.Vector3()
+        for (let i = 0; i < mesh.count; i++) {
+            mesh.getMatrixAt(i, matrix)
+            matrix.decompose(pos, quat, scale)
+            if (scale.length() < 0.001) continue
+            if (Math.hypot(pos.x, pos.z) < 6.2 || inSpawnSightCone(pos.x, pos.z)) {
+                mesh.setMatrixAt(i, hide)
+            }
+        }
+        mesh.instanceMatrix.needsUpdate = true
     }
 }
 

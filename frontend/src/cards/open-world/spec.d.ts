@@ -104,6 +104,88 @@ export type ChestSpawn = { id: string, x: number, z: number, kind: 'chest' | 're
 
 export type PathSpline = { id: string, points: { x: number, z: number }[] }
 
+export type BuildingSpec = {
+    id: string
+    kind: 'hall' | 'inn' | 'smithy' | 'cottage' | 'windmill' | 'stall' | 'tower' | 'shrine' | 'well' | 'dock'
+    biome: string
+    x: number
+    z: number
+    y: number
+    yaw: number
+    width: number
+    depth: number
+    height: number
+    hubId: string
+}
+
+export type ForestZone = {
+    id: string
+    kind: 'copse' | 'pine-grove' | 'oasis' | 'orchard' | 'wildwood'
+    biome: string
+    x: number
+    z: number
+    radius: number
+    density: number
+}
+
+export type CliffZone = {
+    id: string
+    kind: 'plateau' | 'mesa' | 'escarpment' | 'gorge'
+    x: number
+    z: number
+    radiusX: number
+    radiusZ: number
+    baseY: number
+    topY: number
+    yaw: number
+}
+
+export type BridgeSpan = {
+    id: string
+    kind: 'timber' | 'stone' | 'rope'
+    x: number
+    z: number
+    y: number
+    yaw: number
+    length: number
+    width: number
+    startX: number
+    startZ: number
+    endX: number
+    endZ: number
+}
+
+export type Updraft = {
+    id: string
+    x: number
+    z: number
+    baseY: number
+    radius: number
+    topY: number
+    strength: number
+}
+
+export type WildFoe = {
+    id: string
+    kind: 'moss-slime' | 'ruin-construct' | 'training-golem'
+    name: string
+    biome: string
+    x: number
+    z: number
+    y: number
+    homeX: number
+    homeZ: number
+    hp: number
+    maxHp: number
+    atk: number
+    level: number
+    aggroRadius: number
+    stagger: number
+    maxStagger: number
+    state: string
+    defeated: boolean
+}
+
 export type WorldSpec = {
     name: string
     biome: Biome
@@ -127,6 +209,14 @@ export type WorldSpec = {
     quests?: import('./quests').Quest[]
     itemDefs?: import('./items').ItemDef[]
     traderStock?: { id: string, price: number }[]
+    buildings?: BuildingSpec[]
+    forestZones?: ForestZone[]
+    cliffZones?: CliffZone[]
+    bridgeSpans?: BridgeSpan[]
+    updrafts?: Updraft[]
+    wildFoes?: WildFoe[]
+    ramps?: { id: string, kind: string, points: { x: number, z: number }[], width: number, y0: number, y1: number }[]
+    launches?: { id: string, x: number, z: number, yaw: number }[]
 }
 
 export type Placement = {

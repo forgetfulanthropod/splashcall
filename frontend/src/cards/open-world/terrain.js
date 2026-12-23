@@ -5,6 +5,7 @@
 
 const { PATH_HALF_WIDTH, RIM_START } = require('./constants')
 const { buildPaths } = require('./worldgen')
+const { elevationHeight, layoutRamps } = require('./elevation')
 
 const PAD_KINDS = {
     grove: true,
@@ -19,7 +20,7 @@ const PAD_KINDS = {
 
 const POND_DEPTH = 0.95
 
-let activeTerrain = { seed: 1, biome: 'meadow', hills: 0.35, paths: [], marks: [] }
+let activeTerrain = { seed: 1, biome: 'meadow', hills: 0.35, paths: [], marks: [], buildings: [], ramps: [] }
 
 function bindTerrainLayout(spec) {
     const paths = spec != null && Array.isArray(spec.paths) && spec.paths.length > 0 ? spec.paths : buildPaths(spec)
@@ -28,12 +29,15 @@ function bindTerrainLayout(spec) {
             return { x: mark.x, z: mark.z, r: mark.r, kind: mark.kind }
         })
         : []
+    const buildings = spec != null && Array.isArray(spec.buildings) ? spec.buildings : []
     activeTerrain = {
         seed: spec != null && typeof spec.seed === 'number' ? spec.seed : 1,
         biome: spec != null && spec.biome ? spec.biome : 'meadow',
         hills: spec != null && spec.hills != null ? spec.hills : 0.35,
         paths: paths,
         marks: marks,
+        buildings: buildings,
+        ramps: spec != null && Array.isArray(spec.ramps) && spec.ramps.length > 0 ? spec.ramps : layoutRamps(),
     }
 }
 
@@ -105,17 +109,15 @@ function rawHeight(x, z, hills) {
     const seed = activeTerrain.seed || 1
     const biome = activeTerrain.biome
     const r = Math.hypot(x, z)
-    const rolling = fbm(x * 0.018, z * 0.018, seed) * (5.1 + hills * 3.2)
-    const detail = fbm(x * 0.055, z * 0.055, seed + 7) * (1.1 + hills * 0.7)
-    const ridges = ridgeNoise(x * 0.012, z * 0.012, seed + 3) * (2.2 + hills * 1.4)
-    const overlook = (8.8 + hills * 0.4) * Math.exp(-(x * x + z * z) / (2 * 12 * 12))
-    const basin = -2.2 * Math.min(1, Math.max(0, (r - 10) / 42))
-    let h = 1.15 + rolling + detail + ridges + overlook + basin
+    let h = elevationHeight(x, z, hills)
+    const detail = fbm(x * 0.055, z * 0.055, seed + 7) * (0.28 + hills * 0.18)
+    const spawnR = Math.hypot(x, z)
+    if (spawnR > 16.8) h += detail
     if (r > RIM_START) {
         const t = Math.min(1, (r - RIM_START) / 16)
         const rise = biome === 'beach'
-            ? -2.4 + ridgeNoise(x * 0.02, z * 0.02, seed + 11) * 4.2
-            : 16 + ridgeNoise(x * 0.016, z * 0.016, seed + 11) * 12
+            ? 4.2 + ridgeNoise(x * 0.02, z * 0.02, seed + 11) * 3.4
+            : 22 + ridgeNoise(x * 0.016, z * 0.016, seed + 11) * 10
         h = h + (rise - h) * fade(t)
     }
     return h
@@ -166,6 +168,22 @@ function terrainHeight(x, z, hills) {
         }
         h = h * (1 - w) + padH * w
     }
+    const buildings = activeTerrain.buildings || []
+    for (let i = 0; i < buildings.length; i++) {
+        const bld = buildings[i]
+        const reach = Math.max(bld.width, bld.depth) * 0.72 + 1.6
+        const d = Math.hypot(x - bld.x, z - bld.z)
+        if (d >= reach) continue
+        const padH = rawHeight(bld.x, bld.z, hillAmt)
+        const inner = Math.max(1.6, Math.min(bld.width, bld.depth) * 0.42)
+        let w = 1
+        if (d > inner) {
+            const t = 1 - (d - inner) / Math.max(0.001, reach - inner)
+            w = t * t * (3 - 2 * t)
+        }
+        h = h * (1 - w) + padH * w
+    }
+    h = flattenArchitectureCottage(h, x, z, hillAmt)
     for (let i = 0; i < activeTerrain.marks.length; i++) {
         const mark = activeTerrain.marks[i]
         if (mark.kind !== 'pond') continue
@@ -175,12 +193,116 @@ function terrainHeight(x, z, hills) {
         h -= POND_DEPTH * pondBowl(d, reach)
     }
     const spawnR = Math.hypot(x, z)
-    if (spawnR < 15) {
+    if (spawnR < 12.4) {
         const plateau = rawHeight(0, 0, hillAmt)
-        const w = 1 - spawnR / 15
-        h = h * (1 - w * 0.92) + plateau * (w * 0.92)
+        const w = 1 - spawnR / 12.4
+        h = h * (1 - w * 0.96) + plateau * (w * 0.96)
+    }
+    h = flattenGrovePads(h, x, z, hillAmt)
+    h = reseatRamps(h, x, z)
+    h = flattenGroveCore(h, x, z, hillAmt)
+    h = flattenLandmarkCores(h, x, z, hillAmt)
+    return h
+}
+
+function flattenLandmarkCores(h, x, z, hillAmt) {
+    for (let i = 0; i < activeTerrain.marks.length; i++) {
+        const mark = activeTerrain.marks[i]
+        if (mark.kind == null || PAD_KINDS[mark.kind] !== true) continue
+        const d = Math.hypot(x - mark.x, z - mark.z)
+        const inner = Math.max(1.65, Math.min(2.1, mark.r * 0.4))
+        if (d > inner) continue
+        return landmarkCoreHeight(mark, hillAmt)
     }
     return h
+}
+
+function landmarkCoreHeight(mark, hillAmt) {
+    return rawHeight(mark.x, mark.z, hillAmt)
+}
+
+function flattenGroveCore(h, x, z, hillAmt) {
+    for (let i = 0; i < activeTerrain.marks.length; i++) {
+        const mark = activeTerrain.marks[i]
+        if (mark.kind !== 'grove') continue
+        const d = Math.hypot(x - mark.x, z - mark.z)
+        if (d > 2.05) continue
+        return rawHeight(mark.x, mark.z, hillAmt)
+    }
+    return h
+}
+
+function flattenGrovePads(h, x, z, hillAmt) {
+    for (let i = 0; i < activeTerrain.marks.length; i++) {
+        const mark = activeTerrain.marks[i]
+        if (mark.kind !== 'grove') continue
+        const d = Math.hypot(x - mark.x, z - mark.z)
+        const inner = 1.7
+        const reach = Math.max(4.8, mark.r * 1.15)
+        if (d >= reach) continue
+        const padH = terrainHeightSkipGrove(mark.x, mark.z, hillAmt)
+        let w = 1
+        if (d > inner) {
+            const t = 1 - (d - inner) / Math.max(0.001, reach - inner)
+            w = t * t * (3 - 2 * t)
+        }
+        h = h * (1 - w) + padH * w
+    }
+    return h
+}
+
+function terrainHeightSkipGrove(x, z, hills) {
+    return rawHeight(x, z, hills)
+}
+
+function reseatRamps(h, x, z) {
+    const ramps = activeTerrain.ramps || []
+    const { distToPolyline } = require('./elevation')
+    let best = null
+    for (let i = 0; i < ramps.length; i++) {
+        const ramp = ramps[i]
+        const hit = distToPolyline(x, z, ramp.points)
+        if (hit.d >= ramp.width) continue
+        if (best == null || hit.d < best.d) best = { ramp: ramp, d: hit.d, t: hit.t }
+    }
+    if (best == null) return h
+    const target = best.ramp.y0 + (best.ramp.y1 - best.ramp.y0) * best.t
+    const w = 1 - best.d / best.ramp.width
+    const blend = Math.min(1, w * 1.15)
+    return h * (1 - blend) + target * blend
+}
+
+function flattenArchitectureCottage(h, x, z, hillAmt) {
+    const biome = activeTerrain.biome
+    let cx = 0
+    let cz = 0
+    let reach = 0
+    if (biome === 'meadow') {
+        const look = 0.62
+        cx = -Math.sin(look) * 23.2 + Math.cos(look) * -4.4
+        cz = -Math.cos(look) * 23.2 - Math.sin(look) * -4.4
+        reach = 5.4
+    } else if (biome === 'snow') {
+        const marks = activeTerrain.marks
+        const mark = marks.length > 0 ? marks[0] : { x: 8, z: 0 }
+        const ang = Math.atan2(mark.x, mark.z) + 0.9
+        const rad = Math.max(7.5, Math.hypot(mark.x, mark.z) + 3.2)
+        cx = Math.cos(ang) * rad + 2.8
+        cz = Math.sin(ang) * rad - 0.8
+        reach = 5.2
+    } else {
+        return h
+    }
+    const d = Math.hypot(x - cx, z - cz)
+    if (d >= reach) return h
+    const padH = rawHeight(cx, cz, hillAmt)
+    const inner = 2.4
+    let w = 1
+    if (d > inner) {
+        const t = 1 - (d - inner) / Math.max(0.001, reach - inner)
+        w = t * t * (3 - 2 * t)
+    }
+    return h * (1 - w) + padH * w
 }
 
 function pathWeight(x, z) {
@@ -221,6 +343,11 @@ function slopeGradient(x, z, hills) {
     return { dx: dx, dz: dz }
 }
 
+function slopeDegrees(x, z, hills) {
+    const grade = slopeGradient(x, z, hills)
+    return Math.atan(Math.hypot(grade.dx, grade.dz)) * 180 / Math.PI
+}
+
 module.exports = {
     PAD_KINDS,
     POND_DEPTH,
@@ -231,5 +358,6 @@ module.exports = {
     pondRimY,
     pondWaterY,
     slopeGradient,
+    slopeDegrees,
     rawHeight,
 }

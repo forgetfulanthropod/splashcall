@@ -10,3 +10,4 @@ export function pondRimY(mark: { x: number, z: number, r: number }, hills?: numb
 export function pondWaterY(mark: { x: number, z: number, r: number }, hills?: number): number
 export function slopeGradient(x: number, z: number, hills?: number): { dx: number, dz: number }
 export function rawHeight(x: number, z: number, hills: number): number
+export function slopeDegrees(x: number, z: number, hills?: number): number

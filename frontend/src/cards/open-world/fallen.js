@@ -24,8 +24,20 @@ function settleFallenY(minY, ground) {
     return ground - minY
 }
 
+function starSeatY(ground, dx, dz) {
+    const tilt = slopeTilt(dx, dz)
+    const lift = 0.62 + Math.min(0.18, Math.hypot(tilt.pitch, tilt.roll) * 0.22)
+    return ground + lift
+}
+
+function gemSeatY(ground) {
+    return ground + 0.52
+}
+
 module.exports = {
     fallenDrawOffset,
     slopeTilt,
     settleFallenY,
+    starSeatY,
+    gemSeatY,
 }
