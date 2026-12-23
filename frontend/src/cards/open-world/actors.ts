@@ -62,14 +62,7 @@ export function makeWeapon(weapon: WeaponSpec): THREE.Group {
         barrel.position.set(0, 0, 0.36)
         group.add(body, barrel)
     } else {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.04, 0.5), mat)
-        blade.position.z = 0.36
-        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.03, 0.14, 6), grip)
-        handle.rotation.x = Math.PI / 2
-        handle.position.z = 0.06
-        const guard = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.04), mat)
-        guard.position.z = 0.14
-        group.add(blade, handle, guard)
+        addStylizedBlade(group, mat, grip)
     }
     group.traverse((obj) => {
         const mesh = obj as THREE.Mesh
@@ -85,9 +78,39 @@ export function makeWeapon(weapon: WeaponSpec): THREE.Group {
  * ends up in the ground. Local +Z points forward. Tip the mesh so +Y becomes +Z.
  */
 export function placeWeaponInHand(weapon: THREE.Group): void {
-    weapon.position.set(0, 0.02, 0.04)
+    weapon.position.set(0.02, 0.03, 0.02)
+    // Rest pose lives on the child meshes so the swing can still write group rotation.
     weapon.rotation.set(0, 0, 0)
     weapon.scale.setScalar(1)
+}
+
+function addStylizedBlade(group: THREE.Group, bladeMat: THREE.Material, gripMat: THREE.Material): void {
+    const metal = bladeMat as THREE.MeshStandardMaterial
+    if (metal.metalness != null) {
+        metal.metalness = 0.62
+        metal.roughness = 0.28
+        if (metal.emissive != null) metal.emissiveIntensity = 0.22
+    }
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.032, 0.86), bladeMat)
+    blade.position.set(0.04, 0.42, 0.1)
+    blade.rotation.set(-0.35, 0.22, -0.55)
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 4), bladeMat)
+    tip.position.set(0.08, 0.86, 0.02)
+    tip.rotation.set(-0.35, 0.22, -0.55)
+    const fuller = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.014, 0.62), litMaterial('#f4efe4', 0.7))
+    fuller.position.set(0.04, 0.42, 0.12)
+    fuller.rotation.set(-0.35, 0.22, -0.55)
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.035, 0.05), litMaterial('#d7b15a', 0.45))
+    guard.position.set(0.01, 0.08, 0.04)
+    guard.rotation.set(-0.2, 0.1, -0.2)
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.18, 7), gripMat)
+    handle.position.set(0, -0.02, 0.02)
+    const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 5, 10), litMaterial('#c4a07a', 0.08))
+    wrap.rotation.x = Math.PI / 2
+    wrap.position.set(0, 0.02, 0.02)
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), litMaterial('#d7b15a', 0.4))
+    pommel.position.set(0, -0.12, 0.02)
+    group.add(blade, tip, fuller, guard, handle, wrap, pommel)
 }
 
 export function makeSlash(color: string): THREE.Mesh {
@@ -187,12 +210,7 @@ export function makeGearPiece(slot: 'head' | 'weapon' | 'offhand' | 'accessory' 
         brim.position.y = 0.12
         group.add(cap, brim)
     } else if (slot === 'weapon') {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.52), mat)
-        blade.position.z = 0.36
-        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 0.14, 6), litMaterial('#6b4a2e', 0.05))
-        handle.rotation.x = Math.PI / 2
-        handle.position.z = 0.06
-        group.add(blade, handle)
+        addStylizedBlade(group, mat, litMaterial('#6b4a2e', 0.05))
     } else if (slot === 'offhand') {
         const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.04, 12), mat)
         shield.rotation.x = Math.PI / 2
@@ -267,7 +285,7 @@ export function makeBolt(color: string, radius: number): THREE.Mesh {
 
 export function setFlash(root: THREE.Object3D, amount: number): void {
     root.traverse((obj) => {
-        if (ownedBy(obj, 'accessory') || ownedBy(obj, 'weapon')) return
+        if (ownedBy(obj, 'accessory') || ownedBy(obj, 'weapon') || ownedBy(obj, 'outfit') || ownedBy(obj, 'gear-weapon')) return
         const mesh = obj as THREE.Mesh
         if (mesh.isMesh !== true) return
         const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
@@ -283,6 +301,79 @@ export function setFlash(root: THREE.Object3D, amount: number): void {
             }
         }
     })
+}
+
+export function dressAdventurer(root: THREE.Object3D, tint: string): void {
+    const stale: THREE.Object3D[] = []
+    root.traverse((obj) => {
+        if (obj.name === 'outfit') stale.push(obj)
+    })
+    for (let i = 0; i < stale.length; i++) {
+        if (stale[i].parent != null) stale[i].parent.remove(stale[i])
+    }
+    const cloth = punchy(tint).convertSRGBToLinear()
+    const tunic = new THREE.MeshStandardMaterial({
+        color: cloth,
+        roughness: 0.62,
+        metalness: 0.04,
+        emissive: cloth.clone().multiplyScalar(0.12),
+        emissiveIntensity: 0.2,
+    })
+    const leather = new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#6b4a2e').convertSRGBToLinear(),
+        roughness: 0.7,
+        metalness: 0.05,
+    })
+    const boot = new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#3d2a1c').convertSRGBToLinear(),
+        roughness: 0.66,
+        metalness: 0.04,
+    })
+    const accent = new THREE.MeshStandardMaterial({
+        color: cloth.clone().offsetHSL(0.08, 0.1, 0.08),
+        roughness: 0.5,
+        metalness: 0.08,
+    })
+    const outfit = new THREE.Group()
+    outfit.name = 'outfit'
+    const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.28, 8, 1, true), tunic)
+    hem.position.y = -0.02
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.028, 6, 12), leather)
+    belt.rotation.x = Math.PI / 2
+    belt.position.y = 0.08
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.03), accent)
+    buckle.position.set(0, 0.08, 0.16)
+    const sash = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.03), accent)
+    sash.position.set(0.12, -0.08, 0.1)
+    outfit.add(hem, belt, buckle, sash)
+    const pelvis = findBone(root, 'pelvis') || findBone(root, 'spine_01') || root
+    pelvis.add(outfit)
+    const bootL = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.16, 7), boot)
+    bootL.name = 'outfit'
+    bootL.position.y = -0.02
+    const bootR = bootL.clone()
+    bootR.name = 'outfit'
+    const calfL = findBone(root, 'calf_l')
+    const calfR = findBone(root, 'calf_r')
+    ;(calfL == null ? outfit : calfL).add(bootL)
+    ;(calfR == null ? outfit : calfR).add(bootR)
+    const cuffL = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.016, 5, 10), leather)
+    cuffL.name = 'outfit'
+    const cuffR = cuffL.clone()
+    cuffR.name = 'outfit'
+    const armL = findBone(root, 'lowerarm_l')
+    const armR = findBone(root, 'lowerarm_r')
+    if (armL != null) armL.add(cuffL)
+    if (armR != null) armR.add(cuffR)
+    const dressBits: THREE.Object3D[] = [outfit, bootL, bootR, cuffL, cuffR]
+    for (let i = 0; i < dressBits.length; i++) {
+        dressBits[i].traverse((obj) => {
+            const mesh = obj as THREE.Mesh
+            if (mesh.isMesh !== true) return
+            mesh.castShadow = true
+            mesh.frustumCulled = false
+        })
+    }
 }
 
 function ownedBy(obj: THREE.Object3D, name: string): boolean {

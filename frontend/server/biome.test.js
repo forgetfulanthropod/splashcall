@@ -89,6 +89,23 @@ test('spawn is on land and the village pond stays outside that ring', function (
     }
 })
 
+test('trees stay out of water ponds', function () {
+    const { buildPlacements } = require('../src/cards/open-world/spec')
+    for (let n = 0; n < 40; n++) {
+        const world = generateWorld(n % 2 === 0 ? 'a misty fishing village' : 'grove clearing ' + n)
+        const spots = buildPlacements(world)
+        const marks = world.landmarks || []
+        for (let i = 0; i < spots.length; i++) {
+            if (!/Tree/.test(spots[i].asset)) continue
+            for (let m = 0; m < marks.length; m++) {
+                if (marks[m].kind !== 'pond' && marks[m].kind !== 'dock') continue
+                const dist = Math.hypot(spots[i].x - marks[m].x, spots[i].z - marks[m].z)
+                assert.ok(dist >= marks[m].r + 0.8, world.name + ' tree in ' + marks[m].kind)
+            }
+        }
+    }
+})
+
 test('props stay off gems and NPC homes across 300 seeds', function () {
     for (let n = 0; n < 300; n++) {
         const idea = n % 3 === 0

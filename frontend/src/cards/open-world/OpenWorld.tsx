@@ -610,6 +610,7 @@ export default function OpenWorld(): JSX.Element {
             apologize: (id: string) => worldRef.current != null && worldRef.current.apologize(id),
             nameplates: () => (worldRef.current == null ? [] : worldRef.current.nameplates()),
             tumbling: () => (worldRef.current == null ? [] : worldRef.current.tumbling()),
+            fallenPose: () => (worldRef.current == null || worldRef.current.fallenPose == null ? [] : worldRef.current.fallenPose()),
             project: (x: number, z: number, lift?: number) => (
                 worldRef.current == null
                     ? { x: 0, y: 0, inView: false }
@@ -683,7 +684,7 @@ export default function OpenWorld(): JSX.Element {
                 })
                 specRef.current = merged
                 setSession(current => Object.assign({}, current, { spec: merged }))
-                worldRef.current?.applyLayer(merged)
+                worldRef.current?.applyLayer(merged, null)
                 setBanner('✨ Details added')
                 return true
             },
@@ -1160,7 +1161,7 @@ export default function OpenWorld(): JSX.Element {
                     pixels: pixels,
                     art: result.art,
                 }))
-                worldRef.current?.applyLayer(merged)
+                worldRef.current?.applyLayer(merged, pixels)
                 setPlayingLocal(false)
                 setBanner('✨ Details added')
                 setToast(null)
