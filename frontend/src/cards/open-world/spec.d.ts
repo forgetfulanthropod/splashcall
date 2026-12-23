@@ -171,6 +171,6 @@ export function seededWorld(idea: string): WorldSpec
 export function acceptGenerated(raw: unknown, seed: string): { world: WorldSpec, fallback: boolean, reason: string }
 export function buildPlacements(spec: WorldSpec): Placement[]
 export function sanitizePlacements(raw: unknown, spec: WorldSpec): Placement[]
-export function buildGrassPixels(palette: Palette, seed: number): Uint8Array
+export function buildGrassPixels(palette: Palette, seed: number, biome?: string): Uint8Array
 export function textureSeed(spec: WorldSpec): number
 export function hashString(text: string): number

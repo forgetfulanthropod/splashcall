@@ -1379,14 +1379,29 @@ function tooClose(circles, x, z, gap) {
     return false
 }
 
+function waterRadius(mark) {
+    const r = mark != null && typeof mark.r === 'number' && Number.isFinite(mark.r) ? mark.r : 2.2
+    return Math.max(1.5, r)
+}
+
 function nearLandmark(x, z, landmarks) {
     if (!Array.isArray(landmarks)) return false
     for (let i = 0; i < landmarks.length; i++) {
-        const dx = x - landmarks[i].x
-        const dz = z - landmarks[i].z
-        if (dx * dx + dz * dz < 4) return true
+        const mark = landmarks[i]
+        const dx = x - mark.x
+        const dz = z - mark.z
+        const water = mark.kind === 'pond' || mark.kind === 'dock'
+        const reach = water ? waterRadius(mark) + 1.15 : 2
+        if (dx * dx + dz * dz < reach * reach) return true
     }
     return false
+}
+
+function occupyLandmark(mark) {
+    const water = mark.kind === 'pond' || mark.kind === 'dock'
+    if (!water) return { x: mark.x, z: mark.z, r: 2 / 0.35 }
+    // tooClose reach is gap + r * 0.35, so this keeps props outside the pond rim.
+    return { x: mark.x, z: mark.z, r: (waterRadius(mark) + 1.15) / 0.35 }
 }
 
 function buildPlacements(spec) {
@@ -1396,7 +1411,7 @@ function buildPlacements(spec) {
     const landmarks = Array.isArray(world.landmarks) ? world.landmarks : []
     for (let i = 0; i < landmarks.length; i++) {
         // tooClose reach is gap + r * 0.35, so this circle keeps every prop at least 2 m out.
-        occupied.push({ x: landmarks[i].x, z: landmarks[i].z, r: 2 / 0.35 })
+        occupied.push(occupyLandmark(landmarks[i]))
     }
     const out = []
     const groups = world.props.map(function (item) {
@@ -1428,6 +1443,7 @@ function buildPlacements(spec) {
             const x = Math.cos(ang) * radius
             const z = Math.sin(ang) * radius
             if (tooClose(occupied, x, z, info.gap)) continue
+            if (nearLandmark(x, z, landmarks) && /Tree/.test(group.asset)) continue
             const scale = round3(group.scale * (1 + (rand() - 0.5) * 0.28))
             group.left -= 1
             out.push({
@@ -1513,7 +1529,8 @@ function buildGrassPixels(palette, seed) {
 }
 
 function textureSeed(spec) {
-    return hashString(JSON.stringify(sanitizeWorld(spec).palette)) || 1
+    const world = sanitizeWorld(spec)
+    return hashString(JSON.stringify(world.palette) + '|' + world.biome) || 1
 }
 
 module.exports = {

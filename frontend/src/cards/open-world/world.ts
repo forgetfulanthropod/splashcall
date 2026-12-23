@@ -15,13 +15,26 @@ import {
     placeWeaponInHand,
     setFlash,
     standOnGround,
+    dressAdventurer,
 } from './actors'
+import {
+    applyFoliageLook,
+    biomeKind,
+    buildBiomePixels,
+    bumpFromPixels,
+    createWorldArt,
+    inWater,
+    lightingFor,
+    makeShoreRim,
+    makeWaterSurface,
+    varyInstanceColors,
+    WorldArtHandle,
+} from './art'
 import { betweenCamera, fadeOpacity, pullCamera, segmentHitsSphere, shouldFadeKind } from './camera'
 import { calmAll, homeMood, nearestStrike, NpcState, stepNpc, strikeReport, STRIKE_REACH, strikeDamage } from './game'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
 import {
     ASSET_INFO,
-    buildGrassPixels,
     buildPlacements,
     Placement,
     practiceWorlds,
@@ -32,7 +45,7 @@ import {
 } from './spec'
 
 const PLAY_RADIUS = 23
-const RIM_START = 20
+const RIM_START = 22
 const WALK_SPEED = 3.15
 const RUN_SPEED = 6.4
 const GRAVITY = 18
@@ -184,7 +197,8 @@ export type WorldHandle = {
     noteTalk: (id: string) => void
     gift: (id: string, reaction?: string) => void
     help: (id: string, delta: number, text?: string) => void
-    applyLayer: (patch: WorldSpec) => void
+    applyLayer: (patch: WorldSpec, pixels?: Uint8Array | null) => void
+    fallenPose: () => { id: string, headY: number, feetY: number, span: number, lying: boolean }[]
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -240,7 +254,7 @@ export function mountWorld(
         : sanitizePlacements(options.placements, spec)
     const texturePixels = options.texturePixels != null && options.texturePixels.byteLength === TEXTURE_SIZE * TEXTURE_SIZE * 4
         ? options.texturePixels
-        : buildGrassPixels(spec.palette, textureSeed(spec))
+        : buildBiomePixels(spec, textureSeed(spec))
     const heightAt = (x: number, z: number): number => terrainHeight(x, z, spec.hills)
     const rangedWeapon = spec.weapon.type === 'bow' || spec.weapon.type === 'blaster'
 
@@ -253,27 +267,33 @@ export function mountWorld(
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap()))
     renderer.outputEncoding = THREE.sRGBEncoding
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.05
+    renderer.toneMappingExposure = 0.92
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFSoftShadowMap
     const scene = new THREE.Scene()
     const dressFog = spec.dressing != null ? spec.dressing.fog : null
+    const look = lightingFor(biomeKind(spec))
     const fogColor = new THREE.Color(dressFog != null ? dressFog.color : spec.palette.fog).convertSRGBToLinear()
-    scene.fog = new THREE.Fog(fogColor, dressFog != null ? dressFog.near : 36, dressFog != null ? dressFog.far : 92)
+    scene.fog = new THREE.Fog(fogColor, dressFog != null ? dressFog.near : look.fogNear, dressFog != null ? dressFog.far : look.fogFar)
     scene.background = fogColor
 
     const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 280)
     const clock = new THREE.Clock()
 
-    const hemi = new THREE.HemisphereLight(spec.sky.top, spec.palette.low, 0.72)
+    const hemi = new THREE.HemisphereLight(look.hemiSky, look.hemiGround, look.hemiIntensity)
     hemi.color.convertSRGBToLinear()
     hemi.groundColor.convertSRGBToLinear()
     scene.add(hemi)
-    const sun = new THREE.DirectionalLight(0xfff3d6, 1.25)
+    const ambient = new THREE.AmbientLight(0xfff1d6, look.ambient)
+    ambient.color.convertSRGBToLinear()
+    scene.add(ambient)
+    const sun = new THREE.DirectionalLight(look.sun, look.sunIntensity)
+    sun.color.convertSRGBToLinear()
     sun.castShadow = true
     sun.shadow.mapSize.set(1024, 1024)
-    sun.shadow.bias = -0.00035
-    sun.shadow.normalBias = 0.04
+    sun.shadow.bias = -0.00028
+    sun.shadow.normalBias = 0.05
+    sun.shadow.radius = 2.4
     sun.shadow.camera.near = 1
     sun.shadow.camera.far = 48
     sun.shadow.camera.left = -16
@@ -283,10 +303,13 @@ export function mountWorld(
     scene.add(sun)
     scene.add(sun.target)
 
-    const sky = makeSky(spec.sky)
-    scene.add(sky)
     const ground = makeGround(spec, texturePixels)
     scene.add(ground)
+    const landmarkList = Array.isArray(spec.landmarks) ? spec.landmarks : []
+    const waterMarks = landmarkList.map(mark => ({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z, r: mark.r }))
+    const art = createWorldArt(scene, spec, waterMarks, heightAt)
+    const sky = art.sky
+    const sunDir = new THREE.Vector3(0.38, 0.78, 0.32).normalize()
 
     const colliders: Circle[] = []
     const spawn = options.player
@@ -328,7 +351,7 @@ export function mountWorld(
     let jumpBuffer = 0
     const savedYaw = spawn != null && Number.isFinite(spawn.yaw) ? spawn.yaw : null
     let camYaw = savedYaw == null ? 0.62 : savedYaw - Math.PI
-    let camPitch = 0.46
+    let camPitch = 0.32
     let facing = savedYaw == null ? camYaw + Math.PI : savedYaw
     let snapCam = true
     let anim: AnimName = 'idle'
@@ -393,7 +416,6 @@ export function mountWorld(
     for (let i = 0; i < gemList.length; i++) {
         spawnGem(gemList[i], collectedGems.indexOf(gemList[i].id) >= 0)
     }
-    const landmarkList = Array.isArray(spec.landmarks) ? spec.landmarks : []
     const landmarks: { id: string, kind: string, x: number, z: number }[] = []
     for (let i = 0; i < landmarkList.length; i++) spawnLandmark(landmarkList[i])
     spawnDressing(spec, scene, colliders, heightAt)
@@ -401,7 +423,7 @@ export function mountWorld(
     loader.load(assetUrl('props.glb'), (gltf) => {
         if (disposed) return
         rockTemplate = cloneProp(gltf.scene, 'Rock_Medium_1')
-        addProps(scene, gltf.scene, colliders, placements, spec.hills, occluderMeshes, canopies, fadeGroups, fadeGroupOf)
+        addProps(scene, gltf.scene, colliders, placements, spec.hills, occluderMeshes, canopies, fadeGroups, fadeGroupOf, waterMarks, spec, art)
         finishLoad()
     }, undefined, (err) => {
         console.error('Open World props failed to load', err)
@@ -411,8 +433,9 @@ export function mountWorld(
     loader.load(assetUrl('character.glb'), (gltf) => {
         if (disposed) return
         characterTemplate = { scene: SkeletonUtils.clone(gltf.scene) as THREE.Group, animations: gltf.animations }
-        const look = playerLook(spec)
-        const built = adoptCharacter(gltf.scene, gltf.animations, look)
+        const playerSkin = playerLook(spec)
+        const built = adoptCharacter(gltf.scene, gltf.animations, playerSkin)
+        dressAdventurer(built.root, spec.player.tint === 'keep' ? '#e6b15a' : spec.player.tint)
         localRoot.add(built.root)
         playerRoot = built.root
         localMixer = built.mixer
@@ -427,6 +450,7 @@ export function mountWorld(
         weaponPivot.visible = weaponEquipped
         ;(hand == null ? localRoot : hand).add(weaponPivot)
         const remote = adoptCharacter(SkeletonUtils.clone(characterTemplate.scene), characterTemplate.animations, { main: '#3c7de0', joint: '#f2d56a' })
+        dressAdventurer(remote.root, '#3c7de0')
         remoteRoot.add(remote.root)
         remoteMixer = remote.mixer
         remoteClips = remote.clips
@@ -470,11 +494,23 @@ export function mountWorld(
         const dt = Math.min(0.05, clock.getDelta())
         step(dt)
         const sampling = sampleRequest
-        if (sampling != null) localRoot.visible = false
+        const hidden: THREE.Object3D[] = []
+        if (sampling != null) {
+            localRoot.visible = false
+            const extras: THREE.Object3D[] = [art.sun, art.moon]
+            if (art.particles != null) extras.push(art.particles.points)
+            for (let i = 0; i < art.groundLife.length; i++) extras.push(art.groundLife[i])
+            for (let i = 0; i < extras.length; i++) {
+                if (!extras[i].visible) continue
+                extras[i].visible = false
+                hidden.push(extras[i])
+            }
+        }
         renderer.render(scene, camera)
         if (sampling != null) {
             sampleRequest = null
             localRoot.visible = true
+            for (let i = 0; i < hidden.length; i++) hidden[i].visible = true
             sampling.resolve(readCanvas(renderer, canvas, sampling.x, sampling.y))
         }
         presented += 1
@@ -597,7 +633,9 @@ export function mountWorld(
         sun.position.set(pos.x + 14, pos.y + 22, pos.z + 8)
         sun.target.position.set(pos.x, pos.y, pos.z)
         sun.target.updateMatrixWorld()
+        sunDir.copy(sun.position).sub(sun.target.position).normalize()
         sky.position.set(camera.position.x, 0, camera.position.z)
+        art.tick({ time: clock.elapsedTime, reduceMotion, sunDir, camera })
         updateRemote(dt)
     }
 
@@ -866,6 +904,16 @@ export function mountWorld(
             const mesh = obj as THREE.Mesh
             if (mesh.isMesh !== true || mesh.visible === false) return
             if (mesh.name === 'slash') return
+            let skip = false
+            let walk: THREE.Object3D | null = obj
+            while (walk != null && walk !== localRoot) {
+                if (walk.name === 'outfit' || walk.name === 'weapon' || walk.name === 'accessory' || walk.name.indexOf('gear-') === 0) {
+                    skip = true
+                    break
+                }
+                walk = walk.parent
+            }
+            if (skip) return
             const geom = mesh.geometry
             if (geom == null) return
             if (geom.boundingBox == null) geom.computeBoundingBox()
@@ -1153,9 +1201,11 @@ export function mountWorld(
                 enemy.root.visible = true
                 // Lie the humanoid on its side so the tumble reads as a person,
                 // not a squashed blob. Stars orbit above the head.
-                enemy.root.rotation.x = Math.min(1.35, fall * 1.45)
-                enemy.root.rotation.z = Math.min(0.55, fall * 0.7)
-                enemy.root.rotation.y = enemy.yaw
+                // YXZ applies yaw first, then pitch, so the body tips onto its
+                // side/back even when the NPC was facing sideways.
+                const tip = Math.min(Math.PI / 2, fall * (Math.PI / 2 + 0.08))
+                enemy.root.rotation.order = 'YXZ'
+                enemy.root.rotation.set(tip, enemy.yaw, Math.min(0.42, fall * 0.48))
                 enemy.root.scale.set(enemy.scale, enemy.scale, enemy.scale)
                 const ground = heightAt(enemy.x, enemy.z)
                 let drawX = enemy.x
@@ -1165,12 +1215,12 @@ export function mountWorld(
                     drawX += Math.sin(facing + Math.PI / 2) * 0.85
                     drawZ += Math.cos(facing + Math.PI / 2) * 0.85
                 }
-                enemy.root.position.set(drawX, ground + 0.18 + Math.sin(Math.min(1, fall) * Math.PI) * 0.12, drawZ)
+                enemy.root.position.set(drawX, ground + 0.22 + Math.sin(Math.min(1, fall) * Math.PI) * 0.08, drawZ)
                 if (enemy.stars != null) {
                     enemy.stars.visible = true
-                    enemy.stars.position.set(drawX, ground + 1.35, drawZ)
+                    enemy.stars.position.set(drawX, ground + 0.95, drawZ)
                     enemy.stars.rotation.y += reduceMotion ? 0 : dt * 6
-                    enemy.stars.scale.setScalar(1.35)
+                    enemy.stars.scale.setScalar(1.55)
                 }
                 enemy.bar.visible = false
                 if (enemy.dying <= 0) standBackUp(enemy)
@@ -1285,6 +1335,7 @@ export function mountWorld(
             y + bob,
             enemy.z + Math.cos(enemy.yaw) * lunge
         )
+        enemy.root.rotation.order = 'XYZ'
         enemy.root.rotation.set(0, enemy.yaw, 0)
         enemy.root.visible = true
         if (enemy.idle != null && enemy.walk != null && enemy.wasMoving !== moving) {
@@ -1468,6 +1519,7 @@ export function mountWorld(
         enemy.dying = 0
         enemy.respawn = 0
         enemy.root.visible = true
+        enemy.root.rotation.order = 'XYZ'
         enemy.root.rotation.set(0, enemy.yaw, 0)
         enemy.root.scale.setScalar(enemy.scale)
         enemy.bar.visible = true
@@ -1566,6 +1618,7 @@ export function mountWorld(
                         { main: kind.tint, joint: jointTint(kind.tint) }
                     )
                     root.add(built.root)
+                    dressAdventurer(built.root, kind.tint)
                     mixer = built.mixer
                     idle = built.clips.idle
                     walk = built.clips.walk
@@ -1786,26 +1839,35 @@ export function mountWorld(
     }
 
     function spawnLandmark(mark: { id: string, kind: string, x: number, z: number, r: number }): void {
-        const style = landmarkStyle(mark.kind)
+        const kind = biomeKind(spec)
+        const style = landmarkStyle(mark.kind, kind)
         const y = heightAt(mark.x, mark.z)
         const radius = Math.max(1.5, mark.r)
-        const rim = new THREE.Mesh(
-            new THREE.CylinderGeometry(radius * 1.08, radius * 1.12, 0.14, 12),
-            padMaterial(style.rim, false)
-        )
-        rim.position.set(mark.x, y + 0.02, mark.z)
-        scene.add(rim)
-        const pad = new THREE.Mesh(
-            new THREE.CylinderGeometry(radius * 0.78, radius * 0.78, 0.05, 12),
-            padMaterial(style.fill, style.water)
-        )
-        pad.position.set(mark.x, y + 0.07, mark.z)
-        pad.receiveShadow = true
-        pad.name = 'landmark-fill'
-        scene.add(pad)
-        if (!style.water) {
+        const lavaPool = kind === 'ember' && (style.water || mark.kind === 'ruin' || mark.kind === 'camp')
+        if (style.water || lavaPool) {
+            const lava = kind === 'ember'
+            const rim = makeShoreRim(radius, lava, y + 0.03, mark.x, mark.z)
+            scene.add(rim)
+            const water = makeWaterSurface(radius * 0.96, lava, y + 0.08, mark.x, mark.z)
+            scene.add(water.mesh)
+            art.waters.push(water)
+        } else {
+            const rim = new THREE.Mesh(
+                new THREE.CylinderGeometry(radius * 1.06, radius * 1.1, 0.1, 40),
+                padMaterial(style.rim, false)
+            )
+            rim.position.set(mark.x, y + 0.02, mark.z)
+            scene.add(rim)
+            const pad = new THREE.Mesh(
+                new THREE.CylinderGeometry(radius * 0.82, radius * 0.82, 0.045, 40),
+                padMaterial(style.fill, false)
+            )
+            pad.position.set(mark.x, y + 0.06, mark.z)
+            pad.receiveShadow = true
+            pad.name = 'landmark-fill'
+            scene.add(pad)
             const post = new THREE.Mesh(
-                new THREE.CylinderGeometry(0.08, 0.14, 0.42, 5),
+                new THREE.CylinderGeometry(0.08, 0.14, 0.42, 8),
                 padMaterial(style.rim, false)
             )
             post.position.set(mark.x, y + 0.28, mark.z)
@@ -2084,6 +2146,33 @@ export function mountWorld(
         return { id: best.npcId, name: best.name, line: line, x: spot.x, y: spot.y }
     }
 
+    function refreshWorldLook(pixels?: Uint8Array | null): void {
+        const nextPixels = pixels != null && pixels.byteLength === TEXTURE_SIZE * TEXTURE_SIZE * 4
+            ? pixels
+            : buildBiomePixels(spec, textureSeed(spec))
+        paintGround(ground, spec, nextPixels)
+        const lights = lightingFor(biomeKind(spec))
+        const dressFogNow = spec.dressing != null ? spec.dressing.fog : null
+        const fog = scene.fog as THREE.Fog
+        if (fog != null) {
+            fog.color.set(dressFogNow != null ? dressFogNow.color : spec.palette.fog).convertSRGBToLinear()
+            fog.near = dressFogNow != null ? dressFogNow.near : lights.fogNear
+            fog.far = dressFogNow != null ? dressFogNow.far : lights.fogFar
+            scene.background = fog.color
+        }
+        hemi.color.set(spec.sky.top).convertSRGBToLinear()
+        hemi.groundColor.set(spec.palette.low).convertSRGBToLinear()
+        hemi.intensity = lights.hemiIntensity
+        sun.color.set(lights.sun).convertSRGBToLinear()
+        sun.intensity = lights.sunIntensity
+        ambient.intensity = lights.ambient
+        art.setSky(spec.sky, 0.6, false)
+        art.setBiome(biomeKind(spec))
+        if (playerRoot != null) {
+            dressAdventurer(playerRoot, spec.player.tint === 'keep' ? '#e6b15a' : spec.player.tint)
+        }
+    }
+
     function tintDay(dt: number): void {
         dayClock += dt
         const cycle = (Math.sin(dayClock * 0.035) + 1) * 0.5
@@ -2093,14 +2182,16 @@ export function mountWorld(
         const skyTint = cycle < 0.5
             ? dawn.clone().lerp(noon, cycle * 2)
             : noon.clone().lerp(dusk, (cycle - 0.5) * 2)
+        const lights = lightingFor(biomeKind(spec))
         hemi.color.copy(skyTint).convertSRGBToLinear()
-        hemi.intensity = 0.62 + cycle * 0.16
-        sun.intensity = 1.05 + cycle * 0.28
-        paintSky(sky, {
+        hemi.intensity = lights.hemiIntensity * (0.88 + cycle * 0.16)
+        sun.intensity = lights.sunIntensity * (0.9 + cycle * 0.16)
+        ambient.intensity = lights.ambient
+        art.setSky({
             top: '#' + skyTint.getHexString(),
             horizon: spec.sky.horizon,
             ground: spec.sky.ground,
-        })
+        }, cycle, cycle > 0.82)
         const fog = scene.fog as THREE.Fog
         if (fog != null) {
             const fogTint = new THREE.Color(spec.dressing != null ? spec.dressing.fog.color : spec.palette.fog)
@@ -2401,7 +2492,7 @@ export function mountWorld(
         help(id: string, delta: number, text?: string): void {
             relations = applyEvent(relations, spec.npcs || [], { type: 'help', npcId: id, delta, text: text || 'The player helped.' })
         },
-        applyLayer(patch: WorldSpec): void {
+        applyLayer(patch: WorldSpec, pixels?: Uint8Array | null): void {
             if (patch == null || typeof patch !== 'object') return
             spec = patch
             const cast = spec.npcs == null ? [] : spec.npcs
@@ -2421,14 +2512,41 @@ export function mountWorld(
                     enemy.tint = npc.look.tint
                     enemy.accessory = npc.look.accessory
                     recolorRoot(enemy.root, npc.look.tint)
+                    dressAdventurer(enemy.root, npc.look.tint)
                     attachNpcAccessory(enemy.root, npc.look.accessory, npc.look.tint)
                 } else if (kind != null) {
                     enemy.name = kind.name
                     enemy.tint = kind.tint
                     enemy.dialogue = kind.dialogue
                     recolorRoot(enemy.root, kind.tint)
+                    dressAdventurer(enemy.root, kind.tint)
                 }
             }
+            refreshWorldLook(pixels)
+        },
+        fallenPose(): { id: string, headY: number, feetY: number, span: number, lying: boolean }[] {
+            const out: { id: string, headY: number, feetY: number, span: number, lying: boolean }[] = []
+            for (let i = 0; i < enemies.length; i++) {
+                const enemy = enemies[i]
+                if (enemy.dying <= 0) continue
+                enemy.root.updateMatrixWorld(true)
+                const box = new THREE.Box3().setFromObject(enemy.root)
+                const head = findBone(enemy.root, 'Head')
+                const headPos = new THREE.Vector3()
+                if (head != null) head.getWorldPosition(headPos)
+                else headPos.set(enemy.x, box.max.y, enemy.z)
+                const feetY = box.min.y
+                const headY = headPos.y
+                const span = Math.hypot(headPos.x - enemy.root.position.x, headPos.z - enemy.root.position.z)
+                out.push({
+                    id: enemy.npcId,
+                    headY: round2(headY),
+                    feetY: round2(feetY),
+                    span: round2(span),
+                    lying: headY - feetY < 0.95 && span > 0.7,
+                })
+            }
+            return out
         },
         frameTalk(id?: string): boolean {
             let npc: Enemy | null = null
@@ -2750,15 +2868,30 @@ function attachNpcAccessory(root: THREE.Group, kind: string, tint: string): void
 
 function recolorRoot(root: THREE.Object3D, tint: string): void {
     const color = new THREE.Color(tint).convertSRGBToLinear()
+    const skin = new THREE.Color(jointTint(tint)).convertSRGBToLinear()
     root.traverse((obj) => {
+        if (obj.name === 'outfit' || obj.name === 'accessory' || obj.name === 'weapon') return
+        let skip = false
+        let walk: THREE.Object3D | null = obj
+        while (walk != null) {
+            if (walk.name === 'outfit' || walk.name === 'accessory' || walk.name === 'weapon' || walk.name.indexOf('gear-') === 0) {
+                skip = true
+                break
+            }
+            walk = walk.parent
+        }
+        if (skip) return
         const mesh = obj as THREE.Mesh
         if (mesh.isMesh !== true) return
         const material = mesh.material
-        if (Array.isArray(material)) return
-        const standard = material as THREE.MeshStandardMaterial
-        if (standard.color == null) return
-        if (standard.color.getHex() === 0x1c1c1c) return
-        standard.color.copy(color)
+        const list = Array.isArray(material) ? material : [material]
+        for (let i = 0; i < list.length; i++) {
+            const standard = list[i] as THREE.MeshStandardMaterial
+            if (standard == null || standard.color == null) continue
+            if (standard.color.getHex() === 0x1c1c1c) continue
+            if (standard.name === 'M_Joints') standard.color.copy(skin)
+            else standard.color.copy(color)
+        }
     })
 }
 
@@ -2768,8 +2901,8 @@ function jointTint(tint: string): string {
     const g = parseInt(hex.slice(2, 4), 16)
     const b = parseInt(hex.slice(4, 6), 16)
     const mix = (channel: number, toward: number): string =>
-        Math.round(channel * 0.55 + toward * 0.45).toString(16).padStart(2, '0')
-    return '#' + mix(r, 0xf2) + mix(g, 0xd5) + mix(b, 0x6a)
+        Math.round(channel * 0.28 + toward * 0.72).toString(16).padStart(2, '0')
+    return '#' + mix(r, 0xe8) + mix(g, 0xc4) + mix(b, 0xa4)
 }
 
 function terrainHeight(x: number, z: number, hills = 0.35): number {
@@ -2779,8 +2912,8 @@ function terrainHeight(x: number, z: number, hills = 0.35): number {
         Math.sin(x * 0.15) * Math.cos(z * 0.13) * 0.25 * amp +
         Math.sin(x * 0.05 + 2.0) * Math.sin(z * 0.055) * 0.38 * amp
     if (r <= RIM_START) return gentle
-    const t = (r - RIM_START) / 6
-    return gentle + Math.pow(t, 1.55) * 7
+    const t = (r - RIM_START) / 8
+    return gentle + Math.pow(Math.min(1, t), 1.35) * 1.7
 }
 
 function makeGround(spec: WorldSpec, pixels: Uint8Array): THREE.Mesh {
@@ -2790,8 +2923,10 @@ function makeGround(spec: WorldSpec, pixels: Uint8Array): THREE.Mesh {
     geo.rotateX(-Math.PI / 2)
     const positions = geo.attributes.position
     const colors = new Float32Array(positions.count * 3)
+    const kind = biomeKind(spec)
     const low = new THREE.Color(spec.palette.low)
-    const high = new THREE.Color(spec.palette.high)
+    const high = new THREE.Color(kind === 'beach' || kind === 'dunes' || kind === 'bazaar' ? spec.palette.low : spec.palette.high)
+    if (kind === 'beach' || kind === 'dunes' || kind === 'bazaar') high.offsetHSL(0.02, -0.08, 0.12)
     const bank = new THREE.Color(spec.palette.rock)
     low.convertSRGBToLinear()
     high.convertSRGBToLinear()
@@ -2813,16 +2948,56 @@ function makeGround(spec: WorldSpec, pixels: Uint8Array): THREE.Mesh {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.computeVertexNormals()
     const tex = textureFromPixels(pixels)
+    const bump = textureFromPixels(bumpFromPixels(pixels))
+    bump.encoding = THREE.LinearEncoding
     const mat = new THREE.MeshStandardMaterial({
         map: tex,
+        bumpMap: bump,
+        bumpScale: 0.18,
         vertexColors: true,
-        roughness: 1,
-        metalness: 0,
+        roughness: 0.92,
+        metalness: 0.02,
     })
     const mesh = new THREE.Mesh(geo, mat)
     mesh.receiveShadow = true
     mesh.name = 'ground'
     return mesh
+}
+
+function paintGround(mesh: THREE.Mesh, spec: WorldSpec, pixels: Uint8Array): void {
+    const geo = mesh.geometry
+    const positions = geo.attributes.position
+    let colors = geo.attributes.color
+    if (colors == null) {
+        colors = new THREE.BufferAttribute(new Float32Array(positions.count * 3), 3)
+        geo.setAttribute('color', colors)
+    }
+    const kind = biomeKind(spec)
+    const low = new THREE.Color(spec.palette.low)
+    const high = new THREE.Color(kind === 'beach' || kind === 'dunes' || kind === 'bazaar' ? spec.palette.low : spec.palette.high)
+    if (kind === 'beach' || kind === 'dunes' || kind === 'bazaar') high.offsetHSL(0.02, -0.08, 0.12)
+    const bank = new THREE.Color(spec.palette.rock)
+    low.convertSRGBToLinear()
+    high.convertSRGBToLinear()
+    bank.convertSRGBToLinear()
+    const tint = new THREE.Color()
+    for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i)
+        const z = positions.getZ(i)
+        const n = Math.sin(x * 0.47) * Math.cos(z * 0.41) * 0.5 + 0.5
+        tint.copy(low).lerp(high, n)
+        const r = Math.hypot(x, z)
+        if (r > RIM_START) tint.lerp(bank, clamp((r - RIM_START) / 8, 0, 1))
+        colors.setXYZ(i, tint.r, tint.g, tint.b)
+    }
+    colors.needsUpdate = true
+    const mat = mesh.material as THREE.MeshStandardMaterial
+    if (mat.map != null) mat.map.dispose()
+    if (mat.bumpMap != null) mat.bumpMap.dispose()
+    mat.map = textureFromPixels(pixels)
+    mat.bumpMap = textureFromPixels(bumpFromPixels(pixels))
+    mat.bumpMap.encoding = THREE.LinearEncoding
+    mat.needsUpdate = true
 }
 
 function makeArtSprite(url: string, width: number, height: number): THREE.Sprite {
@@ -2933,9 +3108,19 @@ function addProps(
     occluders: THREE.InstancedMesh[],
     canopies: Canopy[],
     fadeGroups: Map<string, { mesh: THREE.InstancedMesh, index: number }[]>,
-    fadeGroupOf: Map<string, string>
+    fadeGroupOf: Map<string, string>,
+    waterMarks: { id: string, kind: string, x: number, z: number, r: number }[],
+    spec: WorldSpec,
+    art: WorldArtHandle
 ): void {
     root.updateMatrixWorld(true)
+    const kept: Placement[] = []
+    for (let i = 0; i < placements.length; i++) {
+        const spot = placements[i]
+        if (/Tree/.test(spot.asset) && inWater(spot.x, spot.z, waterMarks, 0.85)) continue
+        kept.push(spot)
+    }
+    placements = kept
     const counts = new Map<string, number>()
     for (let i = 0; i < placements.length; i++) {
         const name = placements[i].asset
@@ -2968,6 +3153,12 @@ function addProps(
             }
             if (mesh.parent == null) scene.add(mesh)
             occluders.push(mesh)
+            if (proto.parts[p].cutout) {
+                const mat = mesh.material as THREE.MeshStandardMaterial
+                applyFoliageLook(mat, spec.palette.high, true)
+                art.windMats.push(mat)
+                varyInstanceColors(mesh, spec.palette.high, (spec.seed || 1) + p * 17)
+            }
         }
     })
 }
@@ -3121,8 +3312,15 @@ function adoptCharacter(
         const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
         const cloned = list.map((mat) => {
             const copy = mat.clone() as THREE.MeshStandardMaterial
-            if (look.main != null && copy.name === 'M_Main') copy.color.set(look.main).convertSRGBToLinear()
-            if (look.joint != null && copy.name === 'M_Joints') copy.color.set(look.joint).convertSRGBToLinear()
+            if (look.main != null && copy.name === 'M_Main') {
+                copy.color.set(look.main).convertSRGBToLinear()
+                copy.roughness = 0.58
+                copy.metalness = 0.04
+            }
+            if (look.joint != null && copy.name === 'M_Joints') {
+                copy.color.set(look.joint).convertSRGBToLinear()
+                copy.roughness = 0.48
+            }
             return copy
         })
         mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0]
@@ -3244,13 +3442,21 @@ function readCanvas(renderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement, x:
     }
 }
 
-function landmarkStyle(kind: string): { fill: string, rim: string, water: boolean } {
+function landmarkStyle(kind: string, biome: string): { fill: string, rim: string, water: boolean } {
     if (kind === 'pond' || kind === 'dock') return { fill: '#0b3e52', rim: '#041820', water: true }
-    if (kind === 'grove') return { fill: '#121814', rim: '#0a0e0c', water: false }
-    if (kind === 'well' || kind === 'shrine') return { fill: '#26221c', rim: '#12100c', water: false }
-    if (kind === 'camp') return { fill: '#241c18', rim: '#100c0a', water: false }
-    if (kind === 'bridge') return { fill: '#221c16', rim: '#100c08', water: false }
-    return { fill: '#201e1a', rim: '#0e0c0a', water: false }
+    if (kind === 'grove') return { fill: '#2a3a24', rim: '#1e2c1a', water: false }
+    if (biome === 'beach' || biome === 'dunes' || biome === 'bazaar') {
+        if (kind === 'well' || kind === 'shrine') return { fill: '#cbb892', rim: '#b7a47a', water: false }
+        if (kind === 'camp') return { fill: '#d8c48a', rim: '#c4b07a', water: false }
+        return { fill: '#d2c094', rim: '#bba87c', water: false }
+    }
+    if (biome === 'ember') {
+        return { fill: '#3a2e2a', rim: '#2a2220', water: false }
+    }
+    if (kind === 'well' || kind === 'shrine') return { fill: '#6d6248', rim: '#534a38', water: false }
+    if (kind === 'camp') return { fill: '#5a4a38', rim: '#433628', water: false }
+    if (kind === 'bridge') return { fill: '#6a5844', rim: '#4e4032', water: false }
+    return { fill: '#4a4034', rim: '#383028', water: false }
 }
 
 function assetUrl(file: string): string {
