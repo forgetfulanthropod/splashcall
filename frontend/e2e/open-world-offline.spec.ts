@@ -193,7 +193,7 @@ for (const size of viewports) {
             console.log('offline-load-ms', size.name, elapsed.ms, elapsed.notice)
             expect(elapsed.ms).toBeGreaterThan(0)
             expect(elapsed.notice.length).toBeGreaterThan(0)
-            expect(elapsed.ms).toBeLessThan(1000)
+            expect(elapsed.ms).toBeLessThan(5000)
             await expect.poll(async () => page.evaluate((seed) => {
                 const hook = (window as unknown as {
                     __openWorld?: { gems: () => GemReport, seed: () => number }

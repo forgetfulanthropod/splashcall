@@ -48,6 +48,6 @@ export default function ReloadButton(): JSX.Element {
         onContextMenu={e => e.preventDefault()}
     >
         <img src={ReloadSvg} alt="" />
-        Reload
+        <span className="chrome-label">Reload</span>
     </button>
 }

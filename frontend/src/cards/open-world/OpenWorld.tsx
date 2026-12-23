@@ -116,6 +116,7 @@ export default function OpenWorld(): JSX.Element {
     const lastPointer = useRef({ x: 0, y: 0 })
     const [ready, setReady] = useState(false)
     const [hint, setHint] = useState(false)
+    const [dockOpen, setDockOpen] = useState(false)
     const [hpHold, setHpHold] = useState(false)
     const [noteFlash, setNoteFlash] = useState(false)
     const [session, setSession] = useState<Session>(() => ({
@@ -180,6 +181,7 @@ export default function OpenWorld(): JSX.Element {
     const [idea, setIdea] = useState('')
     const [imagining, setImagining] = useState(false)
     const talkPrefetch = useRef<{ [id: string]: string[] }>({})
+    const barkHoldUntil = useRef(0)
     const offlineNoticeShown = useRef(false)
     const aiLive = useRef(false)
     const [error, setError] = useState<string | null>(null)
@@ -570,10 +572,13 @@ export default function OpenWorld(): JSX.Element {
 
     useEffect(() => {
         if (!ready) return undefined
+        barkHoldUntil.current = 0
+        setBark(null)
         const timer = window.setInterval(() => {
             setPlates(worldRef.current == null ? [] : worldRef.current.nameplates())
+            if (barkHoldUntil.current === 0) barkHoldUntil.current = Date.now() + 2500
             const nextBark = dialogueRef.current != null || worldRef.current == null ? null : worldRef.current.bark()
-            setBark(nextBark)
+            setBark(Date.now() < barkHoldUntil.current ? null : nextBark)
         }, 100)
         return () => window.clearInterval(timer)
     }, [ready, session.revision])
@@ -769,11 +774,15 @@ export default function OpenWorld(): JSX.Element {
             cluster.style.bottom = touch
                 ? `calc(${PHONE_CHROME_BOTTOM}px + env(safe-area-inset-bottom))`
                 : ''
+            cluster.style.left = touch ? '12px' : ''
         }
         return () => {
             document.body.classList.remove('open-world-card')
             const node = document.querySelector<HTMLElement>('.chrome-cluster')
-            if (node != null) node.style.bottom = ''
+            if (node != null) {
+                node.style.bottom = ''
+                node.style.left = ''
+            }
         }
     }, [touch])
 
@@ -1475,7 +1484,7 @@ export default function OpenWorld(): JSX.Element {
             ))}
             {bark != null && dialogue == null && !worldOpen && <BarkBubble
                 data-ambient-bark={bark.id}
-                style={{ left: bark.x, top: Math.max(100, bark.y) }}
+                style={{ left: bark.x, top: Math.max(100, bark.y + 44) }}
             >
                 {bark.line}
             </BarkBubble>}
@@ -1579,17 +1588,17 @@ export default function OpenWorld(): JSX.Element {
         </DialoguePanel>}
         {!touch && hint && dialogue == null && <Hint data-game-ui data-game-hint>WASD move · Shift run · Space jump · F attack · E interact · I bag</Hint>}
         {touch && <Joystick input={inputRef.current} />}
-        <ActionStack $touch={touch} data-control="actions" data-game-ui>
+        <ActionStack $touch={touch} $spread={touch || dockOpen || field.nearby !== ''} data-control="actions" data-game-ui>
             {touch ? <>
                 <RoundButton label="Attack" control="attack" icon="attack" dim={dialogue != null} onPress={requestAttack} />
                 <RoundButton label={interactLabel} control="interact" icon="talk" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
                 <JumpButton input={inputRef.current} />
             </> : <>
-                <DockBtn label="Attack" hint="F" control="attack" dim={dialogue != null} onPress={requestAttack} />
-                <DockBtn label={interactLabel} hint="E" control="interact" hidden={!showTalkButton && field.nearby === ''} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
-                <DockBtn label="Bag" hint="B" control="bag-dock" onPress={() => setBagOpen(open => !open)} />
-                <DockBtn label="Quests" hint="Q" control="quests-desktop" onPress={() => { setJournalOpen(true); setJournalTab('quests') }} />
-                <DockBtn label="Help" hint="?" control="help" title="WASD · E · F" onPress={() => setHint(true)} />
+                <DockBtn label="Help" hint="?" control="help" title="WASD · E · F" onPress={() => { setDockOpen(open => !open); setHint(true) }} />
+                <DockBtn label="Attack" hint="F" control="attack" dim={dialogue != null} hidden={!dockOpen} onPress={requestAttack} />
+                <DockBtn label={interactLabel} hint="E" control="interact" hidden={(!showTalkButton && field.nearby === '') || (!dockOpen && field.nearby === '')} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
+                <DockBtn label="Bag" hint="B" control="bag-dock" hidden={!dockOpen} onPress={() => setBagOpen(open => !open)} />
+                <DockBtn label="Quests" hint="Q" control="quests-desktop" hidden={!dockOpen} onPress={() => { setJournalOpen(true); setJournalTab('quests') }} />
             </>}
         </ActionStack>
     </Root>
@@ -1867,7 +1876,7 @@ function QuestTracker({
         onPointerDown={stopHud}
         onClick={onOpen}
         title={quest.title}
-        style={{ left: rect.left, top: rect.top, width: rect.width, height: TRACKER_HEIGHT }}
+        style={{ left: rect.left, top: rect.top, maxWidth: rect.width }}
     >
         <TrackerTitle>{whisper}</TrackerTitle>
         {line != null && <HiddenNote data-quest-progress={line.progress}>{line.progress}</HiddenNote>}
@@ -2001,7 +2010,7 @@ function Joystick({ input }: { input: WorldInput }): JSX.Element {
     const baseRef = useRef<HTMLDivElement>(null)
     const knobRef = useRef<HTMLDivElement>(null)
     const pointerId = useRef<number>(null)
-    const max = 30
+    const max = 26
 
     function place(event: React.PointerEvent): void {
         const rect = baseRef.current?.getBoundingClientRect()
@@ -2548,7 +2557,7 @@ const Hud = styled.div`
 
 const TopStrip = styled.div`
     position: absolute;
-    top: 56px;
+    top: 52px;
     left: 8px;
     right: 8px;
     height: ${TOP_STRIP}px;
@@ -2981,10 +2990,10 @@ const BarkBubble = styled.div`
     z-index: 4;
     transform: translate(-50%, -120%);
     box-sizing: border-box;
-    min-width: 110px;
-    max-width: 220px;
-    padding: 4px 9px;
-    border-radius: 14px;
+    min-width: 96px;
+    max-width: 188px;
+    padding: 3px 8px;
+    border-radius: 12px;
     background: rgba(255, 251, 242, 0.90);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
@@ -2994,7 +3003,7 @@ const BarkBubble = styled.div`
     pointer-events: none;
     box-shadow: 0 6px 16px rgba(20, 40, 24, 0.16);
     @media (max-width: 600px) {
-        max-width: 170px;
+        max-width: 148px;
     }
 `
 
@@ -3008,6 +3017,8 @@ const Stick = styled.div`
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.12);
     border: 1px solid rgba(255, 255, 255, 0.28);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     touch-action: none;
 `
 
@@ -3015,16 +3026,16 @@ const Knob = styled.div`
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 36px;
-    height: 36px;
-    margin-left: -18px;
-    margin-top: -18px;
+    width: 30px;
+    height: 30px;
+    margin-left: -15px;
+    margin-top: -15px;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.55);
     box-shadow: 0 2px 8px rgba(20, 40, 20, 0.22);
 `
 
-const ActionStack = styled.div<{ $touch: boolean }>`
+const ActionStack = styled.div<{ $touch: boolean, $spread: boolean }>`
     position: absolute;
     z-index: 6;
     pointer-events: none;
@@ -3039,7 +3050,8 @@ const ActionStack = styled.div<{ $touch: boolean }>`
         bottom: calc(${DESKTOP_STACK_BOTTOM}px + env(safe-area-inset-bottom));
         display: flex;
         flex-direction: row;
-        gap: 8px;
+        position: absolute;
+        gap: ${p.$spread ? '8px' : '0'};
     `}
 `
 
@@ -3092,10 +3104,13 @@ const Dock = styled.button<{ $hidden: boolean, $dim: boolean }>`
     height: ${DESKTOP_BUTTON}px;
     margin: 0;
     box-sizing: border-box;
-    opacity: ${p => p.$dim ? 0.45 : 1};
-    visibility: ${p => p.$hidden ? 'hidden' : 'visible'};
+    opacity: ${p => p.$hidden ? 0 : p.$dim ? 0.45 : 1};
+    visibility: visible;
     pointer-events: ${p => p.$hidden ? 'none' : 'auto'};
     padding: 0;
+    position: ${p => p.$hidden ? 'absolute' : 'relative'};
+    left: ${p => p.$hidden ? '0' : 'auto'};
+    top: ${p => p.$hidden ? '0' : 'auto'};
     border-radius: 10px;
     border: 1px solid rgba(255, 255, 255, 0.18);
     background: rgba(18, 22, 26, 0.38);
@@ -3181,13 +3196,15 @@ const TrackerBox = styled.button`
     position: absolute;
     z-index: 6;
     box-sizing: border-box;
+    width: fit-content;
+    max-width: min(210px, calc(100% - 124px));
     text-align: left;
-    padding: 0 2px;
-    border-radius: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
     border: 0;
-    background: transparent;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+    background: rgba(15, 20, 24, 0.38);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     color: #f4efe4;
     font: inherit;
     pointer-events: auto;
@@ -3197,12 +3214,13 @@ const TrackerBox = styled.button`
 const TrackerTitle = styled.div`
     font-size: 12px;
     font-weight: 700;
-    line-height: ${TRACKER_HEIGHT}px;
+    line-height: 20px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     pointer-events: auto;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 8px rgba(0, 0, 0, 0.5);
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
 `
 
 const LogSheet = styled.div`

@@ -147,6 +147,10 @@ const BottomLeftButtonWrap = styled.div<{ isDrawerOpen: boolean }>`
   & > * {
     pointer-events: initial;
   }
+  @media (max-width: 760px), (pointer: coarse) {
+    align-items: center;
+    gap: 2px;
+  }
 `
 
 const DrawerWrap = styled.div`
@@ -224,7 +228,7 @@ export default function Controls(): JSX.Element {
           onClick={() => setIsMicMuted(false)}
         >
           <img src={MutedSvg} alt="" />
-          Mic
+          <span className="chrome-label">Mic</span>
         </button> :
         <button
           id="MuteButton"
@@ -235,7 +239,7 @@ export default function Controls(): JSX.Element {
           onClick={() => setIsMicMuted(true)}
         >
           <img src={UnmutedSvg} alt="" />
-          Mic
+          <span className="chrome-label">Mic</span>
         </button>
       }
       <VolumeControl />
