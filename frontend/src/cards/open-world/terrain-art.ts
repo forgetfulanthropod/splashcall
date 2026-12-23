@@ -196,23 +196,49 @@ const FRAG_PAINT = [
     'float owMacro = owFbm(owXz / 22.0);',
     'float owBrush = owFbm(owXz / 3.1 + 8.4);',
     'float owFine = owNoise(owXz / 1.35 + 2.2);',
+    'float owMicro = owFbm(owXz / 0.72 + 4.6);',
     'vec3 owPaint = mix(uLow, uHigh, clamp(owMacro * 0.72 + owBrush * 0.28, 0.0, 1.0));',
     'owPaint = mix(owPaint, mix(uLow, uHigh, owBrush), 0.22);',
+    'owPaint *= mix(0.94, 1.06, owMicro);',
+    'if (uKind < 0.5) {',
+    '  float stroke = 0.5 + 0.5 * sin(owXz.x * 1.7 + owBrush * 4.0 + owXz.y * 0.35);',
+    '  owPaint = mix(owPaint, mix(uLow, uHigh, stroke), 0.12);',
+    '  float path = smoothstep(0.62, 0.86, owFbm(owXz / 6.4 + 1.8));',
+    '  owPaint = mix(owPaint, uDirt, path * 0.28);',
+    '}',
+    'if (uKind > 0.5 && uKind < 1.5) {',
+    '  float ripple = 0.5 + 0.5 * sin(owXz.x * 1.35 + sin(owXz.y * 0.42) * 2.6);',
+    '  owPaint = mix(owPaint, uHigh, ripple * 0.1);',
+    '  float shell = smoothstep(0.82, 0.94, owMicro);',
+    '  owPaint = mix(owPaint, vec3(0.890, 0.800, 0.627), shell * 0.16);',
+    '}',
     'if (uKind > 3.5 && uKind < 4.5) {',
     '  float dune = 0.5 + 0.5 * sin(owXz.x * 0.18 + sin(owXz.y * 0.07) * 2.2);',
     '  owPaint = mix(owPaint, vec3(0.886, 0.659, 0.420), dune * 0.28);',
     '  owPaint = mix(owPaint, vec3(0.941, 0.776, 0.549), owBrush * 0.22);',
+    '  float band = 0.5 + 0.5 * sin(owXz.x * 0.42 + owXz.y * 0.11 + owMacro * 2.0);',
+    '  owPaint = mix(owPaint, vec3(0.941, 0.776, 0.549), band * 0.12);',
     '}',
     'if (uKind > 1.5 && uKind < 2.5) {',
+    '  owPaint = mix(owPaint, vec3(0.267, 0.239, 0.267), 0.42);',
+    '  owPaint = mix(owPaint, vec3(0.227, 0.204, 0.259), (1.0 - owMacro) * 0.28);',
+    '  float plate = owFbm(owXz / 2.4 + 2.2);',
+    '  owPaint *= mix(0.9, 1.08, plate);',
     '  float vein = abs(sin(owXz.x * 0.21 + owMacro * 5.0) * cos(owXz.y * 0.17 - owBrush * 4.0));',
     '  float crack = smoothstep(0.86, 0.97, vein);',
     '  owPaint = mix(owPaint, vec3(0.941, 0.357, 0.141), crack * 0.55);',
     '  owPaint = mix(owPaint, vec3(1.0, 0.886, 0.439), crack * crack * 0.35);',
+    '  float ash = smoothstep(0.58, 0.82, owFbm(owXz / 5.2 - 1.4));',
+    '  owPaint = mix(owPaint, vec3(0.459, 0.404, 0.380), ash * 0.34);',
     '}',
     'if (uKind > 2.5 && uKind < 3.5) {',
     '  owPaint = mix(owPaint, uSlope, (1.0 - owMacro) * 0.28);',
     '  float ice = smoothstep(0.78, 0.92, owFine);',
     '  owPaint = mix(owPaint, uWet, ice * 0.22);',
+    '  float drift = owFbm(owXz / 1.8 + 6.1);',
+    '  owPaint = mix(owPaint, vec3(0.902, 0.933, 0.957), drift * 0.12);',
+    '  float sparkle = smoothstep(0.9, 0.98, owMicro);',
+    '  owPaint = mix(owPaint, vec3(0.702, 0.796, 0.878), sparkle * 0.18);',
     '}',
     'float owNy = clamp(vOwNormal.y, 0.0, 1.0);',
     'float owCliff = 1.0 - smoothstep(0.42, 0.78, owNy);',
@@ -283,7 +309,7 @@ export function applyTerrainArt(
     marks: TerrainMark[],
     kind: TerrainBiome
 ): void {
-    mat.roughness = 0.88
+    mat.roughness = 0.9
     mat.metalness = 0.02
     mat.vertexColors = true
     const uniforms: TerrainUniforms = {
@@ -327,7 +353,7 @@ export function applyTerrainArt(
         )
         mat.userData.owShader = shader
     }
-    mat.customProgramCacheKey = () => 'ow-terrain-paint-v1'
+    mat.customProgramCacheKey = () => 'ow-terrain-paint-v2'
     mat.needsUpdate = true
 }
 

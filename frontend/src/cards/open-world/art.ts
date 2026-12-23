@@ -489,14 +489,22 @@ export function makeParticles(kind: BiomeKind, seed: number): ParticleField {
 }
 
 function grassGeometry(): THREE.BufferGeometry {
+    const positions: number[] = []
+    for (let i = 0; i < 4; i++) {
+        const yaw = i * 0.9
+        const lean = (i - 1.5) * 0.16
+        const ox = (i - 1.5) * 0.05
+        const oz = (i % 2) * 0.04
+        const tipX = ox + Math.sin(yaw) * 0.08 + lean * 0.12
+        const tipZ = oz + Math.cos(yaw) * 0.08
+        positions.push(
+            ox - 0.03, 0, oz,
+            ox + 0.03, 0, oz,
+            tipX, 0.34, tipZ
+        )
+    }
     const geo = new THREE.BufferGeometry()
-    const positions = new Float32Array([
-        -0.16, 0, 0.02, 0.16, 0, -0.02, 0.02, 0.34, 0.05,
-        -0.12, 0, -0.08, 0.10, 0, 0.12, -0.04, 0.30, -0.02,
-        0.04, 0, -0.14, 0.18, 0, 0.06, 0.08, 0.28, 0.08,
-        -0.18, 0, 0.08, -0.02, 0, 0.16, -0.08, 0.26, 0.10,
-    ])
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
     geo.computeVertexNormals()
     return geo
 }
@@ -511,7 +519,7 @@ export function makeGroundLife(
     const rand = mulberry32((seed ^ 0x9e3779b9) >>> 0)
     const dummy = new THREE.Object3D()
     const out: THREE.Object3D[] = []
-    const grassCount = kind === 'ember' || kind === 'dunes' || kind === 'frost' ? 90 : 280
+    const grassCount = kind === 'frost' ? 24 : kind === 'ember' || kind === 'dunes' ? 80 : 220
     const grassMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.86,
@@ -534,7 +542,7 @@ export function makeGroundLife(
         dummy.scale.set(1.15 + rand() * 0.7, 0.72 + rand() * 0.45, 1.15 + rand() * 0.7)
         dummy.updateMatrix()
         grass.setMatrixAt(placed, dummy.matrix)
-        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#e2a86b' : kind === 'ember' ? '#b66e3e' : kind === 'frost' ? '#e6eef4' : spec.palette.high)
+        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#c89b62' : kind === 'ember' ? '#b66e3e' : kind === 'frost' ? '#d9e6f0' : spec.palette.high)
         tint.offsetHSL((rand() - 0.5) * 0.08, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.1)
         tint.convertSRGBToLinear()
         grass.setColorAt(placed, tint)
@@ -549,7 +557,8 @@ export function makeGroundLife(
     out.push(grass)
 
     const flowerCount = kind === 'meadow' || kind === 'village' ? 70 : kind === 'beach' ? 36 : 18
-    const flowerGeo = new THREE.SphereGeometry(0.07, 6, 5)
+    const flowerGeo = new THREE.SphereGeometry(0.055, 6, 5)
+    flowerGeo.translate(0, 0.16, 0)
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 })
     const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount)
     flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)

@@ -1,0 +1,188 @@
+import * as THREE from 'three'
+import { BiomeKind } from './art'
+import { mulberry32 } from './rng'
+
+export type HeightAt = (x: number, z: number) => number
+
+export type WildlifeHandle = {
+    root: THREE.Group
+    tick: (time: number, reduceMotion: boolean) => void
+}
+
+function lin(hex: string): THREE.Color {
+    return new THREE.Color(hex).convertSRGBToLinear()
+}
+
+function birdGeometry(): THREE.BufferGeometry {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([
+        0, 0, 0.18, -0.28, 0.02, -0.04, 0, 0.01, -0.12,
+        0, 0, 0.18, 0, 0.01, -0.12, 0.28, 0.02, -0.04,
+        0, 0, 0.18, 0, -0.02, -0.16, 0, 0.03, -0.02,
+    ], 3))
+    geo.computeVertexNormals()
+    return geo
+}
+
+function ribbonGeometry(): THREE.BufferGeometry {
+    const geo = new THREE.PlaneGeometry(1.8, 0.08, 6, 1)
+    return geo
+}
+
+export function spawnWildlife(
+    scene: THREE.Scene,
+    biome: BiomeKind,
+    seed: number,
+    heightAt: HeightAt
+): WildlifeHandle {
+    const root = new THREE.Group()
+    root.name = 'wildlife'
+    const rand = mulberry32((seed || 1) >>> 0)
+    const dummy = new THREE.Object3D()
+
+    const birdCount = 9
+    const birdMat = new THREE.MeshStandardMaterial({
+        color: lin(biome === 'beach' ? '#f2ede2' : biome === 'ember' ? '#3a3238' : '#3a4558'),
+        roughness: 0.82,
+        side: THREE.DoubleSide,
+    })
+    const birds = new THREE.InstancedMesh(birdGeometry(), birdMat, birdCount)
+    birds.frustumCulled = false
+    birds.name = 'wildlife-birds'
+    const birdPhase = new Float32Array(birdCount)
+    const birdRad = new Float32Array(birdCount)
+    const birdH = new Float32Array(birdCount)
+    for (let i = 0; i < birdCount; i++) {
+        birdPhase[i] = rand() * Math.PI * 2
+        birdRad[i] = 14 + rand() * 10
+        birdH[i] = 9 + rand() * 4
+    }
+    root.add(birds)
+
+    let flies: THREE.InstancedMesh | null = null
+    const flyPhase: number[] = []
+    if (biome === 'meadow' || biome === 'village') {
+        const flyCount = 12
+        const flyMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.7,
+            side: THREE.DoubleSide,
+        })
+        flies = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.16, 0.1), flyMat, flyCount)
+        flies.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flyCount * 3), 3)
+        const colors = ['#f2d56a', '#f27cbf', '#f7f4ee', '#f08a2c']
+        for (let i = 0; i < flyCount; i++) {
+            flyPhase.push(rand() * Math.PI * 2)
+            const tint = new THREE.Color(colors[i % colors.length]).convertSRGBToLinear()
+            flies.setColorAt(i, tint)
+        }
+        if (flies.instanceColor != null) flies.instanceColor.needsUpdate = true
+        flies.frustumCulled = false
+        flies.name = 'wildlife-flies'
+        root.add(flies)
+    }
+
+    const ribbonCount = 7
+    const ribbonMat = new THREE.MeshBasicMaterial({
+        color: lin('#f0d48a'),
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+    })
+    const ribbons = new THREE.InstancedMesh(ribbonGeometry(), ribbonMat, ribbonCount)
+    ribbons.frustumCulled = false
+    ribbons.name = 'wildlife-ribbons'
+    const ribPhase = new Float32Array(ribbonCount)
+    for (let i = 0; i < ribbonCount; i++) ribPhase[i] = rand() * Math.PI * 2
+    root.add(ribbons)
+
+    scene.add(root)
+
+    return {
+        root,
+        tick(time: number, reduceMotion: boolean): void {
+            const t = reduceMotion ? 0 : time
+            for (let i = 0; i < birdCount; i++) {
+                const ang = birdPhase[i] + t * 0.18
+                const x = Math.cos(ang) * birdRad[i]
+                const z = Math.sin(ang) * birdRad[i]
+                dummy.position.set(x, birdH[i] + Math.sin(t * 0.7 + i) * 0.35, z)
+                dummy.rotation.set(0.1, -ang + Math.PI / 2, Math.sin(t * 8 + i) * 0.25)
+                dummy.scale.setScalar(1)
+                dummy.updateMatrix()
+                birds.setMatrixAt(i, dummy.matrix)
+            }
+            birds.instanceMatrix.needsUpdate = true
+            if (flies != null) {
+                for (let i = 0; i < flies.count; i++) {
+                    const ang = flyPhase[i] + t * 0.6
+                    const x = Math.cos(ang * 1.3) * (4 + (i % 5))
+                    const z = Math.sin(ang) * (3.5 + (i % 4))
+                    dummy.position.set(x, heightAt(x, z) + 0.7 + Math.sin(t * 3 + i) * 0.2, z)
+                    dummy.rotation.set(Math.sin(t * 12 + i) * 0.6, ang, 0)
+                    dummy.scale.setScalar(1)
+                    dummy.updateMatrix()
+                    flies.setMatrixAt(i, dummy.matrix)
+                }
+                flies.instanceMatrix.needsUpdate = true
+            }
+            for (let i = 0; i < ribbonCount; i++) {
+                const drift = (t * 0.35 + ribPhase[i]) % (Math.PI * 2)
+                const x = Math.cos(drift) * 11 - 2
+                const z = Math.sin(drift * 0.8) * 9
+                dummy.position.set(x, heightAt(x, z) + 1.4 + Math.sin(t + i) * 0.2, z)
+                dummy.rotation.set(0.15, drift, 0.05)
+                dummy.scale.set(1, 1, 1)
+                dummy.updateMatrix()
+                ribbons.setMatrixAt(i, dummy.matrix)
+            }
+            ribbons.instanceMatrix.needsUpdate = true
+        },
+    }
+}
+
+export function styleGemMesh(value: number): THREE.Group {
+    const group = new THREE.Group()
+    const radius = value >= 5 ? 0.3 : value >= 3 ? 0.24 : 0.18
+    const crystal = new THREE.Mesh(
+        new THREE.OctahedronGeometry(radius, 0),
+        new THREE.MeshStandardMaterial({
+            color: lin('#5ad4de'),
+            emissive: lin('#2fc6d6'),
+            emissiveIntensity: 0.42,
+            roughness: 0.28,
+            metalness: 0.12,
+        })
+    )
+    crystal.rotation.z = 0.35
+    crystal.castShadow = false
+    crystal.name = 'gem-crystal'
+    const rim = new THREE.Mesh(
+        new THREE.OctahedronGeometry(radius * 1.12, 0),
+        new THREE.MeshBasicMaterial({
+            color: lin('#ffe2a0'),
+            transparent: true,
+            opacity: 0.22,
+            depthWrite: false,
+        })
+    )
+    rim.castShadow = false
+    const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(radius * 1.15, 0.035, 5, 12),
+        new THREE.MeshStandardMaterial({ color: lin('#8c897e'), roughness: 0.9, metalness: 0.04 })
+    )
+    ring.rotation.x = Math.PI / 2
+    ring.position.y = -0.42
+    ring.castShadow = false
+    ring.receiveShadow = true
+    const glint = new THREE.Mesh(
+        new THREE.OctahedronGeometry(radius * 0.38, 0),
+        new THREE.MeshBasicMaterial({ color: '#f4ffff', transparent: true, opacity: 0.72, depthWrite: false })
+    )
+    glint.name = 'gem-glint'
+    glint.position.set(0.08, 0.12, 0.06)
+    group.add(crystal, rim, ring, glint)
+    group.castShadow = false
+    return group
+}
