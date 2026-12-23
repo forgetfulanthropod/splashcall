@@ -7,11 +7,11 @@ const BUTTON = 48
 const DESKTOP_BUTTON = 40
 const STACK_GAP = 8
 
-const DESKTOP_STACK_LEFT = 216
+const DESKTOP_STACK_LEFT = 176
 const DESKTOP_STACK_BOTTOM = 16
 const DESKTOP_DOCK_GAP = 8
 
-const PHONE_BTN = 48
+const PHONE_BTN = 44
 const PHONE_ACTION_LEFT = 118
 const PHONE_ACTION_BOTTOM = 28
 const PHONE_ACTION_GAP = 8
@@ -22,15 +22,17 @@ const PHONE_ROW_HIGH = PHONE_ACTION_BOTTOM
 const PHONE_COL_GAP = PHONE_ACTION_GAP
 const PHONE_ROW_GAP = 0
 
-const PHONE_CHROME_BOTTOM = 188
+const PHONE_CHROME_BOTTOM = 100
 const CHROME_DESKTOP_BOTTOM = 12
 const CHROME_HEIGHT = 44
+const PHONE_CHROME_HEIGHT = 44
 const CHROME_LEFT = 12
 const CHROME_GAP = 8
+const PHONE_CHROME_GAP = 4
 
 const JOYSTICK_LEFT = 16
 const JOYSTICK_BOTTOM = 16
-const JOYSTICK_SIZE = 88
+const JOYSTICK_SIZE = 76
 
 const BAG_GUTTER = 112
 const DESKTOP_BAG_LEFT = 16
@@ -46,7 +48,7 @@ const HINT_MAX = 640
 const HINT_BOTTOM = 22
 
 const TOP_STRIP = 36
-const TRACKER_TOP = 100
+const TRACKER_TOP = 96
 const TRACKER_HEIGHT = 28
 const HP_WIDTH = 96
 const HP_HEIGHT = 6
@@ -81,7 +83,7 @@ function overlaps(a, b) {
 }
 
 function desktopActions() {
-    const ids = ['attack', 'interact', 'bag', 'quests', 'help']
+    const ids = ['help', 'attack', 'interact', 'bag', 'quests']
     return ids.map(function (id, index) {
         return Object.assign({ id: id }, box(
             DESKTOP_STACK_LEFT + index * (DESKTOP_BUTTON + DESKTOP_DOCK_GAP),
@@ -101,12 +103,16 @@ function phoneActions() {
 }
 
 function chromeButtons(touch, widths) {
-    const list = widths == null ? [48, 56, 64] : widths
-    const bottom = touch === true ? PHONE_CHROME_BOTTOM : CHROME_DESKTOP_BOTTOM
+    const compact = touch === true
+    const list = widths == null ? (compact ? [36, 36, 36] : [48, 56, 64]) : widths
+    const bottom = compact ? PHONE_CHROME_BOTTOM : CHROME_DESKTOP_BOTTOM
+    const height = compact ? PHONE_CHROME_HEIGHT : CHROME_HEIGHT
+    const gap = compact ? PHONE_CHROME_GAP : CHROME_GAP
+    const minWidth = compact ? 32 : TOUCH_MIN
     let left = CHROME_LEFT
     return list.map(function (width) {
-        const rect = box(left, bottom, Math.max(TOUCH_MIN, width), CHROME_HEIGHT)
-        left = rect.right + CHROME_GAP
+        const rect = box(left, bottom, Math.max(minWidth, width), height)
+        left = rect.right + gap
         return rect
     })
 }
@@ -135,7 +141,7 @@ function bagRect(viewportWidth, _viewportHeight, touch) {
         bottom: PHONE_BAG_BOTTOM,
         maxHeightVh: PHONE_BAG_MAX_VH,
         fitsContent: true,
-        aboveMic: PHONE_BAG_BOTTOM >= PHONE_CHROME_BOTTOM + CHROME_HEIGHT,
+        aboveMic: PHONE_BAG_BOTTOM >= PHONE_CHROME_BOTTOM + PHONE_CHROME_HEIGHT,
     }
 }
 
@@ -356,6 +362,7 @@ module.exports = {
     PHONE_COL_GAP,
     PHONE_ROW_GAP,
     PHONE_CHROME_BOTTOM,
+    PHONE_CHROME_HEIGHT,
     CHROME_DESKTOP_BOTTOM,
     JOYSTICK_LEFT,
     JOYSTICK_BOTTOM,

@@ -53,18 +53,20 @@ const {
     unionArea,
 } = require('../src/cards/open-world/layout')
 
-const WIDE_CHROME = [44, 64, 72]
+const WIDE_CHROME = [44, 48, 52]
+const PHONE_CHROME = [40, 40, 40]
 
 test('desktop micro-dock sits clear of Mic, Sound, Reload, and Cards', function () {
     const actions = desktopActions()
-    assert.equal(actions[0].id, 'attack')
-    assert.equal(actions[0].left, 216)
+    assert.equal(actions[0].id, 'help')
+    assert.equal(actions[0].left, 176)
     assert.equal(actions[0].bottom, 16)
     assert.equal(actions[0].width, DESKTOP_BUTTON)
-    assert.equal(actions[1].left, 216 + DESKTOP_BUTTON + 8)
-    assert.equal(actions[2].id, 'bag')
-    assert.equal(actions[3].id, 'quests')
-    assert.equal(actions[4].id, 'help')
+    assert.equal(actions[1].left, 176 + DESKTOP_BUTTON + 8)
+    assert.equal(actions[1].id, 'attack')
+    assert.equal(actions[2].id, 'interact')
+    assert.equal(actions[3].id, 'bag')
+    assert.equal(actions[4].id, 'quests')
     assert.equal(anyOverlap(actions, chromeButtons(false, WIDE_CHROME)), false)
     const right = Math.max.apply(null, actions.map(action => action.right))
     assert.ok(right < 1280 - SWITCHER_INSET)
@@ -82,17 +84,17 @@ test('phone action row clears the joystick, chrome, and Cards safe area', functi
     assert.equal(actions[0].left, 118)
     assert.equal(actions[0].bottom, 28)
     const right = Math.max.apply(null, actions.map(action => action.right))
-    assert.equal(right, 278)
+    assert.equal(right, 266)
     for (const width of [390, 412]) {
         assert.ok(right <= width - SWITCHER_INSET)
-        assert.equal(anyOverlap(actions, chromeButtons(true, WIDE_CHROME)), false)
+        assert.equal(anyOverlap(actions, chromeButtons(true, PHONE_CHROME)), false)
         assert.equal(anyOverlap(actions, [joystickRect()]), false)
-        assert.equal(anyOverlap(chromeButtons(true, WIDE_CHROME), [joystickRect()]), false)
+        assert.equal(anyOverlap(chromeButtons(true, PHONE_CHROME), [joystickRect()]), false)
         assert.equal(anyOverlap(actions, [cardsSafeRect(width, 915, true)]), false)
         assert.equal(anyOverlap([joystickRect()], [cardsSafeRect(width, 915, true)]), false)
     }
-    assert.equal(JOYSTICK_SIZE, 88)
-    assert.ok(JOYSTICK_SIZE >= 84 && JOYSTICK_SIZE <= 92)
+    assert.equal(JOYSTICK_SIZE, 76)
+    assert.ok(JOYSTICK_SIZE >= 72 && JOYSTICK_SIZE <= 80)
 })
 
 test('the phone bag stays inside the 112px gutter and above the controls', function () {
@@ -140,8 +142,9 @@ test('collapsed HUD geometry stays slim and under the coverage budget', function
     const phoneIdle = [
         { left: phoneStrip.left, top: phoneStrip.top, right: phoneStrip.right, bottom: phoneStrip.top + phoneStrip.height },
         { left: phoneTracker.left, top: phoneTracker.top, right: phoneTracker.right, bottom: phoneTracker.top + phoneTracker.height },
-        { left: 16, top: 915 - 16 - 88, right: 16 + 88, bottom: 915 - 16 },
-        { left: 118, top: 915 - 28 - 48, right: 278, bottom: 915 - 28 },
+        { left: 16, top: 915 - 16 - 76, right: 16 + 76, bottom: 915 - 16 },
+        { left: 118, top: 915 - 28 - 44, right: 266, bottom: 915 - 28 },
+        { left: 12, top: 915 - 100 - 44, right: 12 + 128, bottom: 915 - 100 },
     ]
     const phonePct = coverageRatio(phoneIdle, 412, 915)
     assert.ok(phonePct <= 0.15, 'phone idle coverage ' + phonePct)
@@ -149,7 +152,7 @@ test('collapsed HUD geometry stays slim and under the coverage budget', function
     const deskIdle = [
         { left: deskStrip.left, top: deskStrip.top, right: deskStrip.right, bottom: deskStrip.top + deskStrip.height },
         { left: deskTracker.left, top: deskTracker.top, right: deskTracker.right, bottom: deskTracker.top + deskTracker.height },
-        { left: 216, top: 800 - 16 - 40, right: 216 + 5 * 40 + 4 * 8, bottom: 800 - 16 },
+        { left: 176, top: 800 - 16 - 40, right: 176 + 40, bottom: 800 - 16 },
     ]
     const deskPct = coverageRatio(deskIdle, 1280, 800)
     assert.ok(deskPct <= 0.10, 'desktop idle coverage ' + deskPct)
@@ -192,7 +195,7 @@ test('dialogueRect clears the gutter, the Mic row, and the action grid', functio
         assert.equal(rect.bottom, 240)
         assert.ok(rect.height >= TOUCH_MIN)
         assert.equal(anyOverlap([rect], phoneActions()), false)
-        assert.equal(anyOverlap([rect], chromeButtons(true, WIDE_CHROME)), false)
+        assert.equal(anyOverlap([rect], chromeButtons(true, PHONE_CHROME)), false)
     }
     const desk = dialogueRect(1280, 800, false)
     assert.ok(desk.width <= 640)
@@ -229,7 +232,7 @@ test('the gear sheet stays above the phone chrome and keeps 44px actions', funct
     assert.ok(sheet.bottom >= 240)
     assert.ok(sheet.right <= 390 - BAG_GUTTER)
     assert.ok(TOUCH_MIN >= 44)
-    assert.equal(anyOverlap([sheet], chromeButtons(true, WIDE_CHROME)), false)
+    assert.equal(anyOverlap([sheet], chromeButtons(true, PHONE_CHROME)), false)
 })
 
 test('coarse touch targets and the disabled imagine button stay readable', function () {

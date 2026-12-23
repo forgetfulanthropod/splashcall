@@ -13,6 +13,7 @@ export const PHONE_ROW_HIGH: number
 export const PHONE_COL_GAP: number
 export const PHONE_ROW_GAP: number
 export const PHONE_CHROME_BOTTOM: number
+export const PHONE_CHROME_HEIGHT: number
 export const BAG_GUTTER: number
 export const DESKTOP_BAG_LEFT: number
 export const DESKTOP_BAG_BOTTOM: number

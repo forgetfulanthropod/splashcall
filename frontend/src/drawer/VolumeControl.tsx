@@ -21,9 +21,9 @@ export default function Controls(): JSX.Element {
 
     const volumeIcon = (!voiceVolume && !feedbackVolume) ? MutedSvg : UnmutedSvg
 
-    return <div id="VolumeControl" style={{ display: 'inline-block' }} ref={root} >
+    return <div id="VolumeControl" style={{ display: 'inline-block', position: 'relative' }} ref={root} >
         {
-            isMenuOpen && <div style={{ background: 'white', border: '1px solid gray', borderRadius: '3px', bottom: '72px', left: '12px', position: 'absolute', width: '220px', zIndex: 100, boxShadow: '0 0 0 3px white' }}>
+            isMenuOpen && <div className="chrome-volume-menu" style={{ background: 'white', border: '1px solid gray', borderRadius: '3px', bottom: 'calc(100% + 8px)', left: 0, position: 'absolute', width: '220px', zIndex: 100, boxShadow: '0 0 0 3px white' }}>
                 <div style={{ display: 'flex', margin: '20px' }}>
                     <img src={VoiceSvg} alt="Voice" title="Voice" style={{ width: '20px', marginRight: '16px' }} />
                     <Slider min={0} max={11} value={voiceVolume} onChange={value => setVoiceVolume(value)} style={{ width: '100%' }} />
@@ -42,7 +42,7 @@ export default function Controls(): JSX.Element {
             onClick={() => setIsMenuOpen(!isMenuOpen)}
         >
             <img src={volumeIcon} alt="" />
-            Sound
+            <span className="chrome-label">Sound</span>
         </button>
     </div >
 }
