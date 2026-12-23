@@ -1338,10 +1338,10 @@ export default function OpenWorld(): JSX.Element {
                     onPointerDown={stopHud}
                     onClick={() => setWorldOpen(open => !open)}
                 >☰</IconBtn>
-                <Wallet data-wallet>
+                <WalletChip data-wallet>
                     <span aria-hidden="true">◆</span>
                     {' ' + wallet.gems}
-                </Wallet>
+                </WalletChip>
                 <IconBtn
                     type="button"
                     data-control="bag"
@@ -2578,7 +2578,7 @@ const IconBtn = styled.button`
     pointer-events: auto;
 `
 
-const Wallet = styled.div`
+const WalletChip = styled.div`
     margin-left: auto;
     color: #f3e2b3;
     font-size: 13px;
@@ -2590,7 +2590,7 @@ const Wallet = styled.div`
 
 const DotBadge = styled.span`
     position: absolute;
-    top: 2px;
+    top: 5px;
     right: 1px;
     min-width: 12px;
     height: 12px;
