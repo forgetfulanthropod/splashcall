@@ -145,7 +145,7 @@ export default function OpenWorld(): JSX.Element {
     const [notice, setNotice] = useState<string | null>(null)
     const [plates, setPlates] = useState<{ id: string, name: string, tag: string, x: number, y: number }[]>([])
     const [bark, setBark] = useState<{ id: string, name: string, line: string, x: number, y: number } | null>(null)
-    const [banner, setBanner] = useState<string | null>(null)
+    const [banner, setBannerState] = useState<string | null>(null)
     const [wallet, setWallet] = useState<Wallet>(() => emptyWallet())
     const [questRows, setQuestRows] = useState<QuestProgress[]>(() => startProgress(withCurrency(practiceWorlds()[0]).quests || []))
     const [journalOpen, setJournalOpen] = useState(false)
@@ -188,6 +188,10 @@ export default function OpenWorld(): JSX.Element {
     const [storeBytes, setStoreBytes] = useState(0)
     const [saveError, setSaveError] = useState<string | null>(null)
     const request = useRef(0)
+    function setBanner(line: string | null): void {
+        setBannerState(line)
+        setNoteFlash(line != null)
+    }
     const touch = useTouchControls()
     const viewport = useViewport()
     const catalog = catalogFrom(session.spec)
@@ -2551,10 +2555,8 @@ const TopStrip = styled.div`
     gap: 8px;
     padding: 0 8px;
     border-radius: 999px;
-    background: ${glass};
+    background: rgba(18, 22, 26, 0.55);
     border: ${glassBorder};
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     pointer-events: auto;
     color: #f4efe4;
 `
@@ -2808,9 +2810,8 @@ const Whisper = styled.div`
     box-sizing: border-box;
     padding: 6px 12px;
     border-radius: 999px;
-    background: ${glass};
+    background: rgba(18, 22, 26, 0.55);
     border: ${glassBorder};
-    backdrop-filter: blur(8px);
     color: #f7f1e4;
     font-size: 13px;
     white-space: nowrap;
@@ -3160,8 +3161,7 @@ const TrackerBox = styled.button`
     padding: 0 10px;
     border-radius: 999px;
     border: ${glassBorder};
-    background: ${glass};
-    backdrop-filter: blur(8px);
+    background: rgba(18, 22, 26, 0.55);
     color: #f4efe4;
     font: inherit;
     pointer-events: auto;
