@@ -18,9 +18,9 @@ function lin(hex: string): THREE.Color {
 function birdGeometry(): THREE.BufferGeometry {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute([
-        0, 0, 0.2, -0.34, 0.04, -0.02, 0, 0.015, -0.14,
-        0, 0, 0.2, 0, 0.015, -0.14, 0.34, 0.04, -0.02,
-        0, 0, 0.2, 0, -0.025, -0.18, 0, 0.035, -0.02,
+        0, 0, 0.28, -0.48, 0.06, -0.02, 0, 0.02, -0.18,
+        0, 0, 0.28, 0, 0.02, -0.18, 0.48, 0.06, -0.02,
+        0, 0, 0.28, 0, -0.03, -0.24, 0, 0.045, -0.02,
     ], 3))
     geo.computeVertexNormals()
     return geo
@@ -197,8 +197,8 @@ export function spawnWildlife(
             if (micro != null) {
                 for (let i = 0; i < micro.count; i++) {
                     const ang = microPhase[i] + t * (microKind === 'snow' ? 0.15 : 0.55)
-                    const x = flock.x * 0.25 + Math.cos(ang * 1.3) * (5 + (i % 5))
-                    const z = flock.z * 0.25 + Math.sin(ang) * (4.2 + (i % 4))
+                    const x = Math.cos(ang * 1.3) * (4.5 + (i % 5)) + flock.x * 0.08
+                    const z = Math.sin(ang) * (3.8 + (i % 4)) + flock.z * 0.08
                     const ground = heightAt(x, z)
                     if (microKind === 'snow') {
                         dummy.position.set(x, ground + 1.2 + ((t * 0.4 + i) % 3), z)
@@ -211,7 +211,7 @@ export function spawnWildlife(
                     } else {
                         dummy.position.set(x, ground + 0.75 + Math.sin(t * 3 + i) * 0.22, z)
                         dummy.rotation.set(Math.sin(t * 12 + i) * 0.7, ang, 0)
-                        dummy.scale.setScalar(1)
+                        dummy.scale.setScalar(1.55)
                     }
                     dummy.updateMatrix()
                     micro.setMatrixAt(i, dummy.matrix)

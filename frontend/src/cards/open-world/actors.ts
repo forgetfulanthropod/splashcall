@@ -658,11 +658,13 @@ function makeTrainingGolem(tintOverride?: string): THREE.Group {
         const arm = new THREE.Group()
         arm.name = name
         arm.position.set(side * 0.32, 0.74, 0)
-        const coil = foeMesh(new THREE.TorusGeometry(0.05, 0.018, 5, 8), foeMat('#d7b15a', { roughness: 0.4 }))
+        const coil = foeMesh(new THREE.TorusGeometry(0.055, 0.02, 5, 8), foeMat('#d7b15a', { roughness: 0.4 }))
         coil.rotation.y = Math.PI / 2
-        const nub = foeMesh(new THREE.SphereGeometry(0.07, 6, 5), wood)
-        nub.position.set(side * 0.08, -0.12, 0)
-        arm.add(coil, nub)
+        const upper = foeMesh(new THREE.CylinderGeometry(0.045, 0.05, 0.16, 6), wood)
+        upper.position.set(side * 0.04, -0.1, 0)
+        const nub = foeMesh(new THREE.SphereGeometry(0.08, 6, 5), wood)
+        nub.position.set(side * 0.08, -0.2, 0)
+        arm.add(coil, upper, nub)
         return arm
     }
     arms.add(springArm(-1, 'foe-arm-l'), springArm(1, 'foe-arm-r'))
@@ -677,9 +679,9 @@ function makeDuneBeetle(tintOverride?: string): THREE.Group {
     root.userData.wildFoe = 'dune-beetle'
     const body = new THREE.Group()
     body.name = 'foe-body'
-    const shell = foeMesh(new THREE.SphereGeometry(0.34, 10, 8), foeMat(shellHex, { roughness: 0.38, metalness: 0.12 }))
-    shell.scale.set(1.15, 0.62, 1.35)
-    shell.position.y = 0.28
+    const shell = foeMesh(new THREE.SphereGeometry(0.4, 10, 8), foeMat(shellHex, { roughness: 0.38, metalness: 0.12 }))
+    shell.scale.set(1.2, 0.68, 1.4)
+    shell.position.y = 0.32
     const stripe = foeMesh(new THREE.SphereGeometry(0.3, 8, 6), foeMat('#d4a15a', { roughness: 0.5 }))
     stripe.scale.set(0.35, 0.5, 1.2)
     stripe.position.y = 0.32

@@ -295,8 +295,8 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
     const galeRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.82, 28), fadeMat('#4fd1c5', 0.0))
     galeRing.rotation.x = -Math.PI / 2
     galeRing.visible = false
-    const galeHelixA = new THREE.Mesh(helixRibbonGeometry(0.72, 10, 2.4, 0.07, 0), fadeMat('#4fd1c5', 0.0))
-    const galeHelixB = new THREE.Mesh(helixRibbonGeometry(0.72, 10, 2.4, 0.07, Math.PI), fadeMat('#e6fffa', 0.0))
+    const galeHelixA = new THREE.Mesh(helixRibbonGeometry(0.78, 10, 2.4, 0.13, 0), fadeMat('#4fd1c5', 0.0))
+    const galeHelixB = new THREE.Mesh(helixRibbonGeometry(0.78, 10, 2.4, 0.13, Math.PI), fadeMat('#e6fffa', 0.0))
     galeHelixA.visible = false
     galeHelixB.visible = false
     const galeMotes = new THREE.InstancedMesh(leafGeometry(), fadeMat('#e6fffa', 0.85), MOTE_COUNT)
@@ -306,7 +306,7 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
     root.add(galeRing, galeHelixA, galeHelixB, galeMotes)
 
     const spinFlash = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), fadeMat('#fff5d6', 0.0))
-    const spinArc = new THREE.Mesh(new THREE.TorusGeometry(1, 0.07, 6, 28, Math.PI * 1.85), fadeMat('#f6ad55', 0.0))
+    const spinArc = new THREE.Mesh(new THREE.TorusGeometry(1, 0.11, 6, 28, Math.PI * 1.65), fadeMat('#f6ad55', 0.0))
     spinArc.rotation.x = Math.PI / 2
     const spinSparks = new THREE.InstancedMesh(triangleSparkGeometry(), fadeMat('#fff5d6', 0.9), SPARK_COUNT)
     spinSparks.frustumCulled = false
@@ -512,8 +512,8 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
         galeHelixB.rotation.y = -gale.age * 3.1 * motion
         galeHelixA.scale.set(1, Math.max(0.08, rise), 1)
         galeHelixB.scale.set(1, Math.max(0.08, rise), 1)
-        setOpacity(galeHelixA.material as THREE.Material, 0.7 * fade)
-        setOpacity(galeHelixB.material as THREE.Material, 0.55 * fade)
+        setOpacity(galeHelixA.material as THREE.Material, 0.88 * fade)
+        setOpacity(galeHelixB.material as THREE.Material, 0.78 * fade)
         galeMotes.visible = true
         galeMotes.position.set(gale.x, gale.y, gale.z)
         for (let i = 0; i < MOTE_COUNT; i++) {

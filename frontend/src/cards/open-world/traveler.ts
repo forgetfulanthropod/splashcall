@@ -564,72 +564,74 @@ function poseAbility(
     if (shinR != null) shinR.rotation.x = 0
     if (anim === 'gale') {
         const lift = Math.min(1, 0.35 + Math.sin(time * 3) * 0.08)
-        rig.pelvis.position.y = 0.7
-        rig.legL.rotation.x = 0.55
-        rig.legR.rotation.x = 0.35
-        if (shinL != null) shinL.rotation.x = 0.7
-        if (shinR != null) shinR.rotation.x = 0.55
-        rig.armL.rotation.x = -2.35
-        rig.armR.rotation.x = -2.35
-        rig.armL.rotation.z = 0.35
-        rig.armR.rotation.z = -0.35
-        rig.chest.rotation.x = -0.18 * lift
-        rig.head.rotation.x = -0.25
+        rig.pelvis.position.y = 0.66
+        rig.legL.rotation.x = 0.72
+        rig.legR.rotation.x = 0.48
+        if (shinL != null) shinL.rotation.x = 0.85
+        if (shinR != null) shinR.rotation.x = 0.7
+        rig.armL.rotation.x = -2.85
+        rig.armR.rotation.x = -2.85
+        rig.armL.rotation.z = 0.55
+        rig.armR.rotation.z = -0.55
+        rig.chest.rotation.x = -0.28 * lift
+        rig.head.rotation.x = -0.35
         return true
     }
     if (anim === 'spin') {
         rig.pelvis.position.y = 0.76
         rig.chest.rotation.y = time * 14
         rig.spine.rotation.y = time * 6
-        rig.armR.rotation.x = -1.35
-        rig.armR.rotation.z = -1.15
-        rig.armL.rotation.x = -0.4
-        rig.armL.rotation.z = 0.9
-        rig.legL.rotation.x = 0.2
-        rig.legR.rotation.x = -0.15
+        rig.armR.rotation.x = -1.55
+        rig.armR.rotation.z = -1.45
+        rig.armL.rotation.x = -0.55
+        rig.armL.rotation.z = 1.25
+        rig.legL.rotation.x = 0.28
+        rig.legR.rotation.x = -0.22
         return true
     }
     if (anim === 'ward' || anim === 'guard') {
-        rig.pelvis.position.y = 0.74
-        rig.legL.rotation.x = 0.28
-        rig.legR.rotation.x = -0.12
-        if (shinL != null) shinL.rotation.x = 0.2
-        rig.armL.rotation.x = -1.15
-        rig.armL.rotation.z = 0.55
-        rig.armR.rotation.x = -0.55
-        rig.chest.rotation.x = 0.08
+        rig.pelvis.position.y = 0.7
+        rig.legL.rotation.x = 0.42
+        rig.legR.rotation.x = -0.18
+        if (shinL != null) shinL.rotation.x = 0.28
+        rig.armL.rotation.x = -1.55
+        rig.armL.rotation.z = 0.85
+        rig.armR.rotation.x = -0.95
+        rig.armR.rotation.z = -0.35
+        rig.chest.rotation.x = 0.12
         rig.head.rotation.x = 0.05
         return true
     }
     if (anim === 'pulse') {
-        rig.pelvis.position.y = 0.62
-        rig.legL.rotation.x = 1.05
-        rig.legR.rotation.x = 0.15
-        if (shinL != null) shinL.rotation.x = 1.15
-        rig.armR.rotation.x = 0.85
-        rig.armL.rotation.x = -0.2
-        rig.chest.rotation.x = 0.45
-        rig.head.rotation.x = 0.35
+        rig.pelvis.position.y = 0.52
+        rig.legL.rotation.x = 1.25
+        rig.legR.rotation.x = 0.22
+        if (shinL != null) shinL.rotation.x = 1.35
+        rig.armR.rotation.x = 1.15
+        rig.armL.rotation.x = -0.35
+        rig.chest.rotation.x = 0.62
+        rig.head.rotation.x = 0.42
         return true
     }
     if (anim === 'dodge') {
-        rig.pelvis.position.y = 0.58
-        rig.pelvis.rotation.z = 0.45
-        rig.chest.rotation.z = 0.25
-        rig.legL.rotation.x = 0.8
-        rig.legR.rotation.x = -0.35
-        rig.armL.rotation.x = -0.6
-        rig.armR.rotation.x = 0.4
+        rig.pelvis.position.y = 0.52
+        rig.pelvis.rotation.z = 0.62
+        rig.chest.rotation.z = 0.38
+        rig.legL.rotation.x = 0.95
+        rig.legR.rotation.x = -0.45
+        rig.armL.rotation.x = -0.85
+        rig.armR.rotation.x = 0.55
+        rig.armL.rotation.z = 0.4
         return true
     }
     if (anim === 'windup') {
         const lean = Math.min(1, swing > 0 ? swing : 0.7)
-        rig.pelvis.position.y = 0.74
-        rig.chest.rotation.y = -0.45 * lean
-        rig.armR.rotation.x = 0.55 * lean
-        rig.armR.rotation.z = -0.35
-        rig.armL.rotation.x = -0.25
-        rig.legL.rotation.x = 0.18
+        rig.pelvis.position.y = 0.72
+        rig.chest.rotation.y = -0.55 * lean
+        rig.armR.rotation.x = 0.85 * lean
+        rig.armR.rotation.z = -0.55
+        rig.armL.rotation.x = -0.35
+        rig.legL.rotation.x = 0.22
         rig.head.rotation.x = 0.08
         return true
     }
