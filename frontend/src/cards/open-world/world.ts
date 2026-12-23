@@ -1247,7 +1247,7 @@ export function mountWorld(
                 // not a squashed blob. Stars orbit above the head.
                 // YXZ applies yaw first, then pitch, so the body tips onto its
                 // side/back even when the NPC was facing sideways.
-                const tip = Math.min(Math.PI / 2, fall * (Math.PI / 2 + 0.08))
+                const tip = Math.min(Math.PI / 2, (fall / 0.72) * (Math.PI / 2))
                 enemy.root.rotation.order = 'YXZ'
                 enemy.root.rotation.set(tip, enemy.yaw, Math.min(0.42, fall * 0.48))
                 const fallenRig = findTraveler(enemy.root)
@@ -1266,6 +1266,9 @@ export function mountWorld(
                     drawZ += Math.cos(facing + Math.PI / 2) * 0.85
                 }
                 enemy.root.position.set(drawX, ground + 0.22 + Math.sin(Math.min(1, fall) * Math.PI) * 0.08, drawZ)
+                enemy.root.updateMatrixWorld(true)
+                const fallenBox = new THREE.Box3().setFromObject(enemy.root)
+                if (fallenBox.min.y < ground) enemy.root.position.y += ground - fallenBox.min.y
                 if (enemy.stars != null) {
                     enemy.stars.visible = true
                     enemy.stars.position.set(drawX, ground + 0.95, drawZ)
@@ -2605,7 +2608,7 @@ export function mountWorld(
                     headY: round2(headY),
                     feetY: round2(feetY),
                     span: round2(span),
-                    lying: headY - feetY < 0.95 && span > 0.7,
+                    lying: headY - feetY < 0.62 && span > 0.7 && headY < 0.7,
                 })
             }
             return out
