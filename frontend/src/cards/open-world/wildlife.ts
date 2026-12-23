@@ -163,16 +163,18 @@ export function styleGemMesh(value: number): THREE.Group {
         new THREE.MeshStandardMaterial({ color: lin('#8c897e'), roughness: 0.9, metalness: 0.04 })
     )
     ring.rotation.x = Math.PI / 2
-    ring.position.y = -0.42
+    ring.position.y = -0.52
     ring.castShadow = false
     ring.receiveShadow = true
+    ring.name = 'gem-ring'
     const glint = new THREE.Mesh(
         new THREE.OctahedronGeometry(radius * 0.38, 0),
         new THREE.MeshBasicMaterial({ color: '#f4ffff', transparent: true, opacity: 0.72, depthWrite: false })
     )
     glint.name = 'gem-glint'
     glint.position.set(0.08, 0.12, 0.06)
-    group.add(crystal, ring, glint)
+    crystal.add(glint)
+    group.add(crystal, ring)
     group.castShadow = false
     return group
 }

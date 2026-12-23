@@ -65,18 +65,19 @@ export function canopyTreeGeometry(kind: BiomeKind): THREE.BufferGeometry {
     const trunk = new THREE.CylinderGeometry(0.12, 0.2, 2.1, 6)
     trunk.translate(0.04, 1.05, 0)
     parts.push(paint(trunk, trunkHex))
-    const limb = new THREE.CylinderGeometry(0.05, 0.08, 0.9, 5)
-    limb.rotateZ(0.7)
-    limb.translate(0.38, 1.85, 0.05)
+    const limb = new THREE.CylinderGeometry(0.045, 0.07, 0.62, 5)
+    limb.rotateZ(0.55)
+    limb.translate(0.28, 2.18, 0.04)
     parts.push(paint(limb, trunkHex))
-    const limb2 = new THREE.CylinderGeometry(0.045, 0.07, 0.75, 5)
-    limb2.rotateZ(-0.65)
-    limb2.translate(-0.32, 1.95, -0.08)
+    const limb2 = new THREE.CylinderGeometry(0.04, 0.065, 0.52, 5)
+    limb2.rotateZ(-0.5)
+    limb2.translate(-0.24, 2.28, -0.06)
     parts.push(paint(limb2, trunkHex))
     if (kind === 'frost') {
-        parts.push(paint(coneAt(0, 1.5, 0, 1.15, 1.3), '#396d65'))
-        parts.push(paint(coneAt(0, 2.25, 0, 0.9, 1.15), '#4d8c7f'))
-        parts.push(paint(coneAt(0, 2.95, 0, 0.62, 0.95), '#4d8c7f'))
+        parts.push(paint(coneAt(0, 1.5, 0, 1.15, 1.3), '#5ea394'))
+        parts.push(paint(coneAt(0, 2.25, 0, 0.9, 1.15), '#6aada0'))
+        parts.push(paint(coneAt(0, 2.95, 0, 0.62, 0.95), '#74b5a8'))
+        parts.push(paint(coneAt(0, 3.18, 0, 0.42, 0.28), '#d9e6f0'))
         parts.push(paint(coneAt(0, 3.45, 0, 0.38, 0.55), '#d9e6f0'))
     } else if (kind === 'ember') {
         parts.push(canopyBlob(0, 2.35, 0, 1.15, 0.7, 1.05, '#5a4236'))
@@ -115,13 +116,21 @@ export function palmGeometry(): THREE.BufferGeometry {
     const crownX = 0.38
     for (let f = 0; f < 7; f++) {
         const fang = f / 7 * Math.PI * 2
-        const frond = new THREE.SphereGeometry(0.18, 5, 4)
-        frond.scale(0.35, 0.08, 1.7)
-        frond.translate(0, 0, 0.7)
-        frond.rotateX(-0.55 - (f % 2) * 0.18)
-        frond.rotateY(fang)
-        frond.translate(crownX, crownY, 0.08)
-        parts.push(paint(frond, f % 2 === 0 ? '#5e8f45' : '#6fa050'))
+        const hex = f % 2 === 0 ? '#5e8f45' : '#6fa050'
+        const inner = new THREE.SphereGeometry(0.16, 5, 4)
+        inner.scale(0.32, 0.07, 0.95)
+        inner.translate(0, 0, 0.42)
+        inner.rotateX(0.28 + (f % 2) * 0.08)
+        inner.rotateY(fang)
+        inner.translate(crownX, crownY, 0.08)
+        parts.push(paint(inner, hex))
+        const outer = new THREE.SphereGeometry(0.14, 5, 4)
+        outer.scale(0.26, 0.06, 0.9)
+        outer.translate(0, -0.08, 1.05)
+        outer.rotateX(0.52 + (f % 2) * 0.1)
+        outer.rotateY(fang)
+        outer.translate(crownX, crownY - 0.04, 0.08)
+        parts.push(paint(outer, hex))
     }
     return merge(parts)
 }
@@ -305,6 +314,8 @@ export function spawnFoliage(
         roughness: 0.86,
         metalness: 0,
         color: 0xffffff,
+        emissive: biome === 'frost' ? lin('#3d7a70') : new THREE.Color(0x000000),
+        emissiveIntensity: biome === 'frost' ? 0.18 : 0,
     })
     windLook(treeMat)
     windMats.push(treeMat)

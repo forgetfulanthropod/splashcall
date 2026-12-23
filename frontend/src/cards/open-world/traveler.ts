@@ -392,6 +392,7 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         const hand = new THREE.Group()
         hand.name = handName
         hand.position.y = -0.22
+        if (handName === 'hand_r') hand.rotation.set(1.15, 0.12, 0.18)
         forearm.add(hand)
         arm.userData.forearm = forearm
         return arm

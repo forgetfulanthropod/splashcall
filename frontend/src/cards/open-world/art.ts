@@ -649,7 +649,7 @@ export function makeBiomeAccents(
             const fang = yaw + f / 6 * Math.PI * 2
             const geo = new THREE.BoxGeometry(0.16, 0.04, 1.35)
             geo.translate(0, 0, 0.62)
-            geo.rotateX(-0.55 - (f % 2) * 0.12)
+            geo.rotateX(0.42 + (f % 2) * 0.12)
             geo.rotateY(fang)
             geo.translate(crownX, crownY, crownZ)
             const flat = geo.toNonIndexed()

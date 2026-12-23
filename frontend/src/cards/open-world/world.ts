@@ -1910,12 +1910,19 @@ export function mountWorld(
     }
 
     function spawnPickup(itemId: string, x: number, z: number): void {
+        const tint = slotColor(itemId)
         const mesh = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.22, 0),
-            new THREE.MeshStandardMaterial({ color: slotColor(itemId), roughness: 0.35, metalness: 0.15 })
+            new THREE.IcosahedronGeometry(0.2, 0),
+            new THREE.MeshStandardMaterial({
+                color: tint,
+                emissive: tint,
+                emissiveIntensity: 0.22,
+                roughness: 0.42,
+                metalness: 0.08,
+            })
         )
-        mesh.castShadow = true
-        mesh.position.set(x, heightAt(x, z) + 0.55, z)
+        mesh.castShadow = false
+        mesh.position.set(x, heightAt(x, z) + 0.42, z)
         scene.add(mesh)
         pickups.push({ item: itemId, x, z, phase: pickups.length * 0.7, alive: true, mesh })
     }
@@ -1925,7 +1932,7 @@ export function mountWorld(
             const pickup = pickups[i]
             if (!pickup.alive) continue
             const bob = reduceMotion ? 0 : Math.sin(clock.elapsedTime * 3 + pickup.phase) * 0.08
-            const y = heightAt(pickup.x, pickup.z) + 0.55 + bob
+            const y = heightAt(pickup.x, pickup.z) + 0.42 + bob
             pickup.mesh.position.set(pickup.x, y, pickup.z)
             if (!reduceMotion) pickup.mesh.rotation.y += dt * 1.4
         }
@@ -1933,10 +1940,17 @@ export function mountWorld(
             const gem = gems[i]
             if (!gem.alive) continue
             const bob = reduceMotion ? 0 : Math.sin(clock.elapsedTime * 3 + gem.phase) * 0.08
-            const y = heightAt(gem.x, gem.z) + 0.55 + bob
-            gem.mesh.position.set(gem.x, y, gem.z)
-            if (!reduceMotion) gem.mesh.rotation.y += dt * 1.6
-            gem.mesh.rotation.z = 0.18
+            const ground = heightAt(gem.x, gem.z)
+            gem.mesh.position.set(gem.x, ground + 0.55, gem.z)
+            gem.mesh.rotation.set(0, 0, 0)
+            const crystal = gem.mesh.getObjectByName('gem-crystal')
+            if (crystal != null) {
+                crystal.position.y = bob
+                crystal.rotation.z = 0.35
+                if (!reduceMotion) crystal.rotation.y += dt * 1.6
+            }
+            const ring = gem.mesh.getObjectByName('gem-ring')
+            if (ring != null) ring.position.y = -0.52
             const glint = gem.mesh.getObjectByName('gem-glint')
             if (glint != null) {
                 const pulse = reduceMotion ? 0.7 : 0.45 + Math.sin(clock.elapsedTime * 5 + gem.phase) * 0.35

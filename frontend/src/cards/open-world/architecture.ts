@@ -211,6 +211,7 @@ function dockBoat(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x
     parts.push(cyl(0.03, 0.035, 1.5, '#6b4a2e', x + 1.15, y + 0.28, z + 0.8, 6))
     const sail = new THREE.Group()
     sail.name = 'boat-sail'
+    sail.position.set(x + 1.15, y + 0.4, z + 0.8)
     const sailGeo = new THREE.BufferGeometry()
     sailGeo.setAttribute('position', new THREE.Float32BufferAttribute([
         0, 0, 0, 0, 1.25, 0, 0.85, 0.15, 0,
@@ -221,7 +222,6 @@ function dockBoat(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x
         roughness: 0.88,
         side: THREE.DoubleSide,
     }))
-    sailMesh.position.set(x + 1.15, y + 0.4, z + 0.8)
     sail.add(sailMesh)
     glow.push(sph(0.06, '#ffe27a', x, y + 0.7, z + 1.6))
     return sail
