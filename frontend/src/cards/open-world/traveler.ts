@@ -258,6 +258,7 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
     const root = new THREE.Group()
     root.name = 'traveler'
     root.userData.traveler = true
+    root.userData.role = opts.role
     root.userData.outfit = outfit
 
     const pelvis = new THREE.Group()
@@ -277,8 +278,13 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
     tunic.translate(0, 0.02, 0)
     const skirt = new THREE.CylinderGeometry(0.3, 0.36, 0.28, 8)
     skirt.translate(0, -0.28, 0)
-    const cloak = new THREE.CylinderGeometry(0.22, 0.34, 0.42, 8, 1, true, Math.PI * 0.15, Math.PI * 1.7)
-    cloak.translate(0, 0.02, -0.02)
+    const cloak = new THREE.CylinderGeometry(0.16, 0.34, 0.46, 8, 1, true, Math.PI * 0.18, Math.PI * 1.64)
+    cloak.translate(0, 0.0, -0.02)
+    const shoulderL = new THREE.SphereGeometry(0.09, 6, 5)
+    shoulderL.scale(1.15, 0.55, 0.85)
+    shoulderL.translate(-0.16, 0.2, -0.02)
+    const shoulderR = shoulderL.clone()
+    shoulderR.translate(0.32, 0, 0)
     const belt = new THREE.TorusGeometry(0.2, 0.028, 5, 10)
     belt.rotateX(Math.PI / 2)
     belt.translate(0, -0.16, 0)
@@ -293,6 +299,8 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         paintGeo(tunic, outfit.tunic),
         paintGeo(skirt, outfit.cloak),
         paintGeo(cloak, outfit.cloak),
+        paintGeo(shoulderL, outfit.cloak),
+        paintGeo(shoulderR, outfit.cloak),
         paintGeo(belt, outfit.leather),
         paintGeo(buckle, '#d7b15a'),
         paintGeo(strap, outfit.leather),
@@ -375,6 +383,14 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
     }
     addMesh(scarfRoot, mergePainted(scarfBits), bodyMat, false)
 
+    const hemRoot = new THREE.Group()
+    hemRoot.name = 'cloak-hem'
+    hemRoot.position.set(0, -0.18, -0.06)
+    chest.add(hemRoot)
+    const hemBit = new THREE.CylinderGeometry(0.3, 0.38, 0.16, 8, 1, true, Math.PI * 0.2, Math.PI * 1.6)
+    hemBit.translate(0, -0.08, -0.02)
+    addMesh(hemRoot, mergePainted([paintGeo(hemBit, outfit.cloak)]), bodyMat, false)
+
     function makeArm(side: number, name: string, handName: string): THREE.Group {
         const arm = new THREE.Group()
         arm.name = name
@@ -428,7 +444,7 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
 
     const bound = bindClips(root)
     root.userData.rig = {
-        pelvis, spine, chest, head, armL, armR, legL, legR, scarfSegs,
+        pelvis, spine, chest, head, armL, armR, legL, legR, scarfSegs, hemRoot,
         phase: 0,
         anim: 'idle',
     }
@@ -449,9 +465,11 @@ export function poseTraveler(root: THREE.Object3D, anim: string, time: number, s
         legL: THREE.Object3D
         legR: THREE.Object3D
         scarfSegs: THREE.Object3D[]
+        hemRoot?: THREE.Object3D
         phase: number
     } | undefined
     if (rig == null) return
+    dressNpcHipWeapon(root)
     const walk = anim === 'walk' || anim === 'run'
     const run = anim === 'run'
     const jump = anim === 'jump' || anim === 'jumpLoop' || anim === 'jumpStart' || anim === 'jumpLand'
@@ -474,11 +492,45 @@ export function poseTraveler(root: THREE.Object3D, anim: string, time: number, s
     rig.chest.rotation.x = run ? 0.12 : 0
     rig.head.rotation.x = Math.sin(time * 1.4) * 0.03
     rig.pelvis.position.y = 0.78 + (walk ? Math.abs(Math.sin(phase)) * 0.03 : Math.sin(time * 1.6) * 0.008)
-    const flutter = walk || run ? 0.35 + speed * 0.04 : 0.12
+    const flutter = walk || run ? 0.48 + speed * 0.05 : 0.16
     for (let i = 0; i < rig.scarfSegs.length; i++) {
-        rig.scarfSegs[i].rotation.x = 0.25 + Math.sin(time * 5 + i) * flutter
-        rig.scarfSegs[i].rotation.z = Math.sin(time * 3.2 + i * 0.7) * 0.18
+        rig.scarfSegs[i].rotation.x = 0.32 + Math.sin(time * 5.4 + i) * flutter
+        rig.scarfSegs[i].rotation.z = Math.sin(time * 3.6 + i * 0.7) * (walk || run ? 0.28 : 0.16)
+        rig.scarfSegs[i].rotation.y = Math.sin(time * 2.8 + i) * (walk || run ? 0.18 : 0.06)
     }
+    if (rig.hemRoot != null) {
+        const bounce = walk || run ? Math.abs(Math.sin(phase)) * (run ? 0.07 : 0.045) : Math.sin(time * 1.6) * 0.008
+        rig.hemRoot.position.y = -0.18 - bounce
+        rig.hemRoot.rotation.x = walk || run ? Math.sin(phase) * 0.08 : 0
+        rig.hemRoot.rotation.z = walk || run ? Math.sin(phase * 0.5) * 0.05 : 0
+    }
+}
+
+function dressNpcHipWeapon(root: THREE.Object3D): void {
+    if (root.userData.role !== 'npc') return
+    const weapon = root.getObjectByName('weapon')
+    if (weapon == null) return
+    if (weapon.userData.owHipDressed !== true) {
+        weapon.userData.owHipDressed = true
+        const steel = lin('#c5c0b6')
+        const wood = lin('#6b4a2e')
+        weapon.traverse((obj) => {
+            const mesh = obj as THREE.Mesh
+            if (mesh.isMesh !== true) return
+            const mat = mesh.material as THREE.MeshStandardMaterial
+            if (mat == null || mat.color == null) return
+            const luma = mat.color.r * 0.3 + mat.color.g * 0.5 + mat.color.b * 0.2
+            if (luma > 0.45) mat.color.copy(steel)
+            else mat.color.copy(wood)
+            if (mat.emissive != null) {
+                mat.emissive.copy(mat.color).multiplyScalar(0.08)
+                mat.emissiveIntensity = 0.12
+            }
+            mesh.castShadow = false
+        })
+        weapon.scale.setScalar(0.7)
+    }
+    weapon.position.set(0.05, -0.04, 0.01)
 }
 
 export function redressTraveler(root: THREE.Object3D, opts: TravelerOpts): void {

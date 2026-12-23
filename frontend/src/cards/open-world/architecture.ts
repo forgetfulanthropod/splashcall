@@ -80,6 +80,12 @@ function stoneRing(parts: THREE.BufferGeometry[], x: number, y: number, z: numbe
     }
 }
 
+function yawOffset(x: number, z: number, ox: number, oz: number, yaw: number): { x: number, z: number } {
+    const c = Math.cos(yaw)
+    const s = Math.sin(yaw)
+    return { x: x + ox * c + oz * s, z: z - ox * s + oz * c }
+}
+
 function pitchedRoof(parts: THREE.BufferGeometry[], x: number, y: number, z: number, w: number, d: number, hex: string, yaw = 0): void {
     const left = new THREE.BoxGeometry(w * 0.62, 0.08, d)
     left.rotateZ(0.55)
@@ -89,6 +95,19 @@ function pitchedRoof(parts: THREE.BufferGeometry[], x: number, y: number, z: num
     right.rotateZ(-0.55)
     right.translate(w * 0.22, 0.18, 0)
     parts.push(paint(xform(right, x, y, z, yaw), hex))
+}
+
+function gableEnd(parts: THREE.BufferGeometry[], x: number, y: number, z: number, w: number, hex: string, yaw: number, localZ: number): void {
+    const geo = new THREE.BufferGeometry()
+    const hw = w * 0.48
+    const peak = 0.52
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([
+        -hw, 0, 0, hw, 0, 0, 0, peak, 0,
+        hw, 0, 0.04, -hw, 0, 0.04, 0, peak, 0.04,
+    ], 3))
+    geo.computeVertexNormals()
+    const at = yawOffset(x, z, 0, localZ, yaw)
+    parts.push(paint(xform(geo, at.x, y, at.z, yaw), hex))
 }
 
 function well(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number): void {
@@ -107,19 +126,72 @@ function well(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: nu
     glow.push(sph(0.08, '#ffe27a', x, y + 1.28, z + 0.62))
 }
 
-function cottage(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, plaster: string, roof: string): void {
-    parts.push(box(2.3, 0.22, 1.9, '#8c897e', x, y, z))
-    parts.push(box(2.1, 1.25, 1.7, plaster, x, y + 0.22, z))
-    parts.push(cyl(0.07, 0.08, 1.25, '#6b4a2e', x - 0.95, y + 0.22, z + 0.78, 6))
-    parts.push(cyl(0.07, 0.08, 1.25, '#6b4a2e', x + 0.95, y + 0.22, z + 0.78, 6))
-    pitchedRoof(parts, x, y + 1.45, z, 2.5, 2.05, roof)
-    parts.push(box(0.28, 0.7, 0.28, '#8a4a32', x + 0.7, y + 1.35, z - 0.35))
-    parts.push(box(0.42, 0.7, 0.06, '#6b4a2e', x, y + 0.22, z + 0.86))
-    glow.push(box(0.28, 0.28, 0.04, '#ffcc66', x - 0.55, y + 0.72, z + 0.86))
-    glow.push(box(0.28, 0.28, 0.04, '#ffcc66', x + 0.55, y + 0.72, z + 0.86))
-    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', x - 1.4, y, z + 1.1))
-    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', x - 0.7, y, z + 1.1))
-    parts.push(box(0.8, 0.05, 0.05, '#8a684c', x - 1.05, y + 0.28, z + 1.1))
+function cottage(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, plaster: string, roof: string, yaw = 0): void {
+    const at = (ox: number, oz: number): { x: number, z: number } => yawOffset(x, z, ox, oz, yaw)
+    parts.push(box(2.3, 0.22, 1.9, '#8c897e', x, y, z, yaw))
+    parts.push(box(2.1, 1.25, 1.7, plaster, x, y + 0.22, z, yaw))
+    const postL = at(-0.95, 0.78)
+    const postR = at(0.95, 0.78)
+    parts.push(cyl(0.07, 0.08, 1.25, '#6b4a2e', postL.x, y + 0.22, postL.z, 6, yaw))
+    parts.push(cyl(0.07, 0.08, 1.25, '#6b4a2e', postR.x, y + 0.22, postR.z, 6, yaw))
+    pitchedRoof(parts, x, y + 1.45, z, 2.5, 2.05, roof, yaw)
+    gableEnd(parts, x, y + 1.45, z, 2.15, plaster, yaw, 0.86)
+    gableEnd(parts, x, y + 1.45, z, 2.15, plaster, yaw, -0.86)
+    const chim = at(0.7, -0.35)
+    parts.push(box(0.28, 0.7, 0.28, '#8a4a32', chim.x, y + 1.35, chim.z, yaw))
+    parts.push(box(0.34, 0.08, 0.34, '#6a4030', chim.x, y + 2.02, chim.z, yaw))
+    const door = at(0, 0.86)
+    parts.push(box(0.42, 0.78, 0.06, '#6b4a2e', door.x, y + 0.22, door.z, yaw))
+    parts.push(box(0.08, 0.08, 0.04, '#d7b15a', at(0.14, 0.9).x, y + 0.58, at(0.14, 0.9).z, yaw))
+    const winL = at(-0.55, 0.86)
+    const winR = at(0.55, 0.86)
+    glow.push(box(0.3, 0.3, 0.04, '#ffcc66', winL.x, y + 0.72, winL.z, yaw))
+    glow.push(box(0.3, 0.3, 0.04, '#ffcc66', winR.x, y + 0.72, winR.z, yaw))
+    parts.push(box(0.36, 0.06, 0.08, '#6b4a2e', winL.x, y + 0.68, winL.z, yaw))
+    parts.push(box(0.36, 0.06, 0.08, '#6b4a2e', winR.x, y + 0.68, winR.z, yaw))
+    const porch = at(0, 1.18)
+    parts.push(box(1.35, 0.08, 0.62, '#8a684c', porch.x, y + 0.18, porch.z, yaw))
+    const railL = at(-0.58, 1.42)
+    const railR = at(0.58, 1.42)
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', railL.x, y, railL.z, yaw))
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', railR.x, y, railR.z, yaw))
+    const rail = at(0, 1.42)
+    parts.push(box(1.2, 0.05, 0.05, '#8a684c', rail.x, y + 0.38, rail.z, yaw))
+    const fenceA = at(-1.4, 1.1)
+    const fenceB = at(-0.7, 1.1)
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', fenceA.x, y, fenceA.z, yaw))
+    parts.push(box(0.08, 0.42, 0.08, '#6b4a2e', fenceB.x, y, fenceB.z, yaw))
+    parts.push(box(0.8, 0.05, 0.05, '#8a684c', at(-1.05, 1.1).x, y + 0.28, at(-1.05, 1.1).z, yaw))
+}
+
+function chimneyWorld(x: number, y: number, z: number, yaw: number): { x: number, y: number, z: number } {
+    const at = yawOffset(x, z, 0.7, -0.35, yaw)
+    return { x: at.x, y: y + 2.12, z: at.z }
+}
+
+function basaltColumn(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, h: number, r: number, yaw: number): void {
+    const shaft = '#4a4248'
+    const cap = '#5a5258'
+    parts.push(cyl(r * 0.86, r, h, shaft, x, y, z, 6, yaw))
+    parts.push(cyl(r * 0.92, r * 0.92, 0.08, cap, x, y + h, z, 6, yaw))
+    glow.push(box(0.045, h * 0.62, 0.03, '#f0a040', x + Math.cos(yaw) * r * 0.72, y + h * 0.18, z + Math.sin(yaw) * r * 0.72, yaw))
+    glow.push(cyl(r * 0.42, r * 0.5, 0.1, '#ff8a32', x, y + h + 0.06, z, 6, yaw))
+    glow.push(sph(r * 0.28, '#ffe27a', x, y + h + 0.22, z))
+}
+
+function basaltCluster(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, scale = 1): void {
+    const cols = [
+        { ox: 0, oz: 0, h: 2.35, r: 0.28 },
+        { ox: 0.42, oz: 0.12, h: 1.72, r: 0.22 },
+        { ox: -0.36, oz: 0.18, h: 1.95, r: 0.24 },
+        { ox: 0.16, oz: -0.4, h: 1.38, r: 0.2 },
+        { ox: -0.22, oz: -0.34, h: 1.12, r: 0.18 },
+    ]
+    for (let i = 0; i < cols.length; i++) {
+        const col = cols[i]
+        basaltColumn(parts, glow, x + col.ox * scale, y, z + col.oz * scale, col.h * scale, col.r * scale, i * 0.35)
+    }
+    parts.push(cyl(0.72 * scale, 0.82 * scale, 0.16 * scale, '#443d44', x, y, z, 6))
 }
 
 function archway(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, stone: string, yaw = 0): void {
@@ -298,7 +370,8 @@ export function spawnArchitecture(
     const glow: THREE.BufferGeometry[] = []
     const waters: WaterBody[] = []
     const animated: THREE.Object3D[] = []
-    let smoke: THREE.Points | null = null
+    let smoke: THREE.InstancedMesh | null = null
+    const smokeDummy = new THREE.Object3D()
     let ripple: THREE.Mesh | null = null
 
     for (let i = 0; i < marks.length; i++) {
@@ -329,9 +402,13 @@ export function spawnArchitecture(
         } else if (mark.kind === 'bridge') {
             footbridge(solid, mark.x, y, mark.z)
         } else if (mark.kind === 'rock') {
-            solid.push(sph(0.7, biome === 'frost' ? '#8aa0b4' : '#7a756c', mark.x, y + 0.25, mark.z, 0.7))
-            solid.push(sph(0.42, '#6a6458', mark.x + 0.55, y + 0.16, mark.z + 0.2, 0.6))
-            if (biome === 'frost') solid.push(sph(0.5, '#e6eef4', mark.x, y + 0.55, mark.z, 0.35))
+            if (biome === 'ember') {
+                basaltCluster(solid, glow, mark.x, y, mark.z, 0.85)
+            } else {
+                solid.push(sph(0.7, biome === 'frost' ? '#8aa0b4' : '#7a756c', mark.x, y + 0.25, mark.z, 0.7))
+                solid.push(sph(0.42, '#6a6458', mark.x + 0.55, y + 0.16, mark.z + 0.2, 0.6))
+                if (biome === 'frost') solid.push(sph(0.5, '#e6eef4', mark.x, y + 0.55, mark.z, 0.35))
+            }
         }
         chest(solid, glow, mark.x + r * 0.7, heightAt(mark.x + r * 0.7, mark.z - r * 0.45), mark.z - r * 0.45, 0.4)
         if (mark.id === 'lm-well' || mark.kind === 'well') {
@@ -342,10 +419,18 @@ export function spawnArchitecture(
     const hero = scenicSpot(marks[0] || { id: 'x', kind: 'well', x: 8, z: 0, r: 2 }, biome)
     const hy = heightAt(hero.x, hero.z)
     if (biome === 'meadow' || biome === 'village') {
-        cottage(solid, glow, hero.x, hy, hero.z, '#eae0ce', '#b6553e')
-        archway(solid, glow, hero.x - 3.2, heightAt(hero.x - 3.2, hero.z + 1.4), hero.z + 1.4, '#8c897e', 0.5)
-        footbridge(solid, hero.x + 2.4, heightAt(hero.x + 2.4, hero.z - 1.6), hero.z - 1.6)
-        smoke = makeSmoke(hero.x + 0.7, hy + 2.1, hero.z - 0.35)
+        const look = 0.62
+        const ahead = 24.5
+        const side = -3.6
+        const cottageX = -Math.sin(look) * ahead + Math.cos(look) * side
+        const cottageZ = -Math.cos(look) * ahead - Math.sin(look) * side
+        const cottageY = heightAt(cottageX, cottageZ)
+        const face = Math.atan2(-cottageX, -cottageZ) + 0.42
+        cottage(solid, glow, cottageX, cottageY, cottageZ, '#eae0ce', '#b6553e', face)
+        archway(solid, glow, cottageX - 3.2, heightAt(cottageX - 3.2, cottageZ + 1.4), cottageZ + 1.4, '#8c897e', 0.5)
+        footbridge(solid, cottageX + 2.4, heightAt(cottageX + 2.4, cottageZ - 1.6), cottageZ - 1.6)
+        const chim = chimneyWorld(cottageX, cottageY, cottageZ, face)
+        smoke = makeSmoke(chim.x, chim.y, chim.z)
         root.add(smoke)
     } else if (biome === 'beach') {
         animated.push(lighthouse(solid, glow, hero.x, hy, hero.z))
@@ -354,8 +439,8 @@ export function spawnArchitecture(
     } else if (biome === 'ember') {
         torii(solid, glow, hero.x, hy, hero.z, '#5a3030')
         campfire(solid, glow, hero.x + 2.2, heightAt(hero.x + 2.2, hero.z + 0.8), hero.z + 0.8)
-        solid.push(cyl(0.22, 0.3, 1.8, '#2e2a33', hero.x - 1.8, heightAt(hero.x - 1.8, hero.z), hero.z, 6))
-        glow.push(cyl(0.24, 0.24, 0.1, '#f05b24', hero.x - 1.8, heightAt(hero.x - 1.8, hero.z) + 0.2, hero.z, 6))
+        basaltCluster(solid, glow, hero.x - 1.8, heightAt(hero.x - 1.8, hero.z), hero.z, 1)
+        basaltCluster(solid, glow, hero.x + 3.1, heightAt(hero.x + 3.1, hero.z - 1.4), hero.z - 1.4, 0.78)
     } else if (biome === 'dunes' || biome === 'bazaar') {
         archway(solid, glow, hero.x, hy, hero.z, '#c4a15a', 0.15)
         stall(solid, hero.x + 2.4, heightAt(hero.x + 2.4, hero.z + 0.6), hero.z + 0.6, '#2e7e7b', '#e8c468')
@@ -418,14 +503,25 @@ export function spawnArchitecture(
             const sail = root.getObjectByName('boat-sail')
             if (sail != null) sail.rotation.y = Math.sin(t * 0.8) * 0.12
             if (smoke != null) {
-                const pos = smoke.geometry.getAttribute('position') as THREE.BufferAttribute
-                for (let i = 0; i < pos.count; i++) {
-                    let y = pos.getY(i) + (reduceMotion ? 0 : 0.012)
-                    if (y > 1.6) y = 0
-                    pos.setY(i, y)
-                    pos.setX(i, Math.sin(t * 0.7 + i) * 0.12)
+                const count = smoke.count
+                for (let i = 0; i < count; i++) {
+                    const life = reduceMotion ? (i / count) : ((t * 0.18 + i / count) % 1)
+                    const rise = life * 2.35
+                    const drift = life * 1.15
+                    const fade = life < 0.72 ? 0.42 + life * 1.55 : Math.max(0.08, (1 - life) / 0.28 * 1.55)
+                    smokeDummy.position.set(
+                        Math.sin(t * 0.65 + i * 0.7) * (0.08 + life * 0.28) + drift * 0.42,
+                        rise,
+                        Math.cos(t * 0.48 + i * 0.55) * (0.06 + life * 0.18) + drift * 0.16
+                    )
+                    smokeDummy.scale.setScalar(fade)
+                    smokeDummy.rotation.set(0, t * 0.2 + i, 0)
+                    smokeDummy.updateMatrix()
+                    smoke.setMatrixAt(i, smokeDummy.matrix)
                 }
-                pos.needsUpdate = true
+                smoke.instanceMatrix.needsUpdate = true
+                const mat = smoke.material as THREE.MeshBasicMaterial
+                mat.opacity = 0.34
             }
             let inPond = false
             for (let i = 0; i < marks.length; i++) {
@@ -448,28 +544,31 @@ export function spawnArchitecture(
     }
 }
 
-function makeSmoke(x: number, y: number, z: number): THREE.Points {
-    const count = 14
-    const positions = new Float32Array(count * 3)
-    for (let i = 0; i < count; i++) {
-        positions[i * 3] = 0
-        positions[i * 3 + 1] = (i / count) * 1.4
-        positions[i * 3 + 2] = 0
-    }
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    const mat = new THREE.PointsMaterial({
-        color: lin('#d9d2c8'),
-        size: 0.18,
+function makeSmoke(x: number, y: number, z: number): THREE.InstancedMesh {
+    const count = 12
+    const geo = new THREE.SphereGeometry(0.18, 7, 6)
+    const mat = new THREE.MeshBasicMaterial({
+        color: lin('#efe6da'),
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.36,
         depthWrite: false,
     })
-    const points = new THREE.Points(geo, mat)
-    points.position.set(x, y, z)
-    points.name = 'chimney-smoke'
-    points.frustumCulled = false
-    return points
+    const mesh = new THREE.InstancedMesh(geo, mat, count)
+    const dummy = new THREE.Object3D()
+    for (let i = 0; i < count; i++) {
+        const life = i / count
+        dummy.position.set(life * 0.2, life * 1.6, life * 0.08)
+        dummy.scale.setScalar(0.45 + life * 1.1)
+        dummy.updateMatrix()
+        mesh.setMatrixAt(i, dummy.matrix)
+    }
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.position.set(x, y, z)
+    mesh.name = 'chimney-smoke'
+    mesh.frustumCulled = false
+    mesh.castShadow = false
+    mesh.renderOrder = 2
+    return mesh
 }
 
 export function spawnDressingArchitecture(
@@ -496,7 +595,7 @@ export function spawnDressingArchitecture(
     const solidGeo = merge(solid)
     if (solidGeo != null) {
         const mesh = new THREE.Mesh(solidGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.03 }))
-        mesh.castShadow = true
+        mesh.castShadow = false
         mesh.receiveShadow = true
         group.add(mesh)
     }

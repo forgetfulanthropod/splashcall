@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { BufferGeometryUtils } from 'three/examples/jsm/utils/BufferGeometryUtils'
 import { mulberry32 } from './rng'
 import { createSkyRig, paintSkyUniforms as paintRigSky, SkyRig } from './sky'
 import { TEXTURE_SIZE, WorldSpec } from './spec'
@@ -490,6 +491,95 @@ export function makeParticles(kind: BiomeKind, seed: number): ParticleField {
     return { points, material, origins, speeds, kind }
 }
 
+function cloudPalette(kind: BiomeKind): { crown: string, belly: string, glow: string } {
+    if (kind === 'ember') return { crown: '#f3d2b4', belly: '#8a6a78', glow: '#c47858' }
+    if (kind === 'frost') return { crown: '#f7fbff', belly: '#9eb4cc', glow: '#d5e4f2' }
+    if (kind === 'dunes' || kind === 'bazaar') return { crown: '#fff4dc', belly: '#c4b49a', glow: '#f2c99a' }
+    if (kind === 'beach') return { crown: '#f7fbff', belly: '#b7c9d4', glow: '#dceceb' }
+    return { crown: '#f7f1e4', belly: '#b7c4d8', glow: '#d7e4f0' }
+}
+
+function puffLobe(x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: string): THREE.BufferGeometry {
+    const geo = new THREE.SphereGeometry(1, 6, 5)
+    geo.scale(sx, sy, sz)
+    geo.translate(x, y, z)
+    const src = geo.index != null ? geo.toNonIndexed() : geo
+    const count = src.getAttribute('position').count
+    const colors = new Float32Array(count * 3)
+    const pos = src.getAttribute('position')
+    const crown = lin(hex)
+    const belly = lin(hex).clone().multiplyScalar(0.72)
+    for (let i = 0; i < count; i++) {
+        const up = pos.getY(i) > y ? 0.18 : 0
+        colors[i * 3] = Math.min(1, crown.r + up)
+        colors[i * 3 + 1] = Math.min(1, crown.g + up)
+        colors[i * 3 + 2] = Math.min(1, crown.b + up * 0.6)
+        if (pos.getY(i) < y - sy * 0.15) {
+            colors[i * 3] = belly.r
+            colors[i * 3 + 1] = belly.g
+            colors[i * 3 + 2] = belly.b
+        }
+    }
+    src.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    if (src.getAttribute('normal') == null) src.computeVertexNormals()
+    if (src !== geo) geo.dispose()
+    return src
+}
+
+function cumulusGeometry(kind: BiomeKind): THREE.BufferGeometry {
+    const pal = cloudPalette(kind)
+    const parts = [
+        puffLobe(0, 0.15, 0, 1.35, 0.82, 1.15, pal.crown),
+        puffLobe(0.85, 0.02, 0.18, 0.95, 0.68, 0.88, pal.crown),
+        puffLobe(-0.78, -0.04, -0.12, 0.9, 0.62, 0.84, pal.belly),
+        puffLobe(0.18, 0.48, -0.22, 0.78, 0.58, 0.72, pal.crown),
+        puffLobe(-0.22, -0.28, 0.28, 1.05, 0.42, 0.9, pal.belly),
+        puffLobe(0.42, -0.18, -0.38, 0.7, 0.4, 0.66, pal.belly),
+    ]
+    const merged = BufferGeometryUtils.mergeBufferGeometries(parts, false)
+    for (let i = 0; i < parts.length; i++) parts[i].dispose()
+    if (merged == null) return new THREE.SphereGeometry(1, 6, 5)
+    merged.computeVertexNormals()
+    return merged
+}
+
+function makeCumulusClouds(kind: BiomeKind, seed: number): THREE.InstancedMesh {
+    const count = 14
+    const pal = cloudPalette(kind)
+    const mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        color: 0xffffff,
+        roughness: 0.94,
+        metalness: 0,
+        fog: false,
+        emissive: lin(pal.glow),
+        emissiveIntensity: 0.1,
+    })
+    const mesh = new THREE.InstancedMesh(cumulusGeometry(kind), mat, count)
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+    const dummy = new THREE.Object3D()
+    const rand = mulberry32((seed ^ 0x51f2) >>> 0)
+    const crown = new THREE.Color(pal.crown).convertSRGBToLinear()
+    const belly = new THREE.Color(pal.belly).convertSRGBToLinear()
+    for (let i = 0; i < count; i++) {
+        const ang = rand() * Math.PI * 2
+        const rad = 78 + rand() * 190
+        dummy.position.set(Math.cos(ang) * rad, 36 + rand() * 26, Math.sin(ang) * rad)
+        dummy.rotation.set((rand() - 0.5) * 0.12, rand() * Math.PI, (rand() - 0.5) * 0.08)
+        dummy.scale.set(9 + rand() * 12, 5.5 + rand() * 4.5, 8 + rand() * 10)
+        dummy.updateMatrix()
+        mesh.setMatrixAt(i, dummy.matrix)
+        mesh.setColorAt(i, crown.clone().lerp(belly, 0.12 + rand() * 0.28))
+    }
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor != null) mesh.instanceColor.needsUpdate = true
+    mesh.frustumCulled = false
+    mesh.name = 'cumulus-clouds'
+    mesh.renderOrder = -1
+    mesh.castShadow = false
+    return mesh
+}
+
 function grassGeometry(): THREE.BufferGeometry {
     const positions: number[] = []
     for (let i = 0; i < 4; i++) {
@@ -681,16 +771,22 @@ export function makeBiomeAccents(
             pushBox(x, heightAt(x, z), z, 0.16, 0.06, 0.12, '#f4efe4', rand())
         }
     } else if (kind === 'ember') {
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < 8; i++) {
             const ang = rand() * Math.PI * 2
             const rad = 6 + rand() * 11
             const x = Math.cos(ang) * rad
             const z = Math.sin(ang) * rad
             if (inWater(x, z, marks, 0.3)) continue
-            const h = 1.2 + rand() * 1.5
             const y = heightAt(x, z)
-            pushCyl(x, y, z, 0.26 + rand() * 0.12, h, '#2a2422', 6)
-            pushCyl(x, y + 0.08, z, 0.3, 0.12, '#ff6a22', 6)
+            const heights = [1.55 + rand() * 0.7, 1.15 + rand() * 0.5, 0.85 + rand() * 0.4]
+            const offsets = [[0, 0], [0.32, 0.1], [-0.26, 0.16]]
+            for (let c = 0; c < 3; c++) {
+                const h = heights[c]
+                const px = x + offsets[c][0]
+                const pz = z + offsets[c][1]
+                pushCyl(px, y, pz, 0.2 + rand() * 0.06, h, '#4a4248', 6)
+                pushCyl(px, y + h, pz, 0.16, 0.08, '#ff8a32', 6)
+            }
         }
     } else if (kind === 'meadow' || kind === 'village' || kind === 'bazaar') {
         for (let i = 0; i < 8; i++) {
@@ -725,7 +821,7 @@ export function makeBiomeAccents(
         emissiveIntensity: kind === 'ember' ? 0.08 : kind === 'meadow' || kind === 'village' || kind === 'bazaar' ? 0.18 : 0,
     })
     const mesh = new THREE.Mesh(geo, mat)
-    mesh.castShadow = true
+    mesh.castShadow = false
     mesh.receiveShadow = true
     mesh.name = 'biome-accents'
     return mesh
@@ -797,6 +893,12 @@ export function createWorldArt(
     const waters: WaterBody[] = []
     const particles = makeParticles(kind, typeof spec.seed === 'number' ? spec.seed : 1)
     scene.add(particles.points)
+    const pancake = scene.getObjectByName('sky-clouds')
+    if (pancake != null) pancake.visible = false
+    const cumulus = makeCumulusClouds(kind, typeof spec.seed === 'number' ? spec.seed : 1)
+    const skyRoot = scene.getObjectByName('sky-rig')
+    if (skyRoot != null) skyRoot.add(cumulus)
+    else scene.add(cumulus)
     const groundLife = makeGroundLife(spec, marks, heightAt)
     for (let i = 0; i < groundLife.length; i++) scene.add(groundLife[i])
     const accents = makeBiomeAccents(spec, marks, heightAt)
@@ -816,6 +918,7 @@ export function createWorldArt(
         tick(state: ArtTick): void {
             const t = state.reduceMotion ? 0 : state.time
             rig.tick(state)
+            if (!state.reduceMotion) cumulus.rotation.y = t * 0.007
             for (let i = 0; i < waters.length; i++) {
                 waters[i].material.uniforms.uTime.value = t
                 waters[i].material.uniforms.uSunDir.value.copy(state.sunDir)
@@ -847,6 +950,9 @@ export function createWorldArt(
             particles.material.uniforms.uColor.value.copy(lin(pal.color))
         },
         dispose(): void {
+            cumulus.geometry.dispose()
+            const cloudMat = cumulus.material as THREE.Material
+            cloudMat.dispose()
             rig.dispose()
             if (particles != null) {
                 particles.points.geometry.dispose()

@@ -82,7 +82,7 @@ export function spawnWildlife(
         root.add(flies)
     }
 
-    const ribbonCount = 7
+    const ribbonCount = biome === 'beach' ? 4 : 7
     const ribbonMat = new THREE.MeshBasicMaterial({
         color: lin('#f0d48a'),
         transparent: true,
@@ -158,11 +158,7 @@ export function styleGemMesh(value: number): THREE.Group {
     crystal.rotation.z = 0.35
     crystal.castShadow = false
     crystal.name = 'gem-crystal'
-    const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(radius * 1.15, 0.035, 5, 12),
-        new THREE.MeshStandardMaterial({ color: lin('#8c897e'), roughness: 0.9, metalness: 0.04 })
-    )
-    ring.rotation.x = Math.PI / 2
+    const ring = makeGemPlinth(radius)
     ring.position.y = -0.52
     ring.castShadow = false
     ring.receiveShadow = true
@@ -173,8 +169,55 @@ export function styleGemMesh(value: number): THREE.Group {
     )
     glint.name = 'gem-glint'
     glint.position.set(0.08, 0.12, 0.06)
+    glint.castShadow = false
     crystal.add(glint)
     group.add(crystal, ring)
     group.castShadow = false
+    group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (mesh.isMesh === true) mesh.castShadow = false
+    })
     return group
+}
+
+function makeGemPlinth(radius: number): THREE.Mesh {
+    const stone = lin('#8c897e')
+    const moss = lin('#6a7a52')
+    const rim = lin('#7a756c')
+    const base = new THREE.CylinderGeometry(radius * 1.72, radius * 1.88, 0.07, 10)
+    const tier = new THREE.CylinderGeometry(radius * 1.28, radius * 1.52, 0.055, 10)
+    tier.translate(0, 0.05, 0)
+    const lip = new THREE.TorusGeometry(radius * 1.22, 0.018, 4, 10)
+    lip.rotateX(Math.PI / 2)
+    lip.translate(0, 0.078, 0)
+    const geos = [base, tier, lip]
+    const positions: number[] = []
+    const colors: number[] = []
+    for (let g = 0; g < geos.length; g++) {
+        const flat = geos[g].index != null ? geos[g].toNonIndexed() : geos[g]
+        const pos = flat.getAttribute('position')
+        for (let i = 0; i < pos.count; i++) {
+            const px = pos.getX(i)
+            const py = pos.getY(i)
+            const pz = pos.getZ(i)
+            positions.push(px, py, pz)
+            const rad = Math.hypot(px, pz)
+            const tint = rad > radius * 1.45 ? moss : py > 0.04 ? rim : stone
+            colors.push(tint.r, tint.g, tint.b)
+        }
+        if (flat !== geos[g]) flat.dispose()
+        geos[g].dispose()
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+    geo.computeVertexNormals()
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.92,
+        metalness: 0.03,
+    }))
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    return mesh
 }
