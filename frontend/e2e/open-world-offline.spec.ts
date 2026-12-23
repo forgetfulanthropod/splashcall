@@ -68,7 +68,15 @@ async function controlReady(page: Page, selector: string): Promise<boolean> {
     }), selector)
 }
 
+async function openWorldMenu(page: Page): Promise<void> {
+    const drawer = page.locator('[data-control="world-menu"]')
+    if (await drawer.isVisible()) return
+    await page.locator('[data-control="world"]').click({ force: true })
+    await expect(drawer).toBeVisible({ timeout: 10_000 })
+}
+
 async function setIdea(page: Page, idea: string): Promise<void> {
+    await openWorldMenu(page)
     await page.evaluate((value) => {
         const input = document.querySelector('input[aria-label="What world do you imagine?"]')
         if (!(input instanceof HTMLInputElement)) return
@@ -194,7 +202,7 @@ for (const size of viewports) {
                 return hook.gems().spawns.map(gem => gem.id + ':' + gem.x + ':' + gem.z + ':' + gem.value).join('|')
             }, expected.seed), { timeout: 15_000 }).toBe(expectedKey)
 
-            await expect(page.locator('[data-game-note]')).toBeVisible()
+            await expect(page.locator('[data-game-note]')).toHaveCount(1)
             await expect(page.locator('[data-game-note]')).toContainText('credits')
             await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20_000 })
             const report = await page.evaluate(() => {
@@ -222,6 +230,7 @@ for (const size of viewports) {
             await page.reload()
             await openWorld(page)
             await setIdea(page, IDEA)
+            await openWorldMenu(page)
             await page.locator('[data-control="imagine"]').click({ force: true })
             await expect.poll(async () => page.evaluate((seed) => {
                 const hook = (window as unknown as {

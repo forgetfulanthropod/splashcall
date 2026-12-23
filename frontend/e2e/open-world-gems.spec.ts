@@ -156,8 +156,8 @@ for (const size of viewports) {
             expect(report.total).toBeLessThanOrEqual(14)
             const near = report.spawns.filter(gem => Math.hypot(gem.x, gem.z) <= 6)
             expect(near.length).toBeGreaterThanOrEqual(2)
-            await expect(page.locator('[data-wallet]')).toContainText('Gems 0')
-            await expect(page.locator('[data-wallet]')).toContainText('Bag 0')
+            await expect(page.locator('[data-wallet]')).toContainText('0')
+            await expect(page.locator('[data-bag-count]')).toHaveAttribute('data-bag-count', '0')
             expect(errors).toEqual([])
         })
 
@@ -284,14 +284,14 @@ for (const size of viewports) {
             })
             await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', String(target!.value), { timeout: STEP_MS })
 
-            if (size.phone) await press(page, '[data-control="world"]')
+            await press(page, '[data-control="world"]')
             await press(page, '[data-control="save"]')
             await expect(page.locator('[data-control="load-save"]').first()).toBeVisible({ timeout: STEP_MS })
 
             await page.reload()
             await openWorld(page)
             await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', '0', { timeout: STEP_MS })
-            if (size.phone) await press(page, '[data-control="world"]')
+            await press(page, '[data-control="world"]')
             await press(page, '[data-control="saves"]')
             await press(page, '[data-control="load-save"]')
             await expect(page.locator('[data-gem-count]')).toHaveAttribute('data-gem-count', String(target!.value), { timeout: STEP_MS })

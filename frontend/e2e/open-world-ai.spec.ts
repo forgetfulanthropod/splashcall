@@ -76,7 +76,15 @@ async function openWorld(page: Page, query: string): Promise<void> {
     await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })
 }
 
+async function openWorldMenu(page: Page): Promise<void> {
+    const drawer = page.locator('[data-control="world-menu"]')
+    if (await drawer.isVisible()) return
+    await page.locator('[data-control="world"]').click({ force: true })
+    await expect(drawer).toBeVisible({ timeout: 10_000 })
+}
+
 async function setIdea(page: Page, idea: string): Promise<void> {
+    await openWorldMenu(page)
     await page.evaluate((value) => {
         const input = document.querySelector('input[aria-label="What world do you imagine?"]')
         if (!(input instanceof HTMLInputElement)) return
@@ -89,6 +97,7 @@ async function setIdea(page: Page, idea: string): Promise<void> {
 }
 
 async function imagine(page: Page): Promise<void> {
+    await openWorldMenu(page)
     await page.locator('[data-control="imagine"]').click({ force: true })
 }
 
@@ -333,19 +342,13 @@ for (const size of viewports) {
             await takeBerry()
             await expect(page.locator('[data-bag-count]')).toHaveAttribute('data-bag-count', '2')
 
-            if (size.phone) {
-                await page.locator('[data-control="world"]').click({ force: true })
-            }
+            await openWorldMenu(page)
             await page.locator('[data-control="save"]').click({ force: true })
             await expect(page.locator('[data-game-toast]')).toContainText('Saved', { timeout: 10000 })
             await page.reload()
             await openWorld(page, '')
-            if (size.phone) {
-                await page.locator('[data-control="world"]').click({ force: true })
-                await page.locator('[data-control="saves"]').click({ force: true })
-            } else {
-                await page.locator('[data-control="saves"]').click({ force: true })
-            }
+            await openWorldMenu(page)
+            await page.locator('[data-control="saves"]').click({ force: true })
             await page.locator('[data-control="load-save"]').first().click({ force: true })
             await expect(page.locator('[data-bag-count]')).toHaveAttribute('data-bag-count', '2', { timeout: 15000 })
             const berries = await page.evaluate(() => {

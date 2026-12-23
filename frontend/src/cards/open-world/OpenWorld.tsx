@@ -41,10 +41,10 @@ import {
 import { jumpPressed } from './input'
 import {
     BAG_GUTTER,
-    BUTTON,
     DESKTOP_BAG_BOTTOM,
     DESKTOP_BAG_LEFT,
     DESKTOP_BAG_MAX_WIDTH,
+    DESKTOP_BUTTON,
     DESKTOP_STACK_BOTTOM,
     DESKTOP_STACK_LEFT,
     dialogueCanClose,
@@ -57,21 +57,30 @@ import {
     HINT_BOTTOM,
     HINT_LEFT,
     HINT_MAX,
+    HINT_MS,
     HINT_RIGHT,
+    HP_HEIGHT,
+    HP_HOLD_MS,
+    HP_WIDTH,
     IMAGINE_DISABLED_OPACITY,
+    JOYSTICK_BOTTOM,
+    JOYSTICK_LEFT,
+    JOYSTICK_SIZE,
+    NOTE_FLASH_MS,
     NOTICE_MS,
+    PHONE_ACTION_BOTTOM,
+    PHONE_ACTION_LEFT,
     PHONE_BAG_BOTTOM,
     PHONE_BAG_LEFT,
     PHONE_BAG_MAX_VH,
+    PHONE_BTN,
     showTalkCue,
     PHONE_CHROME_BOTTOM,
-    PHONE_COL_A,
-    PHONE_COL_GAP,
     PHONE_PLACEHOLDER,
-    PHONE_ROW_GAP,
-    PHONE_ROW_LOW,
-    STACK_GAP,
+    TOP_STRIP,
     TOUCH_MIN,
+    TRACKER_HEIGHT,
+    TRACKER_TOP,
 } from './layout'
 import { imageToTexturePixels, WorldArt } from './paint'
 import { worldSeed } from './rng'
@@ -107,6 +116,8 @@ export default function OpenWorld(): JSX.Element {
     const lastPointer = useRef({ x: 0, y: 0 })
     const [ready, setReady] = useState(false)
     const [hint, setHint] = useState(true)
+    const [hpHold, setHpHold] = useState(false)
+    const [noteFlash, setNoteFlash] = useState(false)
     const [session, setSession] = useState<Session>(() => ({
         spec: withCurrency(practiceWorlds()[0]),
         player: null,
@@ -372,8 +383,8 @@ export default function OpenWorld(): JSX.Element {
             }
             if (event.code === 'KeyF' && !event.repeat) input.attack = true
             if (event.code === 'KeyE' && !event.repeat) input.interact = true
-            if (event.code === 'KeyI' && !event.repeat) setBagOpen(open => !open)
-            if (event.code === 'KeyJ' && !event.repeat) {
+            if ((event.code === 'KeyI' || event.code === 'KeyB') && !event.repeat) setBagOpen(open => !open)
+            if ((event.code === 'KeyJ' || event.code === 'KeyQ') && !event.repeat) {
                 setJournalOpen(open => !open)
                 setJournalTab('quests')
             }
@@ -405,7 +416,7 @@ export default function OpenWorld(): JSX.Element {
 
     useEffect(() => {
         if (!hint || touch) return () => undefined
-        const timer = window.setTimeout(() => setHint(false), 6500)
+        const timer = window.setTimeout(() => setHint(false), HINT_MS)
         return () => window.clearTimeout(timer)
     }, [hint, touch])
 
@@ -414,6 +425,31 @@ export default function OpenWorld(): JSX.Element {
         const timer = window.setTimeout(() => setToast(null), NOTICE_MS)
         return () => window.clearTimeout(timer)
     }, [toast])
+
+    useEffect(() => {
+        if (notice == null) return undefined
+        const timer = window.setTimeout(() => setNotice(null), NOTICE_MS)
+        return () => window.clearTimeout(timer)
+    }, [notice])
+
+    useEffect(() => {
+        if (banner == null) {
+            setNoteFlash(false)
+            return undefined
+        }
+        setNoteFlash(true)
+        const timer = window.setTimeout(() => setNoteFlash(false), NOTE_FLASH_MS)
+        return () => window.clearTimeout(timer)
+    }, [banner])
+
+    useEffect(() => {
+        if (health < maxHealth || field.hostile > 0) {
+            setHpHold(true)
+            return undefined
+        }
+        const timer = window.setTimeout(() => setHpHold(false), HP_HOLD_MS)
+        return () => window.clearTimeout(timer)
+    }, [health, maxHealth, field.hostile])
 
     dialogueRef.current = dialogue
     chooseRef.current = (index: number): void => {
@@ -1266,6 +1302,19 @@ export default function OpenWorld(): JSX.Element {
     const interactLabel = field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'
     const showTalkButton = showTalkCue(dialogue != null, interactLabel)
     const showNearby = field.nearby !== '' && showTalkCue(dialogue != null, field.nearby)
+    const hpVisible = hpHold || health < maxHealth || field.hostile > 0
+    const whisper = toast != null
+        ? { kind: 'toast' as const, text: toast }
+        : notice != null
+            ? { kind: 'notice' as const, text: notice }
+            : (banner != null && noteFlash)
+                ? { kind: 'note' as const, text: banner }
+                : error != null
+                    ? { kind: 'error' as const, text: error }
+                    : respawned
+                        ? { kind: 'toast' as const, text: 'You respawned. Everyone calms down.' }
+                        : null
+    const questCount = questRows.filter(row => row.state === 'active' || row.state === 'ready' || row.state === 'available').length
 
     return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={wallet.gems} data-bag-count={bagCount}
         onPointerDown={onPointerDown}
@@ -1276,77 +1325,116 @@ export default function OpenWorld(): JSX.Element {
     >
         <Canvas ref={canvasRef} />
         {!ready && <Loading>Opening {session.spec.name}…</Loading>}
-        <Hud data-control="hud" data-game-ui>
-            <Prompt onSubmit={onImagine}>
-                <PromptInput
-                    aria-label="What world do you imagine?"
-                    placeholder={touch ? PHONE_PLACEHOLDER : 'What world do you imagine?'}
-                    value={idea}
-                    maxLength={400}
-                    disabled={imagining}
-                    autoComplete="off"
-                    enterKeyHint="done"
-                    onChange={event => setIdea(event.target.value)}
-                    onPointerDown={stopHud}
-                />
-                <PromptButton type="submit" data-control="imagine" disabled={imagining || idea.trim().length === 0}>
-                    {imagining ? 'Imagining…' : 'Imagine'}
-                </PromptButton>
-            </Prompt>
-            <Practice>
-                {touch && <Chip
-                    type="button"
-                    data-control="biomes"
-                    data-place={session.spec.name}
-                    aria-expanded={biomesOpen}
-                    onPointerDown={stopHud}
-                    onClick={() => setBiomesOpen(open => !open)}
-                >
-                    {session.spec.name}
-                </Chip>}
-                {!touch && <Chip type="button" data-control="place" data-place={session.spec.name} onPointerDown={stopHud}>
-                    {session.spec.name}
-                </Chip>}
-                {(!touch || biomesOpen) && practiceWorlds().map(world => (
-                    world.name === session.spec.name ? null : <Chip key={world.name} type="button" onPointerDown={stopHud} onClick={() => { setBiomesOpen(false); openPractice(world) }}>
-                        {world.name}
-                    </Chip>
-                ))}
-                {touch ? <Chip
+        <Hud data-control="hud">
+            <SrOnly data-place={session.spec.name}>{session.spec.name}</SrOnly>
+            <TopStrip data-game-ui data-top-strip>
+                <IconBtn
                     type="button"
                     data-control="world"
+                    data-world-menu-toggle
+                    aria-label="World menu"
                     aria-expanded={worldOpen}
+                    title="World"
                     onPointerDown={stopHud}
                     onClick={() => setWorldOpen(open => !open)}
+                >☰</IconBtn>
+                <Wallet data-wallet>
+                    <span aria-hidden="true">◆</span>
+                    {' ' + wallet.gems}
+                </Wallet>
+                <IconBtn
+                    type="button"
+                    data-control="bag"
+                    aria-label="Bag"
+                    title="Bag"
+                    onPointerDown={stopHud}
+                    onClick={() => setBagOpen(open => !open)}
                 >
-                    World
-                </Chip> : <>
-                    <Chip type="button" data-control="save" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
-                    <Chip type="button" data-control="saves" onPointerDown={stopHud} onClick={toggleSaves}>Saves</Chip>
-                </>}
-                <Chip
+                    <BagIcon />
+                    {bagCount > 0 && <DotBadge>{bagCount}</DotBadge>}
+                </IconBtn>
+                <IconBtn
                     type="button"
                     data-control="quests"
+                    aria-label="Quests"
                     title="Quests"
                     onPointerDown={stopHud}
                     onClick={() => { setJournalOpen(true); setJournalTab(touch ? 'active' : 'quests') }}
-                    style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
                 >
-                    ★ Quests
-                </Chip>
-            </Practice>
-            {touch && worldOpen && <WorldMenu data-control="world-menu">
-                <Chip type="button" data-control="save" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
-                <Chip type="button" data-control="saves" onPointerDown={stopHud} onClick={toggleSaves}>Load</Chip>
-            </WorldMenu>}
-            <HealthRow>
-                <HealthLabel>HP {health}/{maxHealth}</HealthLabel>
+                    <QuestIcon />
+                    {questCount > 0 && <DotBadge>{questCount}</DotBadge>}
+                </IconBtn>
+            </TopStrip>
+            {worldOpen && <WorldDrawer data-control="world-menu" data-game-ui>
+                <Prompt onSubmit={onImagine}>
+                    <PromptInput
+                        aria-label="What world do you imagine?"
+                        placeholder={PHONE_PLACEHOLDER}
+                        value={idea}
+                        maxLength={400}
+                        disabled={imagining}
+                        autoComplete="off"
+                        enterKeyHint="done"
+                        onChange={event => setIdea(event.target.value)}
+                        onPointerDown={stopHud}
+                    />
+                    <PromptButton type="submit" data-control="imagine" disabled={imagining || idea.trim().length === 0}>
+                        {imagining ? 'Imagining…' : 'Imagine'}
+                    </PromptButton>
+                </Prompt>
+                <Practice data-control="biomes">
+                    {practiceWorlds().concat([generateWorld('beach'), generateWorld('ember')]).map(world => (
+                        <Chip
+                            key={world.name}
+                            type="button"
+                            data-biome={world.name}
+                            onPointerDown={stopHud}
+                            onClick={() => { setBiomesOpen(false); setWorldOpen(false); openPractice(world) }}
+                        >
+                            {world.name}
+                        </Chip>
+                    ))}
+                </Practice>
+                <PlaceLine data-control="place">{session.spec.name}</PlaceLine>
+                <DrawerRow>
+                    <Chip type="button" data-control="save" onPointerDown={stopHud} onClick={onSave} disabled={!ready}>Save</Chip>
+                    <Chip type="button" data-control="saves" onPointerDown={stopHud} onClick={toggleSaves}>Saves</Chip>
+                </DrawerRow>
+                {(playingLocal || (banner != null && (banner.toLowerCase().indexOf('offline') >= 0 || banner.toLowerCase().indexOf('credits') >= 0))) &&
+                    <OfflineLine data-offline-indicator>
+                        <OfflineDot />
+                        Offline
+                    </OfflineLine>}
+                {banner != null && !(whisper != null && whisper.kind === 'note') && <DrawerNote data-game-note>{banner}</DrawerNote>}
+                {savesOpen && <SaveList
+                    saves={saves}
+                    bytes={storeBytes}
+                    error={saveError}
+                    onLoad={onLoad}
+                    onDelete={onDelete}
+                />}
+            </WorldDrawer>}
+            {!worldOpen && savesOpen && <SaveList
+                saves={saves}
+                bytes={storeBytes}
+                error={saveError}
+                onLoad={onLoad}
+                onDelete={onDelete}
+            />}
+            <HealthRow
+                $show={hpVisible}
+                data-game-hp={health}
+                data-game-max-hp={maxHealth}
+                aria-hidden={!hpVisible}
+            >
                 <HealthTrack aria-label={`Health ${health}`}>
-                    <HealthFill style={{ width: `${Math.max(0, Math.round(health / Math.max(1, maxHealth) * 100))}%` }} />
+                    <HealthFill
+                        $tone={health / Math.max(1, maxHealth) > 0.5 ? 'ok' : health / Math.max(1, maxHealth) > 0.25 ? 'mid' : 'low'}
+                        style={{ width: `${Math.max(0, Math.round(health / Math.max(1, maxHealth) * 100))}%` }}
+                    />
                 </HealthTrack>
             </HealthRow>
-            <Stats
-                $rose={field.hostile > 0}
+            <SrOnly
                 data-game-mood
                 data-game-attack={totals.attack}
                 data-game-defense={totals.defense}
@@ -1357,27 +1445,30 @@ export default function OpenWorld(): JSX.Element {
             >
                 {field.hostile === 0 ? 'Peaceful' : 'Hostile ' + field.hostile}
                 {' · ATK ' + totals.attack + ' · DEF ' + totals.defense + ' · SPD ' + totals.speed}
-            </Stats>
-            <Stats data-wallet>
-                {'Gems ' + wallet.gems + ' · Bag ' + bagCount}
-            </Stats>
-            {playingLocal && banner == null && <Note>You can still play this local world.</Note>}
-            {banner != null && <Note data-game-note>{banner}</Note>}
-            {notice != null && <Note data-game-notice>{notice}</Note>}
-            {toast != null && <Note data-game-toast>{toast}</Note>}
+            </SrOnly>
+            {whisper != null && <Whisper
+                data-game-ui
+                data-game-toast={whisper.kind === 'toast' && toast != null ? '' : undefined}
+                data-game-notice={whisper.kind === 'notice' ? '' : undefined}
+                data-game-note={whisper.kind === 'note' ? '' : undefined}
+                role={whisper.kind === 'error' ? 'alert' : undefined}
+            >{whisper.text}</Whisper>}
+            {toast != null && !(whisper != null && whisper.kind === 'toast' && whisper.text === toast) && <HiddenNote data-game-toast>{toast}</HiddenNote>}
+            {notice != null && !(whisper != null && whisper.kind === 'notice') && <HiddenNote data-game-notice>{notice}</HiddenNote>}
+            {banner != null && !(whisper != null && whisper.kind === 'note') && !worldOpen && <HiddenNote data-game-note>{banner}</HiddenNote>}
             {plates.map(plate => (
                 <NameTag
                     key={plate.id}
                     data-npc-tag={plate.id}
                     data-disposition={plate.tag}
-                    style={{ left: plate.x, top: plate.y }}
+                    style={{ left: plate.x, top: Math.max(100, plate.y) }}
                 >
                     {plate.name + ' · ' + plate.tag}
                 </NameTag>
             ))}
-            {bark != null && dialogue == null && <BarkBubble
+            {bark != null && dialogue == null && !worldOpen && <BarkBubble
                 data-ambient-bark={bark.id}
-                style={{ left: bark.x, top: bark.y }}
+                style={{ left: bark.x, top: Math.max(100, bark.y) }}
             >
                 {bark.line}
             </BarkBubble>}
@@ -1390,18 +1481,9 @@ export default function OpenWorld(): JSX.Element {
                 <SpeechName>{dialogue.name}</SpeechName>
                 <SpeechLine data-dialogue-line>{dialogue.line}</SpeechLine>
             </Speech>}
-            {showNearby && <Note data-game-nearby>{field.nearby}</Note>}
-            {error != null && <Problem role="alert">{error}</Problem>}
-            {respawned && <Note>You respawned. Everyone calms down.</Note>}
-            {savesOpen && <SaveList
-                saves={saves}
-                bytes={storeBytes}
-                error={saveError}
-                onLoad={onLoad}
-                onDelete={onDelete}
-            />}
+            {showNearby && !worldOpen && <Nearby data-game-ui data-game-nearby>{field.nearby}</Nearby>}
         </Hud>
-        {!bagOpen && !journalOpen && dialogue == null && <QuestTracker
+        {!bagOpen && !journalOpen && !worldOpen && dialogue == null && <QuestTracker
             quests={session.spec.quests || []}
             rows={questRows}
             snapshot={liveSnapshot()}
@@ -1488,19 +1570,19 @@ export default function OpenWorld(): JSX.Element {
                 )}
             </ChoiceGrid>
         </DialoguePanel>}
-        {!touch && hint && dialogue == null && <Hint data-game-ui data-game-hint>WASD or arrows · Shift run · Space jump · F to attack · click a gem to take it · E to talk or take · I for the bag</Hint>}
+        {!touch && hint && dialogue == null && <Hint data-game-ui data-game-hint>WASD move · Shift run · Space jump · F attack · E interact · I bag</Hint>}
         {touch && <Joystick input={inputRef.current} />}
         <ActionStack $touch={touch} data-control="actions" data-game-ui>
             {touch ? <>
+                <RoundButton label="Attack" control="attack" icon="attack" dim={dialogue != null} onPress={requestAttack} />
+                <RoundButton label={interactLabel} control="interact" icon="talk" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
                 <JumpButton input={inputRef.current} />
-                <RoundButton label="Bag" control="bag" onPress={() => setBagOpen(open => !open)} />
-                <RoundButton label="Attack" control="attack" dim={dialogue != null} onPress={requestAttack} />
-                <RoundButton label={interactLabel} control="interact" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
             </> : <>
-                <RoundButton label="Attack" control="attack" dim={dialogue != null} onPress={requestAttack} />
-                <RoundButton label={interactLabel} control="interact" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
-                <RoundButton label="Bag" control="bag" onPress={() => setBagOpen(open => !open)} />
-                <RoundButton label="Quests" control="quests-desktop" onPress={() => { setJournalOpen(true); setJournalTab('quests') }} />
+                <DockBtn label="Attack" hint="F" control="attack" dim={dialogue != null} onPress={requestAttack} />
+                <DockBtn label={interactLabel} hint="E" control="interact" hidden={!showTalkButton && field.nearby === ''} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
+                <DockBtn label="Bag" hint="B" control="bag-dock" onPress={() => setBagOpen(open => !open)} />
+                <DockBtn label="Quests" hint="Q" control="quests-desktop" onPress={() => { setJournalOpen(true); setJournalTab('quests') }} />
+                <DockBtn label="Help" hint="?" control="help" title="WASD · E · F" onPress={() => setHint(true)} />
             </>}
         </ActionStack>
     </Root>
@@ -1762,8 +1844,13 @@ function QuestTracker({
     if (quest == null) return null
     const lines = trackerRows(quest, tracked)
     const hint = hintFor(quest, tracked, snapshot as never)
-    const rect = trackerRect(viewport.width, touch)
-    const shown = open ? lines : lines.slice(0, 1)
+    const rect = trackerRect(viewport.width, touch, viewport.height)
+    const line = lines[0]
+    const progress = line != null && line.need > 1 ? line.progress : ''
+    const people = snapshot.npcs || []
+    const giverNpc = people.filter(npc => npc.id === quest.giver)[0]
+    const giver = giverNpc != null && giverNpc.name ? giverNpc.name : quest.title
+    const whisper = '→ ' + (progress.length > 0 ? progress : giver) + (hint.length > 0 ? ' · ' + hint : '')
     return <TrackerBox
         type="button"
         data-quest-tracker
@@ -1772,14 +1859,11 @@ function QuestTracker({
         data-quest-id={quest.id}
         onPointerDown={stopHud}
         onClick={onOpen}
-        style={{ left: rect.left, bottom: rect.bottom, width: rect.width, minHeight: TOUCH_MIN }}
+        title={quest.title}
+        style={{ left: rect.left, top: rect.top, width: rect.width, height: TRACKER_HEIGHT }}
     >
-        <TrackerTitle>{quest.title}{hint.length > 0 ? ' · ' + hint : ''}</TrackerTitle>
-        {shown.map(line => (
-            <TrackerLine key={line.id} data-quest-progress={line.progress}>
-                {line.text + (line.need > 1 ? ' ' + line.progress : '')}
-            </TrackerLine>
-        ))}
+        <TrackerTitle>{whisper}</TrackerTitle>
+        {line != null && <HiddenNote data-quest-progress={line.progress}>{line.progress}</HiddenNote>}
     </TrackerBox>
 }
 
@@ -1841,25 +1925,28 @@ function QuestLog({
         data-game-ui
         style={{ left: rect.left, bottom: rect.bottom, width: rect.width, maxHeight: rect.height }}
     >
-        <BagHead>
-            <StoreSize>{touch ? 'Quest log' : 'Journal'}</StoreSize>
-            <Chip type="button" data-control="quest-log-close" onPointerDown={stopHud} onClick={onClose} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Close</Chip>
-        </BagHead>
-        <TabRow>
-            {tabs.map(item => (
-                <Chip
-                    key={item.id}
-                    type="button"
-                    data-control={'journal-' + item.id}
-                    data-journal-tab={item.id}
-                    onPointerDown={stopHud}
-                    onClick={() => onTab(item.id as 'quests')}
-                    style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
-                >
-                    {item.label}
-                </Chip>
-            ))}
-        </TabRow>
+        <SheetPin data-sheet-pin>
+            <BagHead>
+                <StoreSize>{touch ? 'Quest log' : 'Journal'}</StoreSize>
+                <Chip type="button" data-control="quest-log-close" onPointerDown={stopHud} onClick={onClose} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Close</Chip>
+            </BagHead>
+            <TabRow>
+                {tabs.map(item => (
+                    <Chip
+                        key={item.id}
+                        type="button"
+                        data-control={'journal-' + item.id}
+                        data-journal-tab={item.id}
+                        onPointerDown={stopHud}
+                        onClick={() => onTab(item.id as 'quests')}
+                        style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}
+                    >
+                        {item.label}
+                    </Chip>
+                ))}
+            </TabRow>
+        </SheetPin>
+        <SheetBody data-sheet-body>
         {(showActive || showDone) && rows.map(row => {
             const quest = quests.filter(item => item.id === row.id)[0]
             if (quest == null) return null
@@ -1893,6 +1980,7 @@ function QuestLog({
             </SaveRow>
         ))}
         {showDone && doneCount === 0 && <Note>No finished quests yet.</Note>}
+        </SheetBody>
     </LogSheet>
 }
 
@@ -1906,7 +1994,7 @@ function Joystick({ input }: { input: WorldInput }): JSX.Element {
     const baseRef = useRef<HTMLDivElement>(null)
     const knobRef = useRef<HTMLDivElement>(null)
     const pointerId = useRef<number>(null)
-    const max = 42
+    const max = 30
 
     function place(event: React.PointerEvent): void {
         const rect = baseRef.current?.getBoundingClientRect()
@@ -1956,12 +2044,14 @@ function Joystick({ input }: { input: WorldInput }): JSX.Element {
 function RoundButton({
     label,
     control,
+    icon,
     hidden,
     dim,
     onPress,
 }: {
     label: string
     control: string
+    icon?: 'attack' | 'talk'
     hidden?: boolean
     dim?: boolean
     onPress: () => void
@@ -1984,8 +2074,45 @@ function RoundButton({
             onPress()
         }}
     >
-        {label}
+        {icon === 'attack' ? <SwordIcon /> : icon === 'talk' ? <HandIcon /> : label}
     </Round>
+}
+
+function DockBtn({
+    label,
+    hint,
+    control,
+    hidden,
+    dim,
+    title,
+    onPress,
+}: {
+    label: string
+    hint: string
+    control: string
+    hidden?: boolean
+    dim?: boolean
+    title?: string
+    onPress: () => void
+}): JSX.Element {
+    const concealed = hidden === true
+    return <Dock
+        type="button"
+        data-control={control}
+        aria-label={label}
+        title={title || (label + ' [' + hint + ']')}
+        aria-hidden={concealed}
+        $hidden={concealed}
+        $dim={dim === true}
+        tabIndex={concealed ? -1 : 0}
+        onPointerDown={(event) => {
+            event.stopPropagation()
+            event.preventDefault()
+            onPress()
+        }}
+    >
+        <DockKey>{hint}</DockKey>
+    </Dock>
 }
 
 const SLOT_LABEL: Record<Slot, string> = {
@@ -2046,8 +2173,8 @@ function GearBagBody({
     const wornId = selected != null && selected.slot != null ? loadout[selected.slot] : null
     const worn = wornId != null ? catalog[wornId] : null
     return <>
-        <Stats data-wallet data-bag-wallet>
-            {'Gems ' + wallet.gems + ' · Bag ' + bagTotal(bag)}
+        <Stats data-bag-wallet>
+            {'◆ ' + wallet.gems + ' · ' + bagTotal(bag)}
         </Stats>
         {tab === 'bag' && <>
             <ItemGrid data-bag-grid>
@@ -2133,6 +2260,7 @@ function GearBagBody({
                 })}
             </PaperDoll>
             <TotalsRow data-gear-totals>
+                <span data-gear-mood>Ready</span>
                 <span data-gear-delta="attack">{'ATK ' + totals.attack + ' (' + deltaText(totals.attack - base.attack) + ')'}</span>
                 <span data-gear-delta="defense">{'DEF ' + totals.defense + ' (' + deltaText(totals.defense - base.defense) + ')'}</span>
                 <span data-gear-delta="speed">{'SPD ' + totals.speed + ' (' + deltaText(totals.speed - base.speed) + ')'}</span>
@@ -2231,20 +2359,22 @@ function BagPanel({
                 <Chip type="button" data-control="gear-tab" data-bag-tab="gear" onPointerDown={stopHud} onClick={() => onTab('gear')} style={{ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN }}>Gear</Chip>
             </TabRow>
         </SheetPin>
-        <GearBagBody
-            bag={bag}
-            loadout={loadout}
-            catalog={catalog}
-            wallet={wallet}
-            totals={totals}
-            base={base}
-            itemDefs={itemDefs}
-            tab={tab}
-            onEquip={onEquip}
-            onUnequip={onUnequip}
-            onUse={onUse}
-            onDrop={onDrop}
-        />
+        <SheetBody data-sheet-body>
+            <GearBagBody
+                bag={bag}
+                loadout={loadout}
+                catalog={catalog}
+                wallet={wallet}
+                totals={totals}
+                base={base}
+                itemDefs={itemDefs}
+                tab={tab}
+                onEquip={onEquip}
+                onUnequip={onUnequip}
+                onUse={onUse}
+                onDrop={onDrop}
+            />
+        </SheetBody>
     </BagBox>
 }
 
@@ -2339,6 +2469,30 @@ function asNetPose(data: unknown): (Pose & { id: string }) | null {
     }
 }
 
+function BagIcon(): JSX.Element {
+    return <Glyph viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M7 8V7a5 5 0 0 1 10 0v1h2.2A1.8 1.8 0 0 1 21 9.8v9.4A1.8 1.8 0 0 1 19.2 21H4.8A1.8 1.8 0 0 1 3 19.2V9.8A1.8 1.8 0 0 1 4.8 8H7zm2 0h6V7a3 3 0 0 0-6 0v1z" />
+    </Glyph>
+}
+
+function QuestIcon(): JSX.Element {
+    return <Glyph viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M7 3h8.5A2.5 2.5 0 0 1 18 5.5V20l-3.2-1.8L12 20l-2.8-1.8L6 20V5.5A2.5 2.5 0 0 1 8.5 3H7zm2 5h6v1.6H9V8zm0 3.2h6v1.6H9v-1.6z" />
+    </Glyph>
+}
+
+function SwordIcon(): JSX.Element {
+    return <Glyph viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M14.8 3.2 20.8 9l-1.5 1.5-1.4-1.4-6.7 6.7 1.8 1.8-1.4 1.4-1.8-1.8-1.6 1.6-1.5-1.5 1.6-1.6-1.8-1.8 1.4-1.4 1.8 1.8 6.7-6.7-1.4-1.4L14.8 3.2z" />
+    </Glyph>
+}
+
+function HandIcon(): JSX.Element {
+    return <Glyph viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M8 11V6.8A1.3 1.3 0 0 1 10.6 6.8V11h.5V5.6A1.3 1.3 0 0 1 13.7 5.6V11h.5V6.8A1.3 1.3 0 0 1 16.8 6.8V12h.4V9.2A1.3 1.3 0 0 1 18.5 9.2V15c0 3-2.2 5.2-5.3 5.2H11c-2.6 0-4.6-1.6-5.2-4L4.6 12A1.3 1.3 0 0 1 7 11.2L8 12.4V11z" />
+    </Glyph>
+}
+
 const Root = styled.div`
     position: absolute;
     top: 0;
@@ -2372,17 +2526,104 @@ const Loading = styled.div`
     pointer-events: none;
 `
 
+const glass = 'rgba(18, 22, 26, 0.42)'
+const glassBorder = '1px solid rgba(255, 255, 255, 0.16)'
+
 const Hud = styled.div`
     position: absolute;
     z-index: 6;
-    top: 72px;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+`
+
+const TopStrip = styled.div`
+    position: absolute;
+    top: 56px;
+    left: 8px;
+    right: 8px;
+    height: ${TOP_STRIP}px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: ${glass};
+    border: ${glassBorder};
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    pointer-events: auto;
+    color: #f4efe4;
+`
+
+const IconBtn = styled.button`
+    position: relative;
+    width: 32px;
+    height: 32px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: #f7f1e4;
+    font: inherit;
+    font-size: 16px;
+    line-height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+`
+
+const Wallet = styled.div`
+    margin-left: auto;
+    color: #f3e2b3;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+    white-space: nowrap;
+`
+
+const DotBadge = styled.span`
+    position: absolute;
+    top: 2px;
+    right: 1px;
+    min-width: 12px;
+    height: 12px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: #d7b56a;
+    color: #1a1612;
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 12px;
+`
+
+const WorldDrawer = styled.div`
+    position: absolute;
+    z-index: 8;
+    top: 98px;
     left: 12px;
-    right: 112px;
+    right: ${BAG_GUTTER}px;
+    max-width: 420px;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    max-width: 520px;
-    pointer-events: none;
+    padding: 10px;
+    border-radius: 16px;
+    background: rgba(18, 22, 26, 0.72);
+    border: ${glassBorder};
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #f4efe4;
+    pointer-events: auto;
+    max-height: min(62vh, 420px);
+    overflow: auto;
 `
 
 const Prompt = styled.form`
@@ -2394,27 +2635,29 @@ const Prompt = styled.form`
 const PromptInput = styled.input`
     flex: 1;
     min-width: 0;
+    min-height: ${TOUCH_MIN}px;
     font: inherit;
     font-size: 15px;
-    padding: 10px 12px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.9);
-    background: rgba(255, 255, 255, 0.92);
-    color: #1d2430;
+    padding: 8px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f7f1e4;
     user-select: text;
     -webkit-user-select: text;
-    &::placeholder { color: #607060; }
+    &::placeholder { color: rgba(244, 239, 228, 0.62); }
 `
 
 const PromptButton = styled.button`
     font: inherit;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 700;
-    padding: 10px 14px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.9);
-    background: #2f7a45;
-    color: white;
+    min-height: ${TOUCH_MIN}px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(215, 181, 106, 0.88);
+    color: #1a1612;
     &:disabled { opacity: ${IMAGINE_DISABLED_OPACITY}; }
 `
 
@@ -2425,6 +2668,38 @@ const Practice = styled.div`
     pointer-events: auto;
 `
 
+const DrawerRow = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+`
+
+const PlaceLine = styled.div`
+    font-size: 13px;
+    font-weight: 700;
+    color: #f3e2b3;
+`
+
+const OfflineLine = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: rgba(244, 239, 228, 0.72);
+`
+
+const OfflineDot = styled.span`
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #d7b56a;
+`
+
+const DrawerNote = styled.div`
+    font-size: 12px;
+    color: rgba(244, 239, 228, 0.86);
+`
+
 const Chip = styled.button`
     font: inherit;
     font-size: 13px;
@@ -2432,9 +2707,9 @@ const Chip = styled.button`
     box-sizing: border-box;
     padding: 6px 10px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.85);
-    background: rgba(255, 255, 255, 0.88);
-    color: #24533a;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f4efe4;
     &:disabled { opacity: 0.55; }
     @media (pointer: coarse) {
         min-width: ${TOUCH_MIN}px;
@@ -2443,46 +2718,54 @@ const Chip = styled.button`
     }
 `
 
-const HealthRow = styled.div`
-    display: flex;
-    align-items: center;
-    gap: 8px;
+const HealthRow = styled.div<{ $show: boolean }>`
+    position: absolute;
+    top: 94px;
+    left: 12px;
+    width: ${HP_WIDTH}px;
+    height: ${HP_HEIGHT}px;
     pointer-events: none;
-`
-
-const HealthLabel = styled.div`
-    font-size: 13px;
-    font-weight: 700;
-    color: #163524;
-    background: rgba(255, 255, 255, 0.88);
-    border-radius: 999px;
-    padding: 3px 8px;
+    opacity: ${p => p.$show ? 1 : 0};
+    transition: opacity 220ms ease;
 `
 
 const HealthTrack = styled.div`
-    flex: 1;
-    height: 12px;
+    width: 100%;
+    height: ${HP_HEIGHT}px;
     border-radius: 999px;
-    background: rgba(20, 24, 20, 0.45);
-    border: 2px solid rgba(255, 255, 255, 0.85);
+    background: rgba(18, 22, 26, 0.42);
     overflow: hidden;
     pointer-events: none;
 `
 
-const HealthFill = styled.div`
+const HealthFill = styled.div<{ $tone: 'ok' | 'mid' | 'low' }>`
     height: 100%;
-    background: #3ddc6a;
+    background: ${p => p.$tone === 'ok' ? '#3dcc7a' : p.$tone === 'mid' ? '#e0b15a' : '#e07a62'};
     border-radius: 999px;
 `
 
 const Stats = styled.div<{ $rose?: boolean }>`
     align-self: flex-start;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
-    color: ${p => p.$rose ? '#8a2430' : '#163524'};
-    background: ${p => p.$rose ? 'rgba(255, 226, 226, 0.94)' : 'rgba(255, 255, 255, 0.88)'};
-    border-radius: 999px;
-    padding: 4px 10px;
+    color: #f4efe4;
+`
+
+const SrOnly = styled.div`
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+`
+
+const HiddenNote = styled.span`
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
 `
 
 const NameTag = styled.div`
@@ -2491,8 +2774,8 @@ const NameTag = styled.div`
     transform: translate(-50%, -120%);
     padding: 2px 8px;
     border-radius: 999px;
-    background: rgba(255, 248, 236, 0.94);
-    color: #6a3b16;
+    background: rgba(18, 22, 26, 0.46);
+    color: #f4efe4;
     font-size: 12px;
     font-weight: 700;
     pointer-events: none;
@@ -2502,25 +2785,65 @@ const NameTag = styled.div`
 const Note = styled.p`
     margin: 0;
     font-size: 13px;
-    color: #163524;
-    background: rgba(255, 255, 255, 0.82);
+    color: #f4efe4;
+    background: rgba(18, 22, 26, 0.5);
     border-radius: 10px;
     padding: 6px 10px;
     pointer-events: none;
 `
 
-const Problem = styled(Note)`
-    color: #9d1c1c;
+const Problem = styled.p`
+    margin: 0;
+    font-size: 13px;
+    color: #f0b4a8;
     pointer-events: auto;
+`
+
+const Whisper = styled.div`
+    position: absolute;
+    left: 50%;
+    bottom: 118px;
+    transform: translateX(-50%);
+    max-width: min(280px, calc(100% - 140px));
+    box-sizing: border-box;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: ${glass};
+    border: ${glassBorder};
+    backdrop-filter: blur(8px);
+    color: #f7f1e4;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+`
+
+const Nearby = styled.div`
+    position: absolute;
+    left: 50%;
+    bottom: 92px;
+    transform: translateX(-50%);
+    max-width: min(240px, calc(100% - 160px));
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: ${glass};
+    border: ${glassBorder};
+    color: #f7f1e4;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
 `
 
 const SavesPanel = styled.div`
     pointer-events: auto;
-    max-height: 42vh;
+    max-height: 28vh;
     overflow: auto;
-    background: rgba(255, 255, 255, 0.94);
-    border-radius: 16px;
-    padding: 10px;
+    background: rgba(12, 14, 16, 0.55);
+    border-radius: 12px;
+    padding: 8px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -2529,7 +2852,7 @@ const SavesPanel = styled.div`
 const StoreSize = styled.div`
     font-size: 13px;
     font-weight: 700;
-    color: #24533a;
+    color: #f3e2b3;
 `
 
 const SaveRow = styled.div`
@@ -2545,12 +2868,12 @@ const SaveText = styled.div`
 
 const SaveName = styled.div`
     font-weight: 700;
-    color: #1d2430;
+    color: #f4efe4;
 `
 
 const SaveWhen = styled.div`
     font-size: 12px;
-    color: #4d5b55;
+    color: rgba(244, 239, 228, 0.7);
 `
 
 const RowButtons = styled.div`
@@ -2563,18 +2886,17 @@ const Hint = styled.div`
     position: absolute;
     left: ${HINT_LEFT}px;
     right: ${HINT_RIGHT}px;
-    bottom: ${HINT_BOTTOM}px;
+    bottom: 64px;
     max-width: ${HINT_MAX}px;
     margin-left: auto;
     margin-right: auto;
-    padding: 8px 14px;
-    border-radius: 16px;
-    background: rgba(255, 255, 255, 0.82);
-    color: #24533a;
-    font-size: 14px;
+    padding: 4px 10px;
+    color: rgba(244, 239, 228, 0.72);
+    font-size: 12px;
     text-align: center;
     pointer-events: none;
     box-sizing: border-box;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 `
 
 const BagBox = styled.div`
@@ -2594,25 +2916,36 @@ const BagBox = styled.div`
         bottom: calc(${PHONE_BAG_BOTTOM}px + env(safe-area-inset-bottom));
         width: auto;
     }
-    overflow: auto;
-    background: rgba(255, 255, 255, 0.96);
+    overflow: hidden;
+    background: rgba(18, 22, 26, 0.78);
+    border: ${glassBorder};
+    backdrop-filter: blur(10px);
     border-radius: 16px;
-    padding: 10px;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
     pointer-events: auto;
+    color: #f4efe4;
 `
 
 const SheetPin = styled.div`
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: 3;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding-bottom: 4px;
-    background: rgba(255, 255, 255, 0.98);
+    padding: 10px 10px 8px;
+    background: rgba(18, 22, 26, 0.94);
+`
+
+const SheetBody = styled.div`
+    overflow: auto;
+    padding: 8px 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
 `
 
 const BagHead = styled.div`
@@ -2626,12 +2959,16 @@ const BarkBubble = styled.div`
     position: absolute;
     z-index: 4;
     transform: translate(-50%, -120%);
-    max-width: 180px;
-    padding: 6px 10px;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.92);
-    color: #163524;
-    font-size: 12px;
+    min-width: 140px;
+    max-width: min(260px, 68vw);
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: rgba(255, 251, 242, 0.90);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #26211c;
+    font-size: 13px;
+    line-height: 1.35;
     pointer-events: none;
     box-shadow: 0 6px 16px rgba(20, 40, 24, 0.16);
 `
@@ -2639,14 +2976,13 @@ const BarkBubble = styled.div`
 const Stick = styled.div`
     position: absolute;
     z-index: 5;
-    left: 18px;
-    bottom: calc(58px + env(safe-area-inset-bottom));
-    width: 120px;
-    height: 120px;
+    left: ${JOYSTICK_LEFT}px;
+    bottom: calc(${JOYSTICK_BOTTOM}px + env(safe-area-inset-bottom));
+    width: ${JOYSTICK_SIZE}px;
+    height: ${JOYSTICK_SIZE}px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.3);
-    border: 2px solid rgba(255, 255, 255, 0.78);
-    box-shadow: 0 10px 24px rgba(28, 58, 32, 0.18);
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.28);
     touch-action: none;
 `
 
@@ -2654,13 +2990,13 @@ const Knob = styled.div`
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 54px;
-    height: 54px;
-    margin-left: -27px;
-    margin-top: -27px;
+    width: 36px;
+    height: 36px;
+    margin-left: -18px;
+    margin-top: -18px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.94);
-    box-shadow: 0 4px 12px rgba(20, 40, 20, 0.28);
+    background: rgba(255, 255, 255, 0.55);
+    box-shadow: 0 2px 8px rgba(20, 40, 20, 0.22);
 `
 
 const ActionStack = styled.div<{ $touch: boolean }>`
@@ -2668,24 +3004,23 @@ const ActionStack = styled.div<{ $touch: boolean }>`
     z-index: 6;
     pointer-events: none;
     ${p => p.$touch ? `
-        left: ${PHONE_COL_A}px;
-        bottom: calc(${PHONE_ROW_LOW}px + env(safe-area-inset-bottom));
-        display: grid;
-        grid-template-columns: ${BUTTON}px ${BUTTON}px;
-        column-gap: ${PHONE_COL_GAP}px;
-        row-gap: ${PHONE_ROW_GAP}px;
+        left: ${PHONE_ACTION_LEFT}px;
+        bottom: calc(${PHONE_ACTION_BOTTOM}px + env(safe-area-inset-bottom));
+        display: flex;
+        flex-direction: row;
+        gap: 8px;
     ` : `
         left: ${DESKTOP_STACK_LEFT}px;
         bottom: calc(${DESKTOP_STACK_BOTTOM}px + env(safe-area-inset-bottom));
         display: flex;
-        flex-direction: column-reverse;
-        gap: ${STACK_GAP}px;
+        flex-direction: row;
+        gap: 8px;
     `}
 `
 
 const Round = styled.button<{ $hidden: boolean, $dim: boolean }>`
-    width: ${BUTTON}px;
-    height: ${BUTTON}px;
+    width: ${PHONE_BTN}px;
+    height: ${PHONE_BTN}px;
     margin: 0;
     box-sizing: border-box;
     position: relative;
@@ -2693,37 +3028,58 @@ const Round = styled.button<{ $hidden: boolean, $dim: boolean }>`
     opacity: ${p => p.$dim ? 0.45 : 1};
     visibility: ${p => p.$hidden ? 'hidden' : 'visible'};
     pointer-events: ${p => p.$hidden ? 'none' : 'auto'};
-    padding: 0 8px;
+    padding: 0;
     border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.9);
-    background: rgba(198, 72, 48, 0.92);
-    box-shadow: 0 10px 22px rgba(28, 58, 32, 0.2);
-    color: white;
-    font: inherit;
-    font-size: 13px;
-    font-weight: 750;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(18, 22, 26, 0.34);
+    color: #f7f1e4;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     touch-action: none;
-    &:active { transform: scale(0.94); }
+    &:active { transform: scale(0.94); background: rgba(215, 181, 106, 0.28); }
 `
 
 const Jump = styled.button`
     position: relative;
     z-index: 1;
-    width: ${BUTTON}px;
-    height: ${BUTTON}px;
+    width: ${PHONE_BTN}px;
+    height: ${PHONE_BTN}px;
     margin: 0;
     box-sizing: border-box;
     pointer-events: auto;
     padding: 0;
     border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.9);
-    background: rgba(255, 255, 255, 0.9);
-    box-shadow: 0 10px 22px rgba(28, 58, 32, 0.2);
-    color: #2f7a45;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(18, 22, 26, 0.34);
+    color: #f7f1e4;
     touch-action: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     &:active {
         transform: scale(0.94);
     }
+`
+
+const Dock = styled.button<{ $hidden: boolean, $dim: boolean }>`
+    width: ${DESKTOP_BUTTON}px;
+    height: ${DESKTOP_BUTTON}px;
+    margin: 0;
+    box-sizing: border-box;
+    opacity: ${p => p.$dim ? 0.45 : 1};
+    visibility: ${p => p.$hidden ? 'hidden' : 'visible'};
+    pointer-events: ${p => p.$hidden ? 'none' : 'auto'};
+    padding: 0;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(18, 22, 26, 0.38);
+    color: #f7f1e4;
+`
+
+const DockKey = styled.span`
+    font-size: 12px;
+    font-weight: 750;
 `
 
 const DialoguePanel = styled.div`
@@ -2736,10 +3092,11 @@ const DialoguePanel = styled.div`
     padding: 12px;
     overflow: auto;
     pointer-events: auto;
-    background: rgba(255, 255, 255, 0.96);
-    color: #1d2430;
+    background: rgba(18, 22, 26, 0.78);
+    color: #f4efe4;
+    border: ${glassBorder};
+    backdrop-filter: blur(10px);
     border-radius: 16px;
-    box-shadow: 0 10px 22px rgba(28, 58, 32, 0.2);
 `
 
 const ChoiceGrid = styled.div`
@@ -2756,9 +3113,9 @@ const ChoiceButton = styled.button<{ $bye: boolean, $quest?: boolean }>`
     margin: 0;
     padding: 8px 10px;
     border-radius: 12px;
-    border: 1px solid rgba(22, 53, 36, 0.12);
-    background: ${p => p.$bye ? 'rgba(198, 72, 48, 0.92)' : p.$quest ? '#2f7a45' : 'rgba(255, 255, 255, 0.88)'};
-    color: ${p => p.$bye || p.$quest ? 'white' : '#24533a'};
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: ${p => p.$bye ? 'rgba(198, 72, 48, 0.82)' : p.$quest ? 'rgba(61, 140, 90, 0.88)' : 'rgba(255, 255, 255, 0.1)'};
+    color: #f7f1e4;
     font: inherit;
     font-size: 14px;
     font-weight: 700;
@@ -2768,13 +3125,16 @@ const ChoiceButton = styled.button<{ $bye: boolean, $quest?: boolean }>`
 `
 
 const Speech = styled.div`
-    align-self: flex-start;
-    max-width: 100%;
-    background: white;
-    color: #1d2430;
+    position: absolute;
+    top: 100px;
+    left: 12px;
+    min-width: 140px;
+    max-width: min(260px, 68vw);
+    background: rgba(255, 251, 242, 0.90);
+    backdrop-filter: blur(8px);
+    color: #26211c;
     border-radius: 16px 16px 16px 4px;
     padding: 8px 12px;
-    box-shadow: 0 8px 20px rgba(20, 40, 20, 0.12);
     pointer-events: none;
 `
 
@@ -2786,17 +3146,10 @@ const SpeechLine = styled.div`
     margin-top: 2px;
 `
 
-const WorldMenu = styled.div`
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    pointer-events: auto;
-`
-
 const Bonus = styled.span`
     margin-left: 6px;
     font-weight: 650;
-    color: #2f7a45;
+    color: #d7b56a;
 `
 
 const TrackerBox = styled.button`
@@ -2804,37 +3157,40 @@ const TrackerBox = styled.button`
     z-index: 6;
     box-sizing: border-box;
     text-align: left;
-    padding: 8px 10px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.85);
-    background: rgba(255, 255, 255, 0.92);
-    color: #163524;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: ${glassBorder};
+    background: ${glass};
+    backdrop-filter: blur(8px);
+    color: #f4efe4;
     font: inherit;
     pointer-events: auto;
+    overflow: hidden;
 `
 
 const TrackerTitle = styled.div`
-    font-size: 13px;
-    font-weight: 750;
-`
-
-const TrackerLine = styled.div`
     font-size: 12px;
-    margin-top: 2px;
+    font-weight: 700;
+    line-height: ${TRACKER_HEIGHT}px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 `
 
 const LogSheet = styled.div`
     position: absolute;
     z-index: 7;
     box-sizing: border-box;
-    overflow: auto;
-    background: rgba(255, 255, 255, 0.96);
+    overflow: hidden;
+    background: rgba(18, 22, 26, 0.78);
+    border: ${glassBorder};
+    backdrop-filter: blur(10px);
     border-radius: 16px;
-    padding: 10px;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
     pointer-events: auto;
+    color: #f4efe4;
 `
 
 const TabRow = styled.div`
@@ -2848,15 +3204,21 @@ const Badge = styled.span`
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.02em;
-    color: #163524;
-    background: #d7f5df;
+    color: #1a1612;
+    background: #d7b56a;
     border-radius: 999px;
     padding: 2px 6px;
 `
 
+const Glyph = styled.svg`
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+`
+
 const Arrow = styled.svg`
-    width: 34px;
-    height: 34px;
+    width: 22px;
+    height: 22px;
     fill: currentColor;
 `
 
@@ -2874,9 +3236,9 @@ const ItemCell = styled.button`
     gap: 4px;
     padding: 6px 4px;
     border-radius: 10px;
-    border: 2px solid #8a9388;
-    background: rgba(255, 255, 255, 0.92);
-    color: #1d2430;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f4efe4;
     font: inherit;
 `
 
@@ -2913,9 +3275,10 @@ const DollSlot = styled.div`
     gap: 4px;
     padding: 6px;
     border-radius: 10px;
-    border: 2px solid #8a9388;
-    background: rgba(247, 250, 246, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.06);
     font: inherit;
+    color: #f4efe4;
 `
 
 const TotalsRow = styled.div`
@@ -2924,7 +3287,7 @@ const TotalsRow = styled.div`
     gap: 8px;
     font-size: 12px;
     font-weight: 700;
-    color: #163524;
+    color: #f3e2b3;
 `
 
 const CompareCard = styled.div`
@@ -2933,5 +3296,6 @@ const CompareCard = styled.div`
     gap: 6px;
     padding: 8px;
     border-radius: 12px;
-    background: rgba(232, 244, 234, 0.96);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f4efe4;
 `
