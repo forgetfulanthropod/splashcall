@@ -9,9 +9,10 @@ import { expect, test } from './test-base'
 // live audit harness, with one fix: an element hidden by an ancestor's opacity (the health bar,
 // whose HealthRow parent sits at opacity 0 while the player is at full health) is not counted.
 //
-// Thresholds are a ratchet on main 107bd50 (Pass 1A). Tighten them as later passes shrink the HUD.
-// TODO(Pass 2A.1): Pixel 7 hudUnionPct <= 15, desktop hudUnionPct <= 10,
-//   combined top+bottom band <= 24% (Pixel 7) and <= 16% (desktop).
+// Thresholds are a ratchet on main c4797b8 (Pass 2A.1: corner pills, collapsed WASD hint, HealthRow
+// unmounted at full health). Tighten them as later passes shrink the HUD.
+// TODO(Pass 2A / shell trim): Pixel 7 hudUnionPct <= 15, and Designer gate 6 combined top+bottom
+//   bands <= 24% (Pixel 7) and <= 16% (desktop). Desktop is already at the 10% target.
 
 type Rect = { x: number, y: number, w: number, h: number, right: number, bottom: number }
 
@@ -49,7 +50,7 @@ const viewports = [
         name: 'Pixel 7',
         slug: 'pixel7',
         phone: true,
-        hudMaxPct: 20, // TODO(Pass 2A.1): 15
+        hudMaxPct: 15.5, // TODO(Pass 2A / shell trim): 15
         // Playwright's Pixel 7 descriptor uses 412x839 (browser UI removed). The audit measures the
         // full 412x915 screen, so pin that size here.
         use: { ...phoneUse(devices['Pixel 7']), viewport: { width: 412, height: 915 } },
@@ -58,7 +59,7 @@ const viewports = [
         name: 'desktop 1280x800',
         slug: 'desktop',
         phone: false,
-        hudMaxPct: 12, // TODO(Pass 2A.1): 10
+        hudMaxPct: 10,
         use: {
             viewport: { width: 1280, height: 800 },
             isMobile: false,
@@ -354,6 +355,10 @@ for (const size of viewports) {
             await page.locator('[data-world-menu-toggle]').click()
             await expect(page.locator('[data-control="world-menu"]')).toBeVisible({ timeout: 10000 })
             const open = await settledHud(page)
+            // Pass 2A.1 moved the offline status into the expanded World drawer.
+            const offline = page.locator('[data-control="world-menu"] [data-offline-indicator]')
+            const offlineVisible = await offline.isVisible()
+            const offlineText = offlineVisible ? ((await offline.textContent()) || '').trim() : ''
             await page.locator('[data-world-menu-toggle]').click()
             await expect(page.locator('[data-control="world-menu"]')).toHaveCount(0, { timeout: 10000 })
 
@@ -371,6 +376,7 @@ for (const size of viewports) {
                 questTopPct: closed.questTopPct,
                 creditsVisible: closed.creditsVisible,
                 menuOpenHudUnionPct: open.hudUnionPct,
+                menuOpenOfflineIndicatorVisible: offlineVisible,
             }
             console.log('[hud-budget] ' + JSON.stringify(summary))
             console.log('[hud-budget] ' + size.slug + ' widgets: ' + closed.widgets.join(' | '))
@@ -385,6 +391,9 @@ for (const size of viewports) {
             expect(closed.creditsVisible, 'visible "xAI credits" text, menu closed').toBe(0)
             expect(open.creditsVisible, 'visible "xAI credits" text, World menu open').toBe(0)
             expect(closed.menuToggleVisible, '[data-world-menu-toggle] present and visible').toBe(true)
+            // The creator routes answer 403, so the world is offline and the open drawer must say so.
+            expect(offlineVisible, '[data-offline-indicator] visible inside the expanded World menu').toBe(true)
+            expect(offlineText, 'offline indicator text').toContain('Offline')
             if (size.phone) {
                 // Designer hard gate 5: the quest whisper sits in the top 20% of the screen, never over the player.
                 expect(closed.questTopPct, 'quest whisper [data-quest-tracker] top edge, % of viewport height').not.toBeNull()
