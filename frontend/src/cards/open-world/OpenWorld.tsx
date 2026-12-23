@@ -572,10 +572,11 @@ export default function OpenWorld(): JSX.Element {
 
     useEffect(() => {
         if (!ready) return undefined
-        barkHoldUntil.current = Date.now() + 2300
+        barkHoldUntil.current = 0
         setBark(null)
         const timer = window.setInterval(() => {
             setPlates(worldRef.current == null ? [] : worldRef.current.nameplates())
+            if (barkHoldUntil.current === 0) barkHoldUntil.current = Date.now() + 2500
             const nextBark = dialogueRef.current != null || worldRef.current == null ? null : worldRef.current.bark()
             setBark(Date.now() < barkHoldUntil.current ? null : nextBark)
         }, 100)
