@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mulberry32 } from './rng'
+import { createSkyRig, paintSkyUniforms as paintRigSky, SkyRig } from './sky'
 import { TEXTURE_SIZE, WorldSpec } from './spec'
 
 export type BiomeKind =
@@ -50,65 +51,6 @@ export type WorldArtHandle = {
     dispose: () => void
 }
 
-const SKY_VERT = [
-    'precision highp float;',
-    'varying vec3 vDir;',
-    'void main() {',
-    '  vDir = normalize(position);',
-    '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
-    '}',
-].join('\n')
-
-const SKY_FRAG = [
-    'precision highp float;',
-    'varying vec3 vDir;',
-    'uniform vec3 uTop;',
-    'uniform vec3 uMid;',
-    'uniform vec3 uHorizon;',
-    'uniform vec3 uGround;',
-    'uniform vec3 uSunDir;',
-    'uniform vec3 uSunColor;',
-    'uniform vec3 uMoonColor;',
-    'uniform float uTime;',
-    'uniform float uNight;',
-    'float hash(vec2 p) {',
-    '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);',
-    '}',
-    'float noise(vec2 p) {',
-    '  vec2 i = floor(p);',
-    '  vec2 f = fract(p);',
-    '  float a = hash(i);',
-    '  float b = hash(i + vec2(1.0, 0.0));',
-    '  float c = hash(i + vec2(0.0, 1.0));',
-    '  float d = hash(i + vec2(1.0, 1.0));',
-    '  vec2 u = f * f * (3.0 - 2.0 * f);',
-    '  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);',
-    '}',
-    'void main() {',
-    '  vec3 dir = normalize(vDir);',
-    '  float h = dir.y;',
-    '  vec3 col = mix(uHorizon, uTop, clamp(h * 1.35, 0.0, 1.0));',
-    '  col = mix(col, uMid, clamp(1.0 - abs(h - 0.18) * 3.2, 0.0, 1.0) * 0.35);',
-    '  if (h < 0.0) col = mix(uHorizon, uGround, clamp(-h * 2.4, 0.0, 1.0));',
-    '  float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);',
-    '  float disc = smoothstep(0.9972, 0.9994, sunDot);',
-    '  float halo = pow(sunDot, 18.0) * 0.55 + pow(sunDot, 6.0) * 0.18;',
-    '  col += uSunColor * (disc * 1.35 + halo) * (1.0 - uNight * 0.75);',
-    '  vec3 moonDir = normalize(-uSunDir + vec3(0.15, 0.35, -0.1));',
-    '  float moonDot = max(dot(dir, moonDir), 0.0);',
-    '  float moon = smoothstep(0.9968, 0.9992, moonDot);',
-    '  col += uMoonColor * moon * (0.25 + uNight * 0.9);',
-    '  float band = smoothstep(-0.02, 0.22, h) * (1.0 - smoothstep(0.28, 0.62, h));',
-    '  vec2 cloudUv = dir.xz / max(0.18, h + 0.42) * 1.6 + vec2(uTime * 0.012, uTime * 0.007);',
-    '  float n = noise(cloudUv * 2.4) * 0.55 + noise(cloudUv * 5.1 + 8.0) * 0.3 + noise(cloudUv * 11.0) * 0.15;',
-    '  float clouds = smoothstep(0.52, 0.78, n) * band;',
-    '  vec3 cloudCol = mix(vec3(1.0, 0.97, 0.92), uHorizon, 0.25);',
-    '  col = mix(col, cloudCol, clouds * 0.55);',
-    '  gl_FragColor = vec4(col, 1.0);',
-    '  #include <encodings_fragment>',
-    '}',
-].join('\n')
-
 const WATER_VERT = [
     'precision highp float;',
     'uniform float uTime;',
@@ -156,11 +98,16 @@ const WATER_FRAG = [
     '  float foam = smoothstep(0.78, 0.98, r) * (0.55 + 0.45 * sin(r * 28.0 - uTime * 2.4));',
     '  col = mix(col, uFoam, foam * (1.0 - uLava * 0.35));',
     '  if (uLava > 0.5) {',
-    '    float crack = smoothstep(0.35, 0.8, ripple);',
-    '    col = mix(col, vec3(1.0, 0.72, 0.22), crack * 0.55);',
-    '    col += vec3(0.55, 0.22, 0.04) * (0.55 + 0.35 * sin(uTime * 2.0 + r * 8.0));',
-    '    float crust = smoothstep(0.55, 0.95, r) * (0.35 + 0.25 * sin(r * 18.0 + uTime));',
-    '    col = mix(col, vec3(0.18, 0.1, 0.08), crust);',
+    '    float vein = abs(sin((vWorld.x * 1.7 + vWorld.z * 1.3) + uTime * 0.7) * cos(vWorld.z * 2.1 - uTime * 0.45));',
+    '    float crack = smoothstep(0.42, 0.86, vein);',
+    '    vec3 core = vec3(1.0, 0.886, 0.439);',
+    '    vec3 rim = vec3(0.941, 0.357, 0.141);',
+    '    col = mix(rim, core, crack);',
+    '    col += core * (0.18 + 0.16 * sin(uTime * 1.7 + r * 9.0));',
+    '    float crust = smoothstep(0.48, 0.96, r) * (0.42 + 0.28 * sin(r * 16.0 + uTime * 0.8 + vein * 4.0));',
+    '    col = mix(col, vec3(0.180, 0.165, 0.200), crust);',
+    '    float glow = (1.0 - r) * 0.22;',
+    '    col += rim * glow;',
     '  }',
     '  float alpha = mix(0.78, 0.94, depth);',
     '  gl_FragColor = vec4(col, alpha);',
@@ -279,15 +226,15 @@ export function buildBiomePixels(spec: WorldSpec, seed: number): Uint8Array {
     const rand = mulberry32((seed || 1) >>> 0)
     for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
-            const n = fbm(x / 28, y / 28, seed)
-            const n2 = fbm(x / 11 + 4, y / 11, seed + 3)
+            const n = fbm(x / 36, y / 36, seed)
+            const n2 = fbm(x / 14 + 4, y / 14, seed + 3)
             let r = mixByte(low[0], high[0], n)
             let g = mixByte(low[1], high[1], n)
             let b = mixByte(low[2], high[2], n)
             if (kind === 'meadow' || kind === 'village' || kind === 'swamp') {
-                const patch = n2 > 0.58 ? 0.18 : 0
+                const patch = n2 > 0.58 ? 0.16 : 0
                 r = mixByte(r, high[0], patch)
-                g = mixByte(g, Math.min(255, high[1] + 18), patch + 0.08)
+                g = mixByte(g, high[1], patch + 0.06)
                 b = mixByte(b, high[2], patch * 0.4)
                 if (kind === 'swamp') {
                     r = mixByte(r, 42, 0.18)
@@ -295,38 +242,42 @@ export function buildBiomePixels(spec: WorldSpec, seed: number): Uint8Array {
                     b = mixByte(b, 36, 0.16)
                 }
             } else if (kind === 'beach' || kind === 'dunes' || kind === 'bazaar') {
-                const ripple = 0.5 + 0.5 * Math.sin((x * 0.22) + Math.sin(y * 0.07) * 2.4)
-                r = mixByte(r, high[0], ripple * 0.28)
-                g = mixByte(g, high[1], ripple * 0.22)
-                b = mixByte(b, rock[2], (1 - ripple) * 0.12)
-                r = mixByte(r, 232, 0.22)
-                g = mixByte(g, 206, 0.16)
-                b = mixByte(b, 138, 0.2)
-                if (kind === 'beach' && n2 < 0.22) {
-                    r = mixByte(r, 176, 0.28)
-                    g = mixByte(g, 158, 0.22)
-                    b = mixByte(b, 112, 0.18)
+                const ripple = 0.5 + 0.5 * Math.sin((x * 0.16) + Math.sin(y * 0.05) * 2.4)
+                r = mixByte(r, high[0], ripple * 0.22)
+                g = mixByte(g, high[1], ripple * 0.18)
+                b = mixByte(b, rock[2], (1 - ripple) * 0.1)
+                if (kind === 'beach') {
+                    r = mixByte(r, 227, 0.18)
+                    g = mixByte(g, 204, 0.14)
+                    b = mixByte(b, 160, 0.12)
+                    if (n2 < 0.22) {
+                        r = mixByte(r, 173, 0.28)
+                        g = mixByte(g, 149, 0.22)
+                        b = mixByte(b, 110, 0.18)
+                    }
+                } else {
+                    r = mixByte(r, 226, 0.16)
+                    g = mixByte(g, 168, 0.12)
+                    b = mixByte(b, 107, 0.1)
                 }
             } else if (kind === 'ember') {
                 r = mixByte(rock[0], low[0], n)
-                g = mixByte(rock[1], low[1], n * 0.7)
-                b = mixByte(rock[2], low[2], n * 0.6)
-                const crack = Math.abs(Math.sin(x * 0.19 + n * 6.0) * Math.cos(y * 0.17 - n2 * 5.0))
-                if (crack > 0.88) {
-                    r = mixByte(r, 255, 0.9)
-                    g = mixByte(g, 132, 0.78)
-                    b = mixByte(b, 32, 0.6)
+                g = mixByte(rock[1], low[1], n * 0.85)
+                b = mixByte(rock[2], low[2], n * 0.8)
+                const crack = Math.abs(Math.sin(x * 0.11 + n * 4.0) * Math.cos(y * 0.1 - n2 * 3.4))
+                if (crack > 0.9) {
+                    r = mixByte(r, 240, 0.55)
+                    g = mixByte(g, 91, 0.42)
+                    b = mixByte(b, 36, 0.28)
                 }
-                r = mixByte(r, 118, 0.18)
-                g = mixByte(g, 62, 0.12)
             } else if (kind === 'frost') {
-                r = mixByte(r, 236, 0.35 + n * 0.2)
-                g = mixByte(g, 244, 0.35 + n * 0.2)
-                b = mixByte(b, 252, 0.4)
-                if (n2 > 0.86) {
-                    r = 255
-                    g = 255
-                    b = 255
+                r = mixByte(r, 230, 0.28 + n * 0.16)
+                g = mixByte(g, 238, 0.28 + n * 0.16)
+                b = mixByte(b, 244, 0.32)
+                if (n2 > 0.88) {
+                    r = mixByte(r, 179, 0.35)
+                    g = mixByte(g, 203, 0.35)
+                    b = mixByte(b, 224, 0.4)
                 }
             }
             const i = (y * size + x) * 4
@@ -336,29 +287,23 @@ export function buildBiomePixels(spec: WorldSpec, seed: number): Uint8Array {
             pixels[i + 3] = 255
         }
     }
-    const flecks = kind === 'ember' ? 90 : 220
+    const flecks = kind === 'ember' ? 36 : 70
     for (let f = 0; f < flecks; f++) {
         const x = (rand() * size) | 0
         const y = (rand() * size) | 0
         const i = (y * size + x) * 4
         if (kind === 'meadow' || kind === 'village') {
-            if (rand() > 0.55) {
-                pixels[i] = mixByte(high[0], 255, 0.15)
-                pixels[i + 1] = mixByte(high[1], 210, 0.1)
-                pixels[i + 2] = mixByte(40, high[2], 0.3)
-            } else {
-                pixels[i] = rand() > 0.5 ? 232 : 214
-                pixels[i + 1] = rand() > 0.5 ? 92 : 196
-                pixels[i + 2] = rand() > 0.5 ? 118 : 64
-            }
+            pixels[i] = mixByte(pixels[i], high[0], 0.18)
+            pixels[i + 1] = mixByte(pixels[i + 1], high[1], 0.16)
+            pixels[i + 2] = mixByte(pixels[i + 2], high[2], 0.1)
         } else if (kind === 'beach') {
-            pixels[i] = 236
-            pixels[i + 1] = 226
-            pixels[i + 2] = 206
+            pixels[i] = mixByte(pixels[i], 227, 0.2)
+            pixels[i + 1] = mixByte(pixels[i + 1], 204, 0.16)
+            pixels[i + 2] = mixByte(pixels[i + 2], 160, 0.12)
         } else if (kind === 'frost' && rand() > 0.4) {
-            pixels[i] = 255
-            pixels[i + 1] = 255
-            pixels[i + 2] = 255
+            pixels[i] = mixByte(pixels[i], 179, 0.22)
+            pixels[i + 1] = mixByte(pixels[i + 1], 203, 0.22)
+            pixels[i + 2] = mixByte(pixels[i + 2], 224, 0.28)
         }
     }
     return pixels
@@ -380,65 +325,10 @@ function lin(hex: string): THREE.Color {
     return new THREE.Color(hex).convertSRGBToLinear()
 }
 
-function skyUniforms(sky: WorldSpec['sky'], cycle: number, dusk: boolean): { [key: string]: THREE.IUniform } {
-    const top = lin(sky.top)
-    const horizon = lin(sky.horizon)
-    const ground = lin(sky.ground)
-    const mid = horizon.clone().lerp(top, 0.45)
-    return {
-        uTop: { value: top },
-        uMid: { value: mid },
-        uHorizon: { value: horizon },
-        uGround: { value: ground },
-        uSunDir: { value: new THREE.Vector3(0.35, 0.72, 0.28).normalize() },
-        uSunColor: { value: lin(dusk ? '#ffb070' : '#ffe6b0') },
-        uMoonColor: { value: lin('#dce6ff') },
-        uTime: { value: 0 },
-        uNight: { value: dusk ? 0.55 : Math.max(0, 0.35 - cycle) },
-    }
-}
-
-export function makePainterlySky(sky: WorldSpec['sky']): THREE.Mesh {
-    const mat = new THREE.ShaderMaterial({
-        uniforms: skyUniforms(sky, 0.6, false),
-        vertexShader: SKY_VERT,
-        fragmentShader: SKY_FRAG,
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-    })
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(180, 28, 18), mat)
-    mesh.frustumCulled = false
-    mesh.renderOrder = -2
-    mesh.name = 'sky'
-    return mesh
-}
+export { makePainterlySky } from './sky'
 
 export function paintSkyUniforms(mesh: THREE.Mesh, sky: WorldSpec['sky'], cycle: number, dusk: boolean): void {
-    const mat = mesh.material as THREE.ShaderMaterial
-    if (mat.uniforms == null) return
-    const next = skyUniforms(sky, cycle, dusk)
-    mat.uniforms.uTop.value.copy(next.uTop.value)
-    mat.uniforms.uMid.value.copy(next.uMid.value)
-    mat.uniforms.uHorizon.value.copy(next.uHorizon.value)
-    mat.uniforms.uGround.value.copy(next.uGround.value)
-    mat.uniforms.uSunColor.value.copy(next.uSunColor.value)
-    mat.uniforms.uNight.value = next.uNight.value
-}
-
-function makeOrb(color: string, size: number): THREE.Mesh {
-    const mat = new THREE.MeshBasicMaterial({
-        color: lin(color),
-        transparent: true,
-        opacity: 0.95,
-        depthWrite: false,
-        fog: false,
-    })
-    mat.toneMapped = false
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(size, 16, 12), mat)
-    mesh.frustumCulled = false
-    mesh.renderOrder = -1
-    return mesh
+    paintRigSky(mesh, sky, cycle, dusk)
 }
 
 export function makeWaterSurface(
@@ -446,7 +336,8 @@ export function makeWaterSurface(
     lava: boolean,
     y: number,
     x: number,
-    z: number
+    z: number,
+    kind?: BiomeKind
 ): WaterBody {
     const geo = new THREE.CircleGeometry(radius, 48)
     geo.rotateX(-Math.PI / 2)
@@ -454,9 +345,9 @@ export function makeWaterSurface(
         uniforms: {
             uTime: { value: 0 },
             uAmp: { value: lava ? 0.55 : 1 },
-            uShallow: { value: lin(lava ? '#ffd27a' : '#7fd4c8') },
-            uDeep: { value: lin(lava ? '#ff6a1a' : '#1d6f8a') },
-            uFoam: { value: lin(lava ? '#3a2420' : '#e8fff8') },
+            uShallow: { value: lin(lava ? '#ffe270' : kind === 'beach' ? '#48b8c1' : kind === 'dunes' || kind === 'bazaar' ? '#3f9f9a' : '#5cb3ae') },
+            uDeep: { value: lin(lava ? '#f05b24' : kind === 'beach' ? '#1d6782' : kind === 'dunes' || kind === 'bazaar' ? '#2a727a' : '#2a727a') },
+            uFoam: { value: lin(lava ? '#3a3238' : '#e8fff8') },
             uSunDir: { value: new THREE.Vector3(0.35, 0.8, 0.3).normalize() },
             uSunColor: { value: lin('#fff1c8') },
             uLava: { value: lava ? 1 : 0 },
@@ -475,19 +366,67 @@ export function makeWaterSurface(
     return { mesh, material, lava }
 }
 
+const SHORE_VERT = [
+    'precision highp float;',
+    'varying vec2 vLocal;',
+    'void main() {',
+    '  vLocal = position.xz;',
+    '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+    '}',
+].join('\n')
+
+const SHORE_FRAG = [
+    'precision highp float;',
+    'uniform vec3 uWet;',
+    'uniform vec3 uBank;',
+    'uniform vec3 uMoss;',
+    'uniform vec3 uFoam;',
+    'uniform float uInner;',
+    'uniform float uOuter;',
+    'uniform float uLava;',
+    'varying vec2 vLocal;',
+    'void main() {',
+    '  float rad = length(vLocal);',
+    '  float t = clamp((rad - uInner) / max(0.001, uOuter - uInner), 0.0, 1.0);',
+    '  float feather = smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.48, 1.0, t));',
+    '  if (feather < 0.02) discard;',
+    '  vec3 col = mix(uWet, uBank, smoothstep(0.12, 0.55, t));',
+    '  col = mix(col, uMoss, smoothstep(0.48, 0.92, t));',
+    '  float foam = (1.0 - smoothstep(0.0, 0.18, t)) * (0.35 + 0.25 * sin(rad * 18.0 + vLocal.x * 3.0));',
+    '  col = mix(col, uFoam, foam * (1.0 - uLava * 0.55));',
+    '  if (uLava > 0.5) col = mix(col, vec3(0.941, 0.357, 0.141), (1.0 - t) * 0.28);',
+    '  gl_FragColor = vec4(col, feather * 0.92);',
+    '  #include <encodings_fragment>',
+    '}',
+].join('\n')
+
 export function makeShoreRim(radius: number, lava: boolean, y: number, x: number, z: number): THREE.Mesh {
-    const geo = new THREE.RingGeometry(radius * 0.94, radius * 1.12, 48)
+    const inner = radius * 0.92
+    const outer = radius * 1.26
+    const geo = new THREE.RingGeometry(inner, outer, 56, 4)
     geo.rotateX(-Math.PI / 2)
-    const mat = new THREE.MeshStandardMaterial({
-        color: lin(lava ? '#3a2a24' : '#d8c8a4'),
-        roughness: 0.96,
-        metalness: 0.01,
-        emissive: lava ? lin('#ff6a22') : new THREE.Color(0x000000),
-        emissiveIntensity: lava ? 0.28 : 0,
+    const mat = new THREE.ShaderMaterial({
+        uniforms: {
+            uWet: { value: lin(lava ? '#3a3238' : '#5a6844') },
+            uBank: { value: lin(lava ? '#5e5250' : '#7a6a4c') },
+            uMoss: { value: lin(lava ? '#756761' : '#4b6334') },
+            uFoam: { value: lin(lava ? '#f05b24' : '#c5ddd4') },
+            uInner: { value: inner },
+            uOuter: { value: outer },
+            uLava: { value: lava ? 1 : 0 },
+        },
+        vertexShader: SHORE_VERT,
+        fragmentShader: SHORE_FRAG,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+        toneMapped: false,
     })
     const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.set(x, y, z)
-    mesh.receiveShadow = true
+    mesh.position.set(x, y + 0.01, z)
+    mesh.receiveShadow = false
+    mesh.renderOrder = 1
     mesh.name = 'shore-rim'
     return mesh
 }
@@ -552,8 +491,10 @@ export function makeParticles(kind: BiomeKind, seed: number): ParticleField {
 function grassGeometry(): THREE.BufferGeometry {
     const geo = new THREE.BufferGeometry()
     const positions = new Float32Array([
-        -0.04, 0, 0, 0.04, 0, 0, 0.0, 0.42, 0.02,
-        0, 0, -0.04, 0, 0, 0.04, 0.02, 0.38, 0,
+        -0.16, 0, 0.02, 0.16, 0, -0.02, 0.02, 0.34, 0.05,
+        -0.12, 0, -0.08, 0.10, 0, 0.12, -0.04, 0.30, -0.02,
+        0.04, 0, -0.14, 0.18, 0, 0.06, 0.08, 0.28, 0.08,
+        -0.18, 0, 0.08, -0.02, 0, 0.16, -0.08, 0.26, 0.10,
     ])
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.computeVertexNormals()
@@ -572,8 +513,8 @@ export function makeGroundLife(
     const out: THREE.Object3D[] = []
     const grassCount = kind === 'ember' || kind === 'dunes' || kind === 'frost' ? 90 : 280
     const grassMat = new THREE.MeshStandardMaterial({
-        color: lin(kind === 'beach' || kind === 'dunes' ? '#cbb56a' : kind === 'ember' ? '#6a4030' : kind === 'frost' ? '#d5e4ef' : spec.palette.high),
-        roughness: 0.85,
+        color: 0xffffff,
+        roughness: 0.86,
         metalness: 0,
         side: THREE.DoubleSide,
     })
@@ -590,10 +531,10 @@ export function makeGroundLife(
         if (inWater(x, z, marks, 0.35)) continue
         dummy.position.set(x, heightAt(x, z), z)
         dummy.rotation.set(0, rand() * Math.PI * 2, 0)
-        dummy.scale.setScalar(0.7 + rand() * 0.7)
+        dummy.scale.set(1.15 + rand() * 0.7, 0.72 + rand() * 0.45, 1.15 + rand() * 0.7)
         dummy.updateMatrix()
         grass.setMatrixAt(placed, dummy.matrix)
-        const tint = new THREE.Color(kind === 'beach' || kind === 'dunes' ? '#d8c48a' : kind === 'ember' ? '#7a4030' : spec.palette.high)
+        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#e2a86b' : kind === 'ember' ? '#b66e3e' : kind === 'frost' ? '#e6eef4' : spec.palette.high)
         tint.offsetHSL((rand() - 0.5) * 0.08, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.1)
         tint.convertSRGBToLinear()
         grass.setColorAt(placed, tint)
@@ -609,7 +550,7 @@ export function makeGroundLife(
 
     const flowerCount = kind === 'meadow' || kind === 'village' ? 70 : kind === 'beach' ? 36 : 18
     const flowerGeo = new THREE.SphereGeometry(0.07, 6, 5)
-    const flowerMat = new THREE.MeshStandardMaterial({ color: lin('#f2d56a'), roughness: 0.55 })
+    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 })
     const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount)
     flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)
     const petals = ['#f2d56a', '#f27cbf', '#f7f4ee', '#f08a2c', '#dce6ff']
@@ -776,10 +717,21 @@ export function makeBiomeAccents(
     return mesh
 }
 
+export function foliageTintFor(kind: BiomeKind, fallback: string): string {
+    if (kind === 'frost') return '#4d8c7f'
+    if (kind === 'ember') return '#855a3d'
+    if (kind === 'dunes' || kind === 'bazaar') return '#7d8a52'
+    if (kind === 'beach') return '#7a9454'
+    return fallback
+}
+
 export function applyFoliageLook(mat: THREE.MeshStandardMaterial, foliageHex: string, wind: boolean): void {
-    const tint = lin(foliageHex)
-    mat.color.lerp(tint, 0.18)
-    mat.roughness = 0.78
+    mat.color.set(0xffffff)
+    mat.roughness = 0.82
+    if (foliageHex === '#4d8c7f' || foliageHex === '#2f5a52') {
+        mat.emissive.copy(lin('#3a6b65'))
+        mat.emissiveIntensity = 0.06
+    }
     if (!wind) return
     mat.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = { value: 0 }
@@ -824,14 +776,10 @@ export function createWorldArt(
     heightAt: (x: number, z: number) => number
 ): WorldArtHandle {
     const kind = biomeKind(spec)
-    const sky = makePainterlySky(spec.sky)
-    scene.add(sky)
-    const sun = makeOrb('#ffe7a8', 4.2)
-    sun.name = 'sun-disc'
-    scene.add(sun)
-    const moon = makeOrb('#dce6ff', 2.8)
-    moon.name = 'moon-disc'
-    scene.add(moon)
+    const rig: SkyRig = createSkyRig(scene, spec, kind)
+    const sky = rig.sky
+    const sun = rig.sun
+    const moon = rig.moon
     const waters: WaterBody[] = []
     const particles = makeParticles(kind, typeof spec.seed === 'number' ? spec.seed : 1)
     scene.add(particles.points)
@@ -853,13 +801,7 @@ export function createWorldArt(
         groundLife,
         tick(state: ArtTick): void {
             const t = state.reduceMotion ? 0 : state.time
-            const skyMat = sky.material as THREE.ShaderMaterial
-            skyMat.uniforms.uTime.value = t
-            skyMat.uniforms.uSunDir.value.copy(state.sunDir)
-            sun.position.copy(state.camera.position).addScaledVector(state.sunDir, 140)
-            const moonDir = state.sunDir.clone().multiplyScalar(-1)
-            moonDir.y = Math.abs(moonDir.y) * 0.6 + 0.25
-            moon.position.copy(state.camera.position).addScaledVector(moonDir.normalize(), 145)
+            rig.tick(state)
             for (let i = 0; i < waters.length; i++) {
                 waters[i].material.uniforms.uTime.value = t
                 waters[i].material.uniforms.uSunDir.value.copy(state.sunDir)
@@ -881,9 +823,10 @@ export function createWorldArt(
             }
         },
         setSky(nextSky: WorldSpec['sky'], cycle: number, dusk: boolean): void {
-            paintSkyUniforms(sky, nextSky, cycle, dusk)
+            rig.setSky(nextSky, cycle, dusk)
         },
         setBiome(next: BiomeKind): void {
+            rig.setBiome(next)
             if (particles == null) return
             const pal = particlePalette(next)
             particles.kind = next
@@ -905,24 +848,25 @@ export function lightingFor(kind: BiomeKind): {
     ambient: number
     fogNear: number
     fogFar: number
+    sunElev: number
 } {
     if (kind === 'ember') {
-        return { sun: '#ffb070', sunIntensity: 1.18, hemiSky: '#e08a58', hemiGround: '#6a4030', hemiIntensity: 0.95, ambient: 0.38, fogNear: 18, fogFar: 58 }
+        return { sun: '#ffb873', sunIntensity: 1.22, hemiSky: '#9c5145', hemiGround: '#4d4566', hemiIntensity: 0.92, ambient: 0.28, fogNear: 55, fogFar: 160, sunElev: 18 }
     }
     if (kind === 'beach') {
-        return { sun: '#ffe2b0', sunIntensity: 1.22, hemiSky: '#bfe4ff', hemiGround: '#d8c48a', hemiIntensity: 0.92, ambient: 0.32, fogNear: 22, fogFar: 70 }
+        return { sun: '#fff1cf', sunIntensity: 1.24, hemiSky: '#7dbcd6', hemiGround: '#5b87a8', hemiIntensity: 0.9, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 36 }
     }
     if (kind === 'frost') {
-        return { sun: '#f4f7ff', sunIntensity: 1.08, hemiSky: '#d5e4ef', hemiGround: '#c5d4e0', hemiIntensity: 0.95, ambient: 0.34, fogNear: 18, fogFar: 62 }
+        return { sun: '#fff2df', sunIntensity: 1.12, hemiSky: '#8baad0', hemiGround: '#6082a8', hemiIntensity: 0.94, ambient: 0.28, fogNear: 55, fogFar: 160, sunElev: 22 }
     }
     if (kind === 'dunes' || kind === 'bazaar') {
-        return { sun: '#ffd9a0', sunIntensity: 1.18, hemiSky: '#f0c98a', hemiGround: '#c4a15a', hemiIntensity: 0.84, ambient: 0.3, fogNear: 18, fogFar: 58 }
+        return { sun: '#ffd79a', sunIntensity: 1.2, hemiSky: '#84a4c4', hemiGround: '#73688c', hemiIntensity: 0.86, ambient: 0.24, fogNear: 55, fogFar: 160, sunElev: 20 }
     }
     if (kind === 'swamp') {
-        return { sun: '#e6f0b0', sunIntensity: 0.98, hemiSky: '#c9d5b0', hemiGround: '#3e6a38', hemiIntensity: 0.8, ambient: 0.3, fogNear: 12, fogFar: 42 }
+        return { sun: '#e6f0b0', sunIntensity: 0.98, hemiSky: '#c9d5b0', hemiGround: '#3e6a38', hemiIntensity: 0.8, ambient: 0.3, fogNear: 12, fogFar: 42, sunElev: 32 }
     }
     if (kind === 'village') {
-        return { sun: '#ffe6c0', sunIntensity: 1.05, hemiSky: '#e7eef2', hemiGround: '#7d8c78', hemiIntensity: 0.88, ambient: 0.32, fogNear: 8, fogFar: 28 }
+        return { sun: '#ffe6c0', sunIntensity: 1.05, hemiSky: '#e7eef2', hemiGround: '#7d8c78', hemiIntensity: 0.88, ambient: 0.32, fogNear: 8, fogFar: 28, sunElev: 30 }
     }
-    return { sun: '#ffe2b0', sunIntensity: 1.02, hemiSky: '#cfe8ff', hemiGround: '#7cb85a', hemiIntensity: 0.78, ambient: 0.18, fogNear: 28, fogFar: 88 }
+    return { sun: '#ffe3b3', sunIntensity: 1.16, hemiSky: '#89b4d2', hemiGround: '#62789c', hemiIntensity: 0.88, ambient: 0.22, fogNear: 55, fogFar: 160, sunElev: 28 }
 }
