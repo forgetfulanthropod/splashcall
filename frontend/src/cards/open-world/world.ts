@@ -3449,7 +3449,8 @@ function spawnPathStory(
         if (Math.hypot(x, z) > PLAY_RADIUS - 4) return true
         for (let i = 0; i < waterMarks.length; i++) {
             const mark = waterMarks[i]
-            if ((mark.kind === 'pond' || mark.kind === 'dock') && Math.hypot(x - mark.x, z - mark.z) < mark.r + 1.1) return true
+            const pad = mark.kind === 'pond' || mark.kind === 'dock' ? 1.1 : 0.8
+            if (Math.hypot(x - mark.x, z - mark.z) < mark.r + pad) return true
         }
         return false
     }

@@ -45,7 +45,9 @@ test('landmark pads flatten grove, well, shrine, ruin, camp, and dock', function
             if (kinds[mark.kind] !== true) continue
             const center = terrainHeight(mark.x, mark.z, world.hills)
             const edge = terrainHeight(mark.x + mark.r * 0.35, mark.z, world.hills)
+            const rim = terrainHeight(mark.x + Math.min(1.6, mark.r * 0.5), mark.z, world.hills)
             assert.ok(Math.abs(center - edge) < 0.28, ideas[i] + ' ' + mark.kind + ' pad slope ' + Math.abs(center - edge))
+            assert.ok(Math.abs(center - rim) < 0.04, ideas[i] + ' ' + mark.kind + ' pad interior ' + Math.abs(center - rim))
         }
     }
 })

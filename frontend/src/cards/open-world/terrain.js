@@ -157,8 +157,13 @@ function terrainHeight(x, z, hills) {
         const reach = Math.max(4.5, mark.r * 1.4)
         if (d >= reach) continue
         const padH = rawHeight(mark.x, mark.z, hillAmt)
-        const t = 1 - d / reach
-        const w = t * t * (3 - 2 * t)
+        // Keep the luma-sample interior flat so architecture pads sit above the mesh.
+        const inner = Math.max(2.2, Math.min(mark.r * 0.55, 3.2))
+        let w = 1
+        if (d > inner) {
+            const t = 1 - (d - inner) / Math.max(0.001, reach - inner)
+            w = t * t * (3 - 2 * t)
+        }
         h = h * (1 - w) + padH * w
     }
     for (let i = 0; i < activeTerrain.marks.length; i++) {
