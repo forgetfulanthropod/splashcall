@@ -423,17 +423,24 @@ function lookAxes(): { lookX: number, lookZ: number, perpX: number, perpZ: numbe
 
 function weenieSpot(
     heightAt: HeightAt,
-    marks: LandmarkSpot[]
+    marks: LandmarkSpot[],
+    biome: BiomeKind
 ): { x: number, z: number, y: number } {
     const axes = lookAxes()
-    let best = { x: axes.lookX * 68, z: axes.lookZ * 68, y: heightAt(axes.lookX * 68, axes.lookZ * 68), score: -999 }
-    for (let dist = 58; dist <= 78; dist += 2.2) {
-        for (let side = -2.2; side <= 2.2; side += 1.1) {
-            const x = axes.lookX * dist + axes.perpX * side
-            const z = axes.lookZ * dist + axes.perpZ * side
+    const sign = biome === 'beach' || biome === 'dunes' || biome === 'bazaar' ? -1 : 1
+    const baseAng = (biome === 'dunes' || biome === 'bazaar' ? 0.07 : 0.10) * sign
+    const seedDist = 84
+    const seedX = (axes.lookX * Math.cos(baseAng) + axes.perpX * Math.sin(baseAng)) * seedDist
+    const seedZ = (axes.lookZ * Math.cos(baseAng) + axes.perpZ * Math.sin(baseAng)) * seedDist
+    let best = { x: seedX, z: seedZ, y: heightAt(seedX, seedZ), score: -999 }
+    for (let dist = 78; dist <= 92; dist += 2.2) {
+        for (let wobble = -0.02; wobble <= 0.02; wobble += 0.01) {
+            const ang = baseAng + wobble * sign
+            const x = (axes.lookX * Math.cos(ang) + axes.perpX * Math.sin(ang)) * dist
+            const z = (axes.lookZ * Math.cos(ang) + axes.perpZ * Math.sin(ang)) * dist
             if (inWater(x, z, marks, 2.4)) continue
             const y = heightAt(x, z)
-            const score = y * 1.55 - Math.abs(side) * 0.12 - Math.abs(dist - 66) * 0.02
+            const score = y * 0.85 - Math.abs(dist - 84) * 0.04 - Math.abs(wobble) * 3
             if (score > best.score) best = { x, z, y, score }
         }
     }
@@ -452,32 +459,30 @@ function watchtower(
     y: number,
     z: number
 ): THREE.Group {
-    foundation(parts, x, y, z, 4.2, '#6a6458')
-    parts.push(cyl(2.05, 2.85, 22.5, '#8c897e', x, y + 0.2, z, 8))
-    parts.push(cyl(2.45, 2.2, 1.3, '#7a756c', x, y + 22.4, z, 8))
-    parts.push(box(5.2, 4.6, 5.2, '#e4d3b4', x, y + 23.5, z))
-    parts.push(box(5.6, 0.28, 5.6, '#6b4a2e', x, y + 28.0, z))
-    parts.push(cone(3.8, 4.8, '#8a5a32', x, y + 28.2, z, 8))
-    parts.push(cyl(0.22, 0.28, 2.6, '#6b4a2e', x, y + 32.8, z, 6))
-    glow.push(box(0.55, 0.7, 0.1, '#ffcc66', x, y + 24.8, z + 2.62))
-    glow.push(box(0.55, 0.7, 0.1, '#ffcc66', x + 2.62, y + 24.8, z))
+    foundation(parts, x, y, z, 3.6, '#6a6458')
+    parts.push(cyl(1.7, 2.55, 13.2, '#8c897e', x, y + 0.15, z, 8))
+    parts.push(cyl(2.05, 1.85, 0.75, '#7a756c', x, y + 13.2, z, 8))
+    parts.push(box(3.7, 3.0, 3.7, '#d9cbb4', x, y + 13.85, z))
+    parts.push(box(4.1, 0.24, 4.1, '#5e6873', x, y + 16.8, z))
+    parts.push(cone(2.65, 2.5, '#5e6873', x, y + 16.95, z, 8))
+    glow.push(box(0.42, 0.52, 0.08, '#ffcc66', x, y + 14.6, z + 1.88))
     const sails = new THREE.Group()
     sails.name = 'windmill-sails'
-    sails.position.set(x, y + 26.2, z)
+    sails.position.set(x, y + 15.5, z)
     sails.rotation.y = Math.atan2(-x, -z)
     const sailParts: THREE.BufferGeometry[] = []
-    const hub = new THREE.CylinderGeometry(0.28, 0.28, 0.42, 8)
+    const hub = new THREE.CylinderGeometry(0.22, 0.22, 0.34, 8)
     hub.rotateX(Math.PI / 2)
-    sailParts.push(paint(hub, '#8a684c'))
+    sailParts.push(paint(hub, '#3a2a22'))
     for (let i = 0; i < 4; i++) {
-        const blade = new THREE.BoxGeometry(0.72, 9.2, 0.12)
-        blade.translate(0, 4.6, 0)
+        const blade = new THREE.BoxGeometry(0.58, 6.2, 0.14)
+        blade.translate(0, 3.1, 0)
         blade.rotateZ((i / 4) * Math.PI * 2)
-        sailParts.push(paint(blade, '#f0e0c0'))
-        const spar = new THREE.BoxGeometry(0.16, 8.8, 0.16)
-        spar.translate(0, 4.4, 0)
+        sailParts.push(paint(blade, '#4a3528'))
+        const spar = new THREE.BoxGeometry(0.14, 5.9, 0.14)
+        spar.translate(0, 2.95, 0)
         spar.rotateZ((i / 4) * Math.PI * 2)
-        sailParts.push(paint(spar, '#6b4a2e'))
+        sailParts.push(paint(spar, '#3a2a22'))
     }
     const sailGeo = merge(sailParts)
     if (sailGeo != null) {
@@ -488,7 +493,7 @@ function watchtower(
         }))
         mesh.castShadow = false
         mesh.name = 'windmill-rotor'
-        mesh.position.z = 2.9
+        mesh.position.z = 2.05
         sails.add(mesh)
     }
     return sails
@@ -501,19 +506,19 @@ function headlandLighthouse(
     y: number,
     z: number
 ): THREE.Group {
-    foundation(parts, x, y, z, 3.8, '#8c897e')
-    parts.push(cyl(2.15, 2.55, 1.4, '#b9b19e', x, y + 0.15, z, 10))
-    const bands = 14
+    foundation(parts, x, y, z, 4.4, '#8c897e')
+    parts.push(cyl(2.55, 3.15, 1.6, '#b9b19e', x, y + 0.12, z, 10))
+    const bands = 6
     for (let i = 0; i < bands; i++) {
         const hex = i % 2 === 0 ? '#c84e42' : '#f2ede2'
         const t = i / bands
-        parts.push(cyl(1.55 - t * 0.42, 1.68 - t * 0.42, 2.15, hex, x, y + 1.5 + i * 2.15, z, 10))
+        parts.push(cyl(1.85 - t * 0.38, 2.05 - t * 0.38, 2.15, hex, x, y + 1.7 + i * 2.15, z, 10))
     }
-    const top = y + 1.5 + bands * 2.15
-    parts.push(cyl(1.55, 1.55, 0.16, '#1c1c1c', x, top, z, 12))
-    parts.push(cyl(0.92, 1.02, 1.35, '#d7eef4', x, top + 0.16, z, 10))
-    glow.push(sph(0.48, '#ffe27a', x, top + 0.85, z))
-    parts.push(cone(1.15, 1.15, '#c84e42', x, top + 1.5, z, 10))
+    const top = y + 1.7 + bands * 2.15
+    parts.push(cyl(1.72, 1.72, 0.18, '#1c1c1c', x, top, z, 12))
+    parts.push(cyl(1.05, 1.18, 1.55, '#d7eef4', x, top + 0.18, z, 10))
+    glow.push(sph(0.42, '#ffe27a', x, top + 0.95, z))
+    parts.push(cone(1.28, 1.05, '#c84e42', x, top + 1.7, z, 10))
     const beam = new THREE.Group()
     beam.name = 'lighthouse-beam'
     const coneGeo = new THREE.ConeGeometry(3.4, 16, 10, 1, true)
@@ -527,7 +532,7 @@ function headlandLighthouse(
         side: THREE.DoubleSide,
     })
     const mesh = new THREE.Mesh(coneGeo, mat)
-    mesh.position.set(x, top + 0.85, z)
+    mesh.position.set(x, top + 0.95, z)
     mesh.castShadow = false
     beam.add(mesh)
     return beam
@@ -540,16 +545,18 @@ function calderaSpire(
     y: number,
     z: number
 ): void {
-    foundation(parts, x, y, z, 5.4, '#2e2a33')
-    parts.push(cyl(3.2, 4.4, 5.2, '#342e38', x, y + 0.1, z, 6))
-    parts.push(cyl(2.25, 3.15, 24, '#3a3440', x, y + 5.1, z, 6))
-    parts.push(cyl(1.45, 2.15, 9.2, '#2a2630', x, y + 28.8, z, 6))
-    glow.push(cyl(2.35, 3.2, 0.48, '#f05b24', x, y + 10.2, z, 6))
-    glow.push(cyl(2.05, 2.7, 0.4, '#ff8a32', x, y + 17.4, z, 6))
-    glow.push(cyl(1.7, 2.25, 0.36, '#f0a040', x, y + 24.6, z, 6))
-    glow.push(cyl(0.95, 1.25, 1.7, '#ffe270', x, y + 37.8, z, 6))
-    glow.push(cone(1.15, 3.2, '#ff6a22', x, y + 39.3, z, 6))
-    glow.push(sph(0.72, '#ffe27a', x, y + 42.2, z))
+    foundation(parts, x, y, z, 5.8, '#2e2a33')
+    parts.push(cyl(4.1, 5.2, 2.2, '#342e38', x, y + 0.08, z, 6))
+    parts.push(cyl(3.2, 4.0, 1.8, '#3a3440', x, y + 2.2, z, 6))
+    glow.push(cyl(3.35, 4.15, 0.22, '#c45a28', x, y + 2.05, z, 6))
+    parts.push(cyl(1.85, 2.55, 14.6, '#3a3440', x, y + 3.9, z, 6))
+    glow.push(cyl(2.05, 2.7, 0.42, '#f05b24', x, y + 7.4, z, 6))
+    glow.push(cyl(1.85, 2.4, 0.38, '#ff8a32', x, y + 11.6, z, 6))
+    glow.push(cyl(1.62, 2.1, 0.34, '#f0a040', x, y + 15.6, z, 6))
+    parts.push(cyl(1.25, 1.7, 3.4, '#2a2630', x, y + 18.4, z, 6))
+    glow.push(cyl(0.72, 0.95, 1.15, '#ffe270', x, y + 21.6, z, 6))
+    glow.push(cone(1.15, 2.45, '#ff7a28', x, y + 22.6, z, 6))
+    glow.push(sph(0.62, '#ffe9a0', x, y + 24.8, z))
 }
 
 function mesaObelisk(
@@ -559,15 +566,17 @@ function mesaObelisk(
     y: number,
     z: number
 ): void {
-    foundation(parts, x, y, z, 9.2, '#a86448')
-    parts.push(cyl(8.2, 9.6, 6.4, '#c4a15a', x, y + 0.05, z, 7))
-    parts.push(cyl(6.5, 7.9, 5.6, '#bd8557', x, y + 6.2, z, 7))
-    parts.push(cyl(4.9, 6.3, 5.1, '#c4a15a', x, y + 11.6, z, 7))
-    parts.push(cyl(3.4, 4.7, 4.4, '#bd8557', x, y + 16.5, z, 7))
-    parts.push(box(2.1, 18.4, 2.1, '#f0d8a0', x, y + 20.7, z, 0.2))
-    parts.push(cone(1.55, 3.4, '#e2b340', x, y + 39.0, z, 4))
-    glow.push(cyl(1.85, 1.85, 0.28, '#ffe27a', x, y + 38.2, z, 12))
-    glow.push(sph(0.48, '#ffe9a0', x, y + 42.2, z))
+    foundation(parts, x, y, z, 8.6, '#a86448')
+    parts.push(cyl(7.6, 8.6, 3.2, '#c4a15a', x, y - 0.4, z, 8))
+    parts.push(cyl(7.4, 7.8, 0.5, '#bd8557', x, y + 2.75, z, 8))
+    parts.push(cyl(5.5, 6.2, 2.9, '#c4a15a', x, y + 3.2, z, 8))
+    parts.push(cyl(5.3, 5.7, 0.46, '#bd8557', x, y + 6.05, z, 8))
+    parts.push(cyl(3.6, 4.2, 2.6, '#d7b57a', x, y + 6.45, z, 8))
+    parts.push(cyl(3.4, 3.8, 0.4, '#bd8557', x, y + 9.0, z, 8))
+    parts.push(box(1.15, 10.4, 1.15, '#f0d8a0', x, y + 9.35, z, 0.18))
+    parts.push(cone(0.85, 1.7, '#e2b340', x, y + 19.7, z, 4))
+    glow.push(cyl(1.15, 1.15, 0.2, '#ffe27a', x, y + 19.35, z, 12))
+    glow.push(sph(0.28, '#ffe9a0', x, y + 21.35, z))
 }
 
 function alpineShrine(
@@ -577,13 +586,12 @@ function alpineShrine(
     y: number,
     z: number
 ): void {
-    foundation(parts, x, y, z, 5.8, '#5e6873')
+    foundation(parts, x, y, z, 5.2, '#5e6873')
     const tiers = [
-        { y: 0.2, w: 6.8, h: 5.0, roof: 7.8 },
-        { y: 6.6, w: 5.6, h: 4.6, roof: 6.6 },
-        { y: 12.6, w: 4.5, h: 4.2, roof: 5.5 },
-        { y: 18.2, w: 3.5, h: 3.8, roof: 4.4 },
-        { y: 23.4, w: 2.6, h: 3.4, roof: 3.4 },
+        { y: 0.15, w: 5.6, h: 3.6, roof: 6.6 },
+        { y: 4.7, w: 4.6, h: 3.3, roof: 5.5 },
+        { y: 8.9, w: 3.6, h: 3.0, roof: 4.4 },
+        { y: 12.8, w: 2.7, h: 2.7, roof: 3.4 },
     ]
     for (let i = 0; i < tiers.length; i++) {
         const tier = tiers[i]
@@ -598,8 +606,8 @@ function alpineShrine(
         glow.push(sph(0.16, '#f2c56a', x - tier.w * 0.42, base + tier.h * 0.55, z + tier.w * 0.42))
         glow.push(sph(0.16, '#f2c56a', x + tier.w * 0.42, base + tier.h * 0.55, z + tier.w * 0.42))
     }
-    parts.push(cyl(0.16, 0.2, 6.2, '#c8433b', x, y + 28.2, z, 6))
-    glow.push(sph(0.34, '#ffe27a', x, y + 34.6, z))
+    parts.push(cyl(0.12, 0.16, 3.4, '#c8433b', x, y + 16.6, z, 6))
+    glow.push(sph(0.24, '#ffe27a', x, y + 20.2, z))
 }
 
 function scenicSpot(mark: LandmarkSpot, biome: BiomeKind): { x: number, z: number } {
@@ -703,7 +711,7 @@ export function spawnArchitecture(
         solid.push(sph(0.35, '#e6eef4', hero.x - 1.6, heightAt(hero.x - 1.6, hero.z) + 0.2, hero.z, 0.7))
     }
 
-    const weenie = weenieSpot(heightAt, marks)
+    const weenie = weenieSpot(heightAt, marks, biome)
     if (biome === 'meadow' || biome === 'village') {
         animated.push(watchtower(solid, glow, weenie.x, weenie.y, weenie.z))
     } else if (biome === 'beach') {

@@ -82,9 +82,9 @@ export function terrainLookFor(kind: TerrainBiome, spec: WorldSpec): TerrainLook
     if (kind === 'ember') {
         return paintFromPalette({
             low: spec.palette.low || '#443d44',
-            high: '#54474d',
-            slope: '#342e38',
-            dirt: '#3a3238',
+            high: '#52484f',
+            slope: '#443d44',
+            dirt: '#4a4248',
             rock: spec.palette.rock || '#2e2a33',
             haze: haze || '#ea9b68',
             wet: '#3a3238',
@@ -220,10 +220,11 @@ const FRAG_PAINT = [
     '  owPaint = mix(owPaint, vec3(0.941, 0.776, 0.549), band * 0.12);',
     '}',
     'if (uKind > 1.5 && uKind < 2.5) {',
-    '  owPaint = mix(uLow, uHigh, clamp(owMacro * 0.62 + owBrush * 0.28, 0.0, 1.0));',
-    '  owPaint = mix(owPaint, uSlope, owBrush * 0.28);',
+    '  owPaint = mix(uLow, uHigh, clamp(owMacro * 0.55 + owBrush * 0.32, 0.0, 1.0));',
+    '  owPaint = mix(owPaint, uHigh, 0.16);',
+    '  owPaint = mix(owPaint, uSlope, owBrush * 0.18);',
     '  float plate = owFbm(owXz / 2.4 + 2.2);',
-    '  owPaint *= mix(0.90, 1.08, plate);',
+    '  owPaint *= mix(0.96, 1.10, plate);',
     '  float vein = abs(sin(owXz.x * 0.21 + owMacro * 5.0) * cos(owXz.y * 0.17 - owBrush * 4.0));',
     '  float crack = smoothstep(0.84, 0.97, vein);',
     '  owPaint = mix(owPaint, vec3(0.941, 0.357, 0.141), crack * 0.62);',
@@ -357,7 +358,7 @@ export function applyTerrainArt(
         )
         mat.userData.owShader = shader
     }
-    mat.customProgramCacheKey = () => 'ow-terrain-paint-v5'
+    mat.customProgramCacheKey = () => 'ow-terrain-paint-v6'
     mat.needsUpdate = true
 }
 
