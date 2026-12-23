@@ -168,6 +168,21 @@ export function boulderGeometry(): THREE.BufferGeometry {
     return merge([a, b, c])
 }
 
+function clearFrostSpawnEdge(x: number, z: number): { x: number, z: number } {
+    const lookX = -Math.sin(0.62)
+    const lookZ = -Math.cos(0.62)
+    const rightX = Math.cos(0.62)
+    const rightZ = -Math.sin(0.62)
+    const along = x * lookX + z * lookZ
+    const side = x * rightX + z * rightZ
+    const dist = Math.hypot(x, z)
+    if (dist < 16 && along > -8 && along < 14 && side > 0.15) {
+        const push = 10.5
+        return { x: x + rightX * push + lookX * 3.4, z: z + rightZ * push + lookZ * 3.4 }
+    }
+    return { x, z }
+}
+
 function windLook(mat: THREE.MeshStandardMaterial): void {
     mat.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = { value: 0 }
@@ -334,7 +349,8 @@ export function spawnFoliage(
         const info = ASSET_INFO[spot.asset]
         const height = info == null ? 5.6 : info.targetHeight
         const scale = (height / 3.4) * spot.scale
-        dummy.position.set(spot.x, heightAt(spot.x, spot.z), spot.z)
+        const placed = biome === 'frost' ? clearFrostSpawnEdge(spot.x, spot.z) : { x: spot.x, z: spot.z }
+        dummy.position.set(placed.x, heightAt(placed.x, placed.z), placed.z)
         dummy.rotation.set(0, spot.yaw, 0)
         dummy.scale.setScalar(scale)
         dummy.updateMatrix()
@@ -342,16 +358,16 @@ export function spawnFoliage(
         canopies.push({
             mesh: treeMesh,
             index: i,
-            x: spot.x,
-            y: heightAt(spot.x, spot.z) + height * 0.62,
-            z: spot.z,
+            x: placed.x,
+            y: heightAt(placed.x, placed.z) + height * 0.62,
+            z: placed.z,
             radius: Math.max(0.7, height * 0.28),
         })
         const id = 'tree#' + i
         fadeGroups.set(id, [{ mesh: treeMesh, index: i }])
         fadeGroupOf.set(treeMesh.uuid + ':' + i, id)
         if (info != null && info.collide > 0) {
-            colliders.push({ x: spot.x, z: spot.z, r: info.collide * spot.scale })
+            colliders.push({ x: placed.x, z: placed.z, r: info.collide * spot.scale })
         }
     }
     treeMesh.instanceMatrix.needsUpdate = true
