@@ -45,7 +45,7 @@ import {
 } from './spec'
 
 const PLAY_RADIUS = 23
-const RIM_START = 20
+const RIM_START = 22
 const WALK_SPEED = 3.15
 const RUN_SPEED = 6.4
 const GRAVITY = 18
@@ -351,7 +351,7 @@ export function mountWorld(
     let jumpBuffer = 0
     const savedYaw = spawn != null && Number.isFinite(spawn.yaw) ? spawn.yaw : null
     let camYaw = savedYaw == null ? 0.62 : savedYaw - Math.PI
-    let camPitch = 0.46
+    let camPitch = 0.32
     let facing = savedYaw == null ? camYaw + Math.PI : savedYaw
     let snapCam = true
     let anim: AnimName = 'idle'
@@ -1839,11 +1839,13 @@ export function mountWorld(
     }
 
     function spawnLandmark(mark: { id: string, kind: string, x: number, z: number, r: number }): void {
-        const style = landmarkStyle(mark.kind)
+        const kind = biomeKind(spec)
+        const style = landmarkStyle(mark.kind, kind)
         const y = heightAt(mark.x, mark.z)
         const radius = Math.max(1.5, mark.r)
-        if (style.water) {
-            const lava = biomeKind(spec) === 'ember'
+        const lavaPool = kind === 'ember' && (style.water || mark.kind === 'ruin' || mark.kind === 'camp')
+        if (style.water || lavaPool) {
+            const lava = kind === 'ember'
             const rim = makeShoreRim(radius, lava, y + 0.03, mark.x, mark.z)
             scene.add(rim)
             const water = makeWaterSurface(radius * 0.96, lava, y + 0.08, mark.x, mark.z)
@@ -1851,21 +1853,21 @@ export function mountWorld(
             art.waters.push(water)
         } else {
             const rim = new THREE.Mesh(
-                new THREE.CylinderGeometry(radius * 1.08, radius * 1.12, 0.14, 20),
+                new THREE.CylinderGeometry(radius * 1.06, radius * 1.1, 0.1, 40),
                 padMaterial(style.rim, false)
             )
             rim.position.set(mark.x, y + 0.02, mark.z)
             scene.add(rim)
             const pad = new THREE.Mesh(
-                new THREE.CylinderGeometry(radius * 0.78, radius * 0.78, 0.05, 20),
-                padMaterial(style.fill, style.water)
+                new THREE.CylinderGeometry(radius * 0.82, radius * 0.82, 0.045, 40),
+                padMaterial(style.fill, false)
             )
-            pad.position.set(mark.x, y + 0.07, mark.z)
+            pad.position.set(mark.x, y + 0.06, mark.z)
             pad.receiveShadow = true
             pad.name = 'landmark-fill'
             scene.add(pad)
             const post = new THREE.Mesh(
-                new THREE.CylinderGeometry(0.08, 0.14, 0.42, 5),
+                new THREE.CylinderGeometry(0.08, 0.14, 0.42, 8),
                 padMaterial(style.rim, false)
             )
             post.position.set(mark.x, y + 0.28, mark.z)
@@ -2910,8 +2912,8 @@ function terrainHeight(x: number, z: number, hills = 0.35): number {
         Math.sin(x * 0.15) * Math.cos(z * 0.13) * 0.25 * amp +
         Math.sin(x * 0.05 + 2.0) * Math.sin(z * 0.055) * 0.38 * amp
     if (r <= RIM_START) return gentle
-    const t = (r - RIM_START) / 6
-    return gentle + Math.pow(t, 1.55) * 7
+    const t = (r - RIM_START) / 8
+    return gentle + Math.pow(Math.min(1, t), 1.35) * 1.7
 }
 
 function makeGround(spec: WorldSpec, pixels: Uint8Array): THREE.Mesh {
@@ -3440,13 +3442,21 @@ function readCanvas(renderer: THREE.WebGLRenderer, canvas: HTMLCanvasElement, x:
     }
 }
 
-function landmarkStyle(kind: string): { fill: string, rim: string, water: boolean } {
+function landmarkStyle(kind: string, biome: string): { fill: string, rim: string, water: boolean } {
     if (kind === 'pond' || kind === 'dock') return { fill: '#0b3e52', rim: '#041820', water: true }
-    if (kind === 'grove') return { fill: '#121814', rim: '#0a0e0c', water: false }
-    if (kind === 'well' || kind === 'shrine') return { fill: '#26221c', rim: '#12100c', water: false }
-    if (kind === 'camp') return { fill: '#241c18', rim: '#100c0a', water: false }
-    if (kind === 'bridge') return { fill: '#221c16', rim: '#100c08', water: false }
-    return { fill: '#201e1a', rim: '#0e0c0a', water: false }
+    if (kind === 'grove') return { fill: '#2a3a24', rim: '#1e2c1a', water: false }
+    if (biome === 'beach' || biome === 'dunes' || biome === 'bazaar') {
+        if (kind === 'well' || kind === 'shrine') return { fill: '#cbb892', rim: '#b7a47a', water: false }
+        if (kind === 'camp') return { fill: '#d8c48a', rim: '#c4b07a', water: false }
+        return { fill: '#d2c094', rim: '#bba87c', water: false }
+    }
+    if (biome === 'ember') {
+        return { fill: '#3a2e2a', rim: '#2a2220', water: false }
+    }
+    if (kind === 'well' || kind === 'shrine') return { fill: '#6d6248', rim: '#534a38', water: false }
+    if (kind === 'camp') return { fill: '#5a4a38', rim: '#433628', water: false }
+    if (kind === 'bridge') return { fill: '#6a5844', rim: '#4e4032', water: false }
+    return { fill: '#4a4034', rim: '#383028', water: false }
 }
 
 function assetUrl(file: string): string {

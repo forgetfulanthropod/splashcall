@@ -157,8 +157,10 @@ const WATER_FRAG = [
     '  col = mix(col, uFoam, foam * (1.0 - uLava * 0.35));',
     '  if (uLava > 0.5) {',
     '    float crack = smoothstep(0.35, 0.8, ripple);',
-    '    col = mix(col, vec3(1.0, 0.55, 0.12), crack * 0.35);',
-    '    col += vec3(0.45, 0.12, 0.02) * (0.4 + 0.3 * sin(uTime * 2.0 + r * 8.0));',
+    '    col = mix(col, vec3(1.0, 0.72, 0.22), crack * 0.55);',
+    '    col += vec3(0.55, 0.22, 0.04) * (0.55 + 0.35 * sin(uTime * 2.0 + r * 8.0));',
+    '    float crust = smoothstep(0.55, 0.95, r) * (0.35 + 0.25 * sin(r * 18.0 + uTime));',
+    '    col = mix(col, vec3(0.18, 0.1, 0.08), crust);',
     '  }',
     '  float alpha = mix(0.78, 0.94, depth);',
     '  gl_FragColor = vec4(col, alpha);',
@@ -196,7 +198,7 @@ const PARTICLE_FRAG = [
     '  if (d > 1.0) discard;',
     '  float glow = smoothstep(1.0, 0.15, d);',
     '  float twinkle = 0.55 + 0.45 * sin(uTime * 3.0 + vPhase * 12.0);',
-    '  gl_FragColor = vec4(uColor, glow * twinkle * 0.72);',
+    '  gl_FragColor = vec4(uColor, glow * twinkle * 0.42);',
     '  #include <encodings_fragment>',
     '}',
 ].join('\n')
@@ -452,9 +454,9 @@ export function makeWaterSurface(
         uniforms: {
             uTime: { value: 0 },
             uAmp: { value: lava ? 0.55 : 1 },
-            uShallow: { value: lin(lava ? '#ffb347' : '#7fd4c8') },
-            uDeep: { value: lin(lava ? '#c43a12' : '#1d6f8a') },
-            uFoam: { value: lin(lava ? '#ffd27a' : '#e8fff8') },
+            uShallow: { value: lin(lava ? '#ffd27a' : '#7fd4c8') },
+            uDeep: { value: lin(lava ? '#ff6a1a' : '#1d6f8a') },
+            uFoam: { value: lin(lava ? '#3a2420' : '#e8fff8') },
             uSunDir: { value: new THREE.Vector3(0.35, 0.8, 0.3).normalize() },
             uSunColor: { value: lin('#fff1c8') },
             uLava: { value: lava ? 1 : 0 },
@@ -474,14 +476,14 @@ export function makeWaterSurface(
 }
 
 export function makeShoreRim(radius: number, lava: boolean, y: number, x: number, z: number): THREE.Mesh {
-    const geo = new THREE.RingGeometry(radius * 0.92, radius * 1.14, 40)
+    const geo = new THREE.RingGeometry(radius * 0.94, radius * 1.12, 48)
     geo.rotateX(-Math.PI / 2)
     const mat = new THREE.MeshStandardMaterial({
-        color: lin(lava ? '#3a2420' : '#cbb892'),
-        roughness: 0.92,
-        metalness: 0.02,
+        color: lin(lava ? '#3a2a24' : '#d8c8a4'),
+        roughness: 0.96,
+        metalness: 0.01,
         emissive: lava ? lin('#ff6a22') : new THREE.Color(0x000000),
-        emissiveIntensity: lava ? 0.35 : 0,
+        emissiveIntensity: lava ? 0.28 : 0,
     })
     const mesh = new THREE.Mesh(geo, mat)
     mesh.position.set(x, y, z)
@@ -492,7 +494,7 @@ export function makeShoreRim(radius: number, lava: boolean, y: number, x: number
 
 function particlePalette(kind: BiomeKind): { color: string, count: number, size: number, rise: number } {
     if (kind === 'ember') return { color: '#ff9a3c', count: 180, size: 2.4, rise: 0.55 }
-    if (kind === 'beach') return { color: '#f4fbff', count: 140, size: 1.8, rise: 0.12 }
+    if (kind === 'beach') return { color: '#f0d2a0', count: 110, size: 1.5, rise: 0.08 }
     if (kind === 'frost') return { color: '#f4f8ff', count: 200, size: 1.7, rise: -0.35 }
     if (kind === 'dunes' || kind === 'bazaar') return { color: '#f0d2a0', count: 120, size: 1.8, rise: 0.08 }
     if (kind === 'village' || kind === 'coast' || kind === 'swamp') return { color: '#e7eef2', count: 110, size: 2.6, rise: 0.06 }
@@ -664,8 +666,8 @@ export function makeBiomeAccents(
         geo.dispose()
         flat.dispose()
     }
-    const pushCyl = (x: number, y: number, z: number, r: number, h: number, hex: string): void => {
-        const geo = new THREE.CylinderGeometry(r * 0.7, r, h, 6)
+    const pushCyl = (x: number, y: number, z: number, r: number, h: number, hex: string, sides = 6): void => {
+        const geo = new THREE.CylinderGeometry(r * 0.7, r, h, sides)
         geo.translate(x, y + h / 2, z)
         const flat = geo.toNonIndexed()
         const pos = flat.getAttribute('position')
@@ -677,6 +679,35 @@ export function makeBiomeAccents(
         geo.dispose()
         flat.dispose()
     }
+    const pushPalm = (x: number, y: number, z: number, yaw: number, height: number): void => {
+        const lean = 0.18
+        for (let s = 0; s < 5; s++) {
+            const t = s / 5
+            const px = x + Math.sin(yaw) * lean * t * t * 1.4
+            const pz = z + Math.cos(yaw) * lean * t * t * 1.4
+            pushCyl(px, y + t * height, pz, 0.13 - t * 0.05, height / 5 + 0.04, s % 2 === 0 ? '#8a5a32' : '#7a4e2c', 7)
+        }
+        const crownY = y + height
+        const crownX = x + Math.sin(yaw) * lean * 1.4
+        const crownZ = z + Math.cos(yaw) * lean * 1.4
+        for (let f = 0; f < 6; f++) {
+            const fang = yaw + f / 6 * Math.PI * 2
+            const geo = new THREE.BoxGeometry(0.16, 0.04, 1.35)
+            geo.translate(0, 0, 0.62)
+            geo.rotateX(-0.55 - (f % 2) * 0.12)
+            geo.rotateY(fang)
+            geo.translate(crownX, crownY, crownZ)
+            const flat = geo.toNonIndexed()
+            const pos = flat.getAttribute('position')
+            const tint = lin(f % 2 === 0 ? '#5e8f45' : '#6fa050')
+            for (let i = 0; i < pos.count; i++) {
+                positions.push(pos.getX(i), pos.getY(i), pos.getZ(i))
+                colors.push(tint.r, tint.g, tint.b)
+            }
+            geo.dispose()
+            flat.dispose()
+        }
+    }
 
     if (kind === 'beach') {
         for (let i = 0; i < 10; i++) {
@@ -685,8 +716,7 @@ export function makeBiomeAccents(
             const x = Math.cos(ang) * rad
             const z = Math.sin(ang) * rad
             if (inWater(x, z, marks, 0.2)) continue
-            pushCyl(x, heightAt(x, z), z, 0.12, 2.4 + rand() * 0.8, '#8a5a32')
-            pushBox(x, heightAt(x, z) + 2.2, z, 1.4, 0.08, 0.28, '#5e8f45', rand() * 3)
+            pushPalm(x, heightAt(x, z), z, rand() * Math.PI * 2, 2.5 + rand() * 0.7)
         }
         for (let i = 0; i < 18; i++) {
             const ang = rand() * Math.PI * 2
@@ -702,7 +732,10 @@ export function makeBiomeAccents(
             const x = Math.cos(ang) * rad
             const z = Math.sin(ang) * rad
             if (inWater(x, z, marks, 0.3)) continue
-            pushCyl(x, heightAt(x, z), z, 0.28 + rand() * 0.2, 1.1 + rand() * 1.4, '#3a2a28')
+            const h = 1.2 + rand() * 1.5
+            const y = heightAt(x, z)
+            pushCyl(x, y, z, 0.26 + rand() * 0.12, h, '#2a2422', 6)
+            pushCyl(x, y + 0.08, z, 0.3, 0.12, '#ff6a22', 6)
         }
     } else if (kind === 'meadow' || kind === 'village' || kind === 'bazaar') {
         for (let i = 0; i < 8; i++) {
@@ -734,7 +767,7 @@ export function makeBiomeAccents(
         roughness: 0.78,
         metalness: 0.04,
         emissive: kind === 'ember' ? lin('#ff6a22') : kind === 'meadow' || kind === 'village' || kind === 'bazaar' ? lin('#ffcc66') : new THREE.Color(0x000000),
-        emissiveIntensity: kind === 'ember' ? 0.22 : kind === 'meadow' || kind === 'village' || kind === 'bazaar' ? 0.18 : 0,
+        emissiveIntensity: kind === 'ember' ? 0.08 : kind === 'meadow' || kind === 'village' || kind === 'bazaar' ? 0.18 : 0,
     })
     const mesh = new THREE.Mesh(geo, mat)
     mesh.castShadow = true

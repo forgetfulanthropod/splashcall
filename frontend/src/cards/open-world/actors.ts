@@ -336,36 +336,30 @@ export function dressAdventurer(root: THREE.Object3D, tint: string): void {
     })
     const outfit = new THREE.Group()
     outfit.name = 'outfit'
-    const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.28, 8, 1, true), tunic)
-    hem.position.y = -0.02
-    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.028, 6, 12), leather)
+    const vest = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.4, 0.2), tunic)
+    vest.position.set(0, 0.04, 0.01)
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.16), accent)
+    collar.position.set(0, 0.24, 0.02)
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.026, 6, 14), leather)
     belt.rotation.x = Math.PI / 2
-    belt.position.y = 0.08
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.03), accent)
-    buckle.position.set(0, 0.08, 0.16)
-    const sash = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.03), accent)
-    sash.position.set(0.12, -0.08, 0.1)
-    outfit.add(hem, belt, buckle, sash)
-    const pelvis = findBone(root, 'pelvis') || findBone(root, 'spine_01') || root
-    pelvis.add(outfit)
-    const bootL = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.16, 7), boot)
+    belt.position.y = -0.16
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.03), accent)
+    buckle.position.set(0, -0.16, 0.15)
+    const capelet = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.04), accent)
+    capelet.position.set(0, 0.16, -0.12)
+    outfit.add(vest, collar, belt, buckle, capelet)
+    const torso = findBone(root, 'spine_02') || findBone(root, 'spine_01') || findBone(root, 'pelvis') || root
+    torso.add(outfit)
+    const bootL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.16), boot)
     bootL.name = 'outfit'
-    bootL.position.y = -0.02
+    bootL.position.set(0, -0.02, 0.04)
     const bootR = bootL.clone()
     bootR.name = 'outfit'
-    const calfL = findBone(root, 'calf_l')
-    const calfR = findBone(root, 'calf_r')
-    ;(calfL == null ? outfit : calfL).add(bootL)
-    ;(calfR == null ? outfit : calfR).add(bootR)
-    const cuffL = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.016, 5, 10), leather)
-    cuffL.name = 'outfit'
-    const cuffR = cuffL.clone()
-    cuffR.name = 'outfit'
-    const armL = findBone(root, 'lowerarm_l')
-    const armR = findBone(root, 'lowerarm_r')
-    if (armL != null) armL.add(cuffL)
-    if (armR != null) armR.add(cuffR)
-    const dressBits: THREE.Object3D[] = [outfit, bootL, bootR, cuffL, cuffR]
+    const footL = findBone(root, 'foot_l')
+    const footR = findBone(root, 'foot_r')
+    ;(footL == null ? outfit : footL).add(bootL)
+    ;(footR == null ? outfit : footR).add(bootR)
+    const dressBits: THREE.Object3D[] = [outfit, bootL, bootR]
     for (let i = 0; i < dressBits.length; i++) {
         dressBits[i].traverse((obj) => {
             const mesh = obj as THREE.Mesh
