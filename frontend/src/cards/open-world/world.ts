@@ -818,11 +818,15 @@ export function mountWorld(
             camLook.lerp(talkLook, blend)
         }
         resolveOcclusion(camLook)
-        // The talk pose eases over 300 ms. Copy that pose directly for the
-        // ease and a short hold after it, so a late frame cannot lerp
-        // onward from a half-eased camera.
+        if (blend > 0.92 && talkEnemy != null && talkEnemy.alive) {
+            aimTalkFrom(talkEnemy, desiredCam)
+            camLook.copy(talkLook)
+        }
+        // The talk pose eases over 300 ms. Copy that pose directly while a
+        // conversation is open, so a late frame cannot lerp onward from a
+        // half-eased camera and drop the speaker down the screen.
         const talkAge = talkStamp > 0 ? performance.now() - talkStamp : 1e9
-        if (snapCam || talkAge < 1000) {
+        if (snapCam || talkAge < 1000 || talkGoal > 0 || talkBlend > 0.001) {
             camera.position.copy(desiredCam)
             snapCam = false
         } else {
@@ -903,14 +907,39 @@ export function mountWorld(
         const rx = Math.cos(facing)
         const rz = -Math.sin(facing)
         const back = 7.4
-        talkCam.set(
-            pos.x - fx * back + rx * 1.15,
-            pos.y + 1.85,
-            pos.z - fz * back + rz * 1.15
-        )
+        const camX = pos.x - fx * back + rx * 1.15
+        const camZ = pos.z - fz * back + rz * 1.15
+        const camY = Math.max(pos.y + 1.85, heightAt(camX, camZ) + 1.55)
+        talkCam.set(camX, camY, camZ)
         const savedPos = camera.position.clone()
         const savedQuat = camera.quaternion.clone()
         camera.position.copy(talkCam)
+        let lo = feetY - 2
+        let hi = headY + 0.4
+        const head = new THREE.Vector3(enemy.x, headY, enemy.z)
+        for (let i = 0; i < 8; i++) {
+            const mid = (lo + hi) / 2
+            camera.lookAt(enemy.x, mid, enemy.z)
+            camera.updateMatrixWorld(true)
+            const proj = head.clone().project(camera)
+            const frac = (1 - proj.y) * 0.5
+            if (frac > 0.275) hi = mid
+            else lo = mid
+        }
+        talkLook.set(enemy.x, (lo + hi) / 2, enemy.z)
+        camera.position.copy(savedPos)
+        camera.quaternion.copy(savedQuat)
+        camera.updateMatrixWorld(true)
+    }
+
+    function aimTalkFrom(enemy: Enemy, from: THREE.Vector3): void {
+        enemy.root.updateMatrixWorld(true)
+        const box = new THREE.Box3().setFromObject(enemy.root)
+        const headY = box.isEmpty() ? enemy.root.position.y + 1.5 : box.max.y
+        const feetY = box.isEmpty() ? enemy.root.position.y : box.min.y
+        const savedPos = camera.position.clone()
+        const savedQuat = camera.quaternion.clone()
+        camera.position.copy(from)
         let lo = feetY - 2
         let hi = headY + 0.4
         const head = new THREE.Vector3(enemy.x, headY, enemy.z)
@@ -2990,6 +3019,22 @@ export function mountWorld(
             talkFrom = talkBlend
             talkStamp = performance.now()
             canvas.dataset.talkAt = String(talkStamp)
+            if (talkGoal > 0 && talkEnemy != null && talkEnemy.alive) {
+                // Frame the speaker before the dialogue panel paints. The
+                // panel can appear on the same turn that opens the talk, and
+                // a later ease would leave the head low on the screen.
+                poseTalk(talkEnemy)
+                desiredCam.copy(talkCam)
+                camLook.copy(talkLook)
+                resolveOcclusion(camLook)
+                aimTalkFrom(talkEnemy, desiredCam)
+                camera.position.copy(desiredCam)
+                camera.lookAt(talkLook.x, talkLook.y, talkLook.z)
+                camera.updateMatrixWorld(true)
+                talkBlend = 1
+                talkFrom = 1
+                snapCam = true
+            }
         },
         speakerScreen(): { npcId: string, name: string, head: { x: number, y: number }, feet: { x: number, y: number } } | null {
             const enemy = talkEnemy

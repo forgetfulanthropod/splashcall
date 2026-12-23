@@ -5,6 +5,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { hashString, mulberry32 } = require('./rng')
+const { PLAY_RADIUS } = require('./constants')
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { catalogEntry, legacyToItemDefs } = require('./items')
 
@@ -498,8 +499,8 @@ function decorateNpc(enemy, item, ids) {
         loot,
     }
     if (Number.isFinite(Number(source.x)) && Number.isFinite(Number(source.z))) {
-        out.x = round3(clamp(Number(source.x), -16, 16, 0))
-        out.z = round3(clamp(Number(source.z), -16, 16, 0))
+        out.x = round3(clamp(Number(source.x), -(PLAY_RADIUS - 3), PLAY_RADIUS - 3, 0))
+        out.z = round3(clamp(Number(source.z), -(PLAY_RADIUS - 3), PLAY_RADIUS - 3, 0))
     }
     return out
 }
@@ -550,8 +551,8 @@ function sanitizeGoods(raw) {
         if (ids[item] !== true) continue
         pickups.push({
             item,
-            x: round3(clamp(Number(spot.x), -16, 16, 0)),
-            z: round3(clamp(Number(spot.z), -16, 16, 0)),
+            x: round3(clamp(Number(spot.x), -(PLAY_RADIUS - 3), PLAY_RADIUS - 3, 0)),
+            z: round3(clamp(Number(spot.z), -(PLAY_RADIUS - 3), PLAY_RADIUS - 3, 0)),
         })
     }
     return { items, equipables, pickups, ids }
