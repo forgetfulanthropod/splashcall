@@ -32,7 +32,7 @@ const PHONE_CHROME_GAP = 4
 
 const JOYSTICK_LEFT = 16
 const JOYSTICK_BOTTOM = 16
-const JOYSTICK_SIZE = 76
+const JOYSTICK_SIZE = 72
 
 const BAG_GUTTER = 112
 const DESKTOP_BAG_LEFT = 16
@@ -56,6 +56,22 @@ const CARDS_SAFE_PHONE_RIGHT = 84
 const CARDS_SAFE_PHONE_BOTTOM = 104
 const CARDS_SAFE_DESKTOP_RIGHT = 96
 const CARDS_SAFE_DESKTOP_BOTTOM = 112
+
+const ABILITY_PHONE_HIT = 44
+const ABILITY_PHONE_VISUAL = 26
+const ABILITY_PHONE_LEFT = 12
+const ABILITY_PHONE_BOTTOM = 148
+const ABILITY_PHONE_GAP = 4
+const ABILITY_DESKTOP_HIT = 30
+const ABILITY_DESKTOP_VISUAL = 28
+const ABILITY_DESKTOP_LEFT = 14
+const ABILITY_DESKTOP_BOTTOM = 64
+const ABILITY_DESKTOP_GAP = 4
+const BATTLE_STRIKE = 60
+const BATTLE_SIDE = 46
+const BATTLE_PHONE_STRIKE_RIGHT = 86
+const BATTLE_PHONE_STRIKE_BOTTOM = 20
+const CHROME_PHONE_HIT = 44
 
 const NOTICE_MS = 3000
 const NOTE_FLASH_MS = 2500
@@ -346,6 +362,41 @@ function anyOverlap(list, others) {
     return false
 }
 
+function abilityBarRects(touch) {
+    const ids = ['gale', 'spin', 'aegis', 'pulse']
+    const hit = touch === true ? ABILITY_PHONE_HIT : ABILITY_DESKTOP_HIT
+    const left0 = touch === true ? ABILITY_PHONE_LEFT : ABILITY_DESKTOP_LEFT
+    const bottom = touch === true ? ABILITY_PHONE_BOTTOM : ABILITY_DESKTOP_BOTTOM
+    const gap = touch === true ? ABILITY_PHONE_GAP : ABILITY_DESKTOP_GAP
+    return ids.map(function (id, index) {
+        return Object.assign({ id: id }, box(left0 + index * (hit + gap), bottom, hit, hit))
+    })
+}
+
+function battleActionRects(viewportWidth, viewportHeight, touch) {
+    const vw = Number(viewportWidth) || (touch === true ? 412 : 1280)
+    if (touch === true) {
+        const strikeLeft = vw - BATTLE_PHONE_STRIKE_RIGHT - BATTLE_STRIKE
+        const strike = Object.assign({ id: 'strike' }, box(strikeLeft, BATTLE_PHONE_STRIKE_BOTTOM, BATTLE_STRIKE, BATTLE_STRIKE))
+        const guard = Object.assign({ id: 'guard' }, box(strikeLeft - BATTLE_SIDE - 8, BATTLE_PHONE_STRIKE_BOTTOM + 108, BATTLE_SIDE, BATTLE_SIDE))
+        const dodge = Object.assign({ id: 'dodge' }, box(strikeLeft, BATTLE_PHONE_STRIKE_BOTTOM + BATTLE_STRIKE + 56, BATTLE_SIDE, BATTLE_SIDE))
+        const flee = Object.assign({ id: 'flee' }, box(Math.max(12, vw / 2 - 36), (Number(viewportHeight) || 915) - 92, 72, 28))
+        return [strike, guard, dodge, flee]
+    }
+    const strike = Object.assign({ id: 'strike' }, box(vw / 2 + 28, 18, BATTLE_STRIKE, BATTLE_STRIKE))
+    const guard = Object.assign({ id: 'guard' }, box(vw / 2 - 28 - BATTLE_SIDE, 22, BATTLE_SIDE, BATTLE_SIDE))
+    const dodge = Object.assign({ id: 'dodge' }, box(vw / 2 - 28 - BATTLE_SIDE * 2 - 8, 22, BATTLE_SIDE, BATTLE_SIDE))
+    const flee = Object.assign({ id: 'flee' }, box(vw / 2 - 36, (Number(viewportHeight) || 800) - 92, 72, 28))
+    return [strike, guard, dodge, flee]
+}
+
+function chromeHitRects(touch) {
+    if (touch === true) {
+        return chromeButtons(true, [CHROME_PHONE_HIT, CHROME_PHONE_HIT, CHROME_PHONE_HIT])
+    }
+    return chromeButtons(false)
+}
+
 module.exports = {
     BUTTON,
     DESKTOP_BUTTON,
@@ -387,6 +438,19 @@ module.exports = {
     CARDS_SAFE_PHONE_BOTTOM,
     CARDS_SAFE_DESKTOP_RIGHT,
     CARDS_SAFE_DESKTOP_BOTTOM,
+    ABILITY_PHONE_HIT,
+    ABILITY_PHONE_VISUAL,
+    ABILITY_PHONE_LEFT,
+    ABILITY_PHONE_BOTTOM,
+    ABILITY_DESKTOP_HIT,
+    ABILITY_DESKTOP_VISUAL,
+    ABILITY_DESKTOP_LEFT,
+    ABILITY_DESKTOP_BOTTOM,
+    BATTLE_STRIKE,
+    BATTLE_SIDE,
+    BATTLE_PHONE_STRIKE_RIGHT,
+    BATTLE_PHONE_STRIKE_BOTTOM,
+    CHROME_PHONE_HIT,
     NOTICE_MS,
     NOTE_FLASH_MS,
     HP_HOLD_MS,
@@ -419,4 +483,7 @@ module.exports = {
     dialogueCanClose,
     movedAway,
     speakerFar,
+    abilityBarRects,
+    battleActionRects,
+    chromeHitRects,
 }

@@ -93,7 +93,7 @@ test('phone action row clears the joystick, chrome, and Cards safe area', functi
         assert.equal(anyOverlap(actions, [cardsSafeRect(width, 915, true)]), false)
         assert.equal(anyOverlap([joystickRect()], [cardsSafeRect(width, 915, true)]), false)
     }
-    assert.equal(JOYSTICK_SIZE, 76)
+    assert.equal(JOYSTICK_SIZE, 72)
     assert.ok(JOYSTICK_SIZE >= 72 && JOYSTICK_SIZE <= 80)
 })
 
@@ -142,7 +142,7 @@ test('collapsed HUD geometry stays slim and under the coverage budget', function
     const phoneIdle = [
         { left: phoneStrip.left, top: phoneStrip.top, right: phoneStrip.right, bottom: phoneStrip.top + phoneStrip.height },
         { left: phoneTracker.left, top: phoneTracker.top, right: phoneTracker.right, bottom: phoneTracker.top + phoneTracker.height },
-        { left: 16, top: 915 - 16 - 76, right: 16 + 76, bottom: 915 - 16 },
+        { left: 16, top: 915 - 16 - 72, right: 16 + 72, bottom: 915 - 16 },
         { left: 118, top: 915 - 28 - 44, right: 266, bottom: 915 - 28 },
         { left: 12, top: 915 - 100 - 44, right: 12 + 128, bottom: 915 - 100 },
     ]
