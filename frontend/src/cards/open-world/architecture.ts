@@ -64,6 +64,10 @@ function sph(r: number, hex: string, x: number, y: number, z: number, sy = 1): T
 
 function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
     if (parts.length === 0) return null
+    for (let i = 0; i < parts.length; i++) {
+        if (parts[i].getAttribute('uv') != null) parts[i].deleteAttribute('uv')
+        if (parts[i].getAttribute('normal') == null) parts[i].computeVertexNormals()
+    }
     const merged = BufferGeometryUtils.mergeBufferGeometries(parts, false)
     for (let i = 0; i < parts.length; i++) parts[i].dispose()
     if (merged != null) merged.computeVertexNormals()
@@ -326,13 +330,15 @@ function pondDress(parts: THREE.BufferGeometry[], x: number, y: number, z: numbe
         const rad = r * (0.9 + (i % 3) * 0.07)
         const px = x + Math.cos(ang) * rad
         const pz = z + Math.sin(ang) * rad
-        parts.push(sph(0.16 + (i % 3) * 0.05, i % 2 === 0 ? '#5a6844' : '#7a756c', px, y + 0.06, pz, 0.5))
+        parts.push(sph(0.16 + (i % 3) * 0.05, i % 2 === 0 ? '#5a6844' : '#6a5a42', px, y + 0.04, pz, 0.42))
         parts.push(cyl(0.015, 0.02, 0.5 + (i % 3) * 0.1, '#6e8b45', px + 0.12, y - 0.02, pz - 0.08, 5))
         parts.push(sph(0.045, '#c4a15a', px + 0.12, y + 0.5, pz - 0.08, 1.3))
     }
-    for (let s = 0; s < 4; s++) {
-        const ang = 0.4 + s * 0.55
-        parts.push(sph(0.16, '#8c897e', x + Math.cos(ang) * r * 0.42, y - 0.02, z + Math.sin(ang) * r * 0.42, 0.35))
+    for (let s = 0; s < 9; s++) {
+        const ang = 0.35 + s * 0.68
+        const rad = r * (0.18 + (s % 4) * 0.14)
+        const pebble = s % 2 === 0 ? '#6a6458' : '#5a5348'
+        parts.push(sph(0.09 + (s % 3) * 0.03, pebble, x + Math.cos(ang) * rad, y - 0.04, z + Math.sin(ang) * rad, 0.38))
     }
 }
 
@@ -420,8 +426,8 @@ export function spawnArchitecture(
     const hy = heightAt(hero.x, hero.z)
     if (biome === 'meadow' || biome === 'village') {
         const look = 0.62
-        const ahead = 24.5
-        const side = -3.6
+        const ahead = 23.2
+        const side = -4.4
         const cottageX = -Math.sin(look) * ahead + Math.cos(look) * side
         const cottageZ = -Math.cos(look) * ahead - Math.sin(look) * side
         const cottageY = heightAt(cottageX, cottageZ)
@@ -546,11 +552,11 @@ export function spawnArchitecture(
 
 function makeSmoke(x: number, y: number, z: number): THREE.InstancedMesh {
     const count = 12
-    const geo = new THREE.SphereGeometry(0.18, 7, 6)
+    const geo = new THREE.SphereGeometry(0.28, 7, 6)
     const mat = new THREE.MeshBasicMaterial({
         color: lin('#efe6da'),
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.52,
         depthWrite: false,
     })
     const mesh = new THREE.InstancedMesh(geo, mat, count)

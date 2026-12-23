@@ -88,15 +88,17 @@ const WATER_FRAG = [
     '  vec2 p = vUv * 2.0 - 1.0;',
     '  float r = length(p);',
     '  if (r > 1.0) discard;',
-    '  float depth = smoothstep(0.08, 0.92, r);',
-    '  vec3 col = mix(uDeep, uShallow, depth);',
+    '  float depth = smoothstep(0.04, 0.96, r);',
+    '  vec3 col = mix(uDeep, uShallow, depth * 0.72);',
+    '  float pebble = step(0.78, fract(sin(dot(floor(vWorld.xz * 7.5), vec2(12.9898, 78.233))) * 43758.5453));',
+    '  col = mix(col, vec3(0.290, 0.255, 0.220), pebble * (1.0 - depth) * 0.28);',
     '  float ripple = sin((vWorld.x + vWorld.z) * 3.4 + uTime * 2.1) * 0.5 + 0.5;',
-    '  col += ripple * 0.06;',
+    '  col += ripple * 0.035;',
     '  vec3 view = normalize(cameraPosition - vWorld);',
     '  vec3 n = normalize(vec3(vWave * 1.8, 1.0, vWave * 1.4));',
     '  float spec = pow(max(dot(reflect(-normalize(uSunDir), n), view), 0.0), 28.0);',
-    '  col += uSunColor * spec * (0.55 + uLava * 0.4);',
-    '  float foam = smoothstep(0.78, 0.98, r) * (0.55 + 0.45 * sin(r * 28.0 - uTime * 2.4));',
+    '  col += uSunColor * spec * (0.42 + uLava * 0.4);',
+    '  float foam = smoothstep(0.86, 0.99, r) * (0.28 + 0.22 * sin(r * 28.0 - uTime * 2.4));',
     '  col = mix(col, uFoam, foam * (1.0 - uLava * 0.35));',
     '  if (uLava > 0.5) {',
     '    float vein = abs(sin((vWorld.x * 1.7 + vWorld.z * 1.3) + uTime * 0.7) * cos(vWorld.z * 2.1 - uTime * 0.45));',
@@ -111,8 +113,9 @@ const WATER_FRAG = [
     '    col += rim * glow;',
     '  }',
     '  float fres = pow(1.0 - max(dot(view, n), 0.0), 2.2);',
-    '  col += uFoam * fres * 0.18;',
-    '  float alpha = mix(0.55, 0.82, depth) + fres * 0.1;',
+    '  col += uFoam * fres * 0.08;',
+    '  float alpha = mix(0.78, 0.58, depth) + fres * 0.06;',
+    '  alpha *= 1.0 - smoothstep(0.92, 1.0, r) * 0.35;',
     '  gl_FragColor = vec4(col, alpha);',
     '  #include <encodings_fragment>',
     '}',
@@ -348,9 +351,9 @@ export function makeWaterSurface(
         uniforms: {
             uTime: { value: 0 },
             uAmp: { value: lava ? 0.55 : 1 },
-            uShallow: { value: lin(lava ? '#ffe270' : kind === 'beach' ? '#48b8c1' : kind === 'dunes' || kind === 'bazaar' ? '#3f9f9a' : '#5CB3AE') },
-            uDeep: { value: lin(lava ? '#f05b24' : kind === 'beach' ? '#1d6782' : kind === 'dunes' || kind === 'bazaar' ? '#2a727a' : '#2A727A') },
-            uFoam: { value: lin(lava ? '#3a3238' : '#e8fff8') },
+            uShallow: { value: lin(lava ? '#ffe270' : kind === 'beach' ? '#2f7d84' : kind === 'dunes' || kind === 'bazaar' ? '#276864' : '#245e6c') },
+            uDeep: { value: lin(lava ? '#f05b24' : '#163e4c') },
+            uFoam: { value: lin(lava ? '#3a3238' : '#8aa39a') },
             uSunDir: { value: new THREE.Vector3(0.35, 0.8, 0.3).normalize() },
             uSunColor: { value: lin('#fff1c8') },
             uLava: { value: lava ? 1 : 0 },
@@ -391,14 +394,14 @@ const SHORE_FRAG = [
     'void main() {',
     '  float rad = length(vLocal);',
     '  float t = clamp((rad - uInner) / max(0.001, uOuter - uInner), 0.0, 1.0);',
-    '  float feather = smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.48, 1.0, t));',
+    '  float feather = smoothstep(0.0, 0.28, t) * (1.0 - smoothstep(0.42, 1.0, t));',
     '  if (feather < 0.02) discard;',
-    '  vec3 col = mix(uWet, uBank, smoothstep(0.12, 0.55, t));',
-    '  col = mix(col, uMoss, smoothstep(0.48, 0.92, t));',
-    '  float foam = (1.0 - smoothstep(0.0, 0.18, t)) * (0.35 + 0.25 * sin(rad * 18.0 + vLocal.x * 3.0));',
+    '  vec3 col = mix(uWet, uBank, smoothstep(0.08, 0.62, t));',
+    '  col = mix(col, uMoss, smoothstep(0.55, 0.96, t));',
+    '  float foam = (1.0 - smoothstep(0.0, 0.22, t)) * (0.12 + 0.10 * sin(rad * 18.0 + vLocal.x * 3.0));',
     '  col = mix(col, uFoam, foam * (1.0 - uLava * 0.55));',
     '  if (uLava > 0.5) col = mix(col, vec3(0.941, 0.357, 0.141), (1.0 - t) * 0.28);',
-    '  gl_FragColor = vec4(col, feather * 0.92);',
+    '  gl_FragColor = vec4(col, feather * 0.78);',
     '  #include <encodings_fragment>',
     '}',
 ].join('\n')
@@ -410,10 +413,10 @@ export function makeShoreRim(radius: number, lava: boolean, y: number, x: number
     geo.rotateX(-Math.PI / 2)
     const mat = new THREE.ShaderMaterial({
         uniforms: {
-            uWet: { value: lin(lava ? '#3a3238' : '#5a6844') },
-            uBank: { value: lin(lava ? '#5e5250' : '#7a6a4c') },
+            uWet: { value: lin(lava ? '#3a3238' : '#4a5340') },
+            uBank: { value: lin(lava ? '#5e5250' : '#6a5a42') },
             uMoss: { value: lin(lava ? '#756761' : '#4b6334') },
-            uFoam: { value: lin(lava ? '#f05b24' : '#c5ddd4') },
+            uFoam: { value: lin(lava ? '#f05b24' : '#7d9188') },
             uInner: { value: inner },
             uOuter: { value: outer },
             uLava: { value: lava ? 1 : 0 },
@@ -529,12 +532,12 @@ function puffLobe(x: number, y: number, z: number, sx: number, sy: number, sz: n
 function cumulusGeometry(kind: BiomeKind): THREE.BufferGeometry {
     const pal = cloudPalette(kind)
     const parts = [
-        puffLobe(0, 0.15, 0, 1.35, 0.82, 1.15, pal.crown),
-        puffLobe(0.85, 0.02, 0.18, 0.95, 0.68, 0.88, pal.crown),
-        puffLobe(-0.78, -0.04, -0.12, 0.9, 0.62, 0.84, pal.belly),
-        puffLobe(0.18, 0.48, -0.22, 0.78, 0.58, 0.72, pal.crown),
-        puffLobe(-0.22, -0.28, 0.28, 1.05, 0.42, 0.9, pal.belly),
-        puffLobe(0.42, -0.18, -0.38, 0.7, 0.4, 0.66, pal.belly),
+        puffLobe(0, 0.22, 0, 1.35, 1.05, 1.15, pal.crown),
+        puffLobe(0.85, 0.08, 0.18, 0.95, 0.88, 0.88, pal.crown),
+        puffLobe(-0.78, 0.02, -0.12, 0.9, 0.82, 0.84, pal.belly),
+        puffLobe(0.18, 0.72, -0.22, 0.78, 0.78, 0.72, pal.crown),
+        puffLobe(-0.22, -0.18, 0.28, 1.05, 0.58, 0.9, pal.belly),
+        puffLobe(0.42, -0.08, -0.38, 0.7, 0.55, 0.66, pal.belly),
     ]
     const merged = BufferGeometryUtils.mergeBufferGeometries(parts, false)
     for (let i = 0; i < parts.length; i++) parts[i].dispose()
@@ -546,30 +549,35 @@ function cumulusGeometry(kind: BiomeKind): THREE.BufferGeometry {
 function makeCumulusClouds(kind: BiomeKind, seed: number): THREE.InstancedMesh {
     const count = 14
     const pal = cloudPalette(kind)
-    const mat = new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshBasicMaterial({
         vertexColors: true,
         color: 0xffffff,
-        roughness: 0.94,
-        metalness: 0,
         fog: false,
-        emissive: lin(pal.glow),
-        emissiveIntensity: 0.1,
     })
+    mat.toneMapped = false
     const mesh = new THREE.InstancedMesh(cumulusGeometry(kind), mat, count)
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
     const dummy = new THREE.Object3D()
     const rand = mulberry32((seed ^ 0x51f2) >>> 0)
     const crown = new THREE.Color(pal.crown).convertSRGBToLinear()
     const belly = new THREE.Color(pal.belly).convertSRGBToLinear()
+    const lookX = -Math.sin(0.62)
+    const lookZ = -Math.cos(0.62)
     for (let i = 0; i < count; i++) {
-        const ang = rand() * Math.PI * 2
-        const rad = 78 + rand() * 190
-        dummy.position.set(Math.cos(ang) * rad, 36 + rand() * 26, Math.sin(ang) * rad)
-        dummy.rotation.set((rand() - 0.5) * 0.12, rand() * Math.PI, (rand() - 0.5) * 0.08)
-        dummy.scale.set(9 + rand() * 12, 5.5 + rand() * 4.5, 8 + rand() * 10)
+        if (i < 4) {
+            const spread = (i - 1.5) * 16
+            dummy.position.set(lookX * (48 + i * 8) + lookZ * spread, 24 + i * 2.4, lookZ * (48 + i * 8) - lookX * spread)
+            dummy.scale.set(16 + i * 2, 11 + i, 14 + i)
+        } else {
+            const ang = rand() * Math.PI * 2
+            const rad = 70 + rand() * 160
+            dummy.position.set(Math.cos(ang) * rad, 28 + rand() * 18, Math.sin(ang) * rad)
+            dummy.scale.set(13 + rand() * 12, 9 + rand() * 6, 12 + rand() * 10)
+        }
+        dummy.rotation.set((rand() - 0.5) * 0.1, rand() * Math.PI, (rand() - 0.5) * 0.08)
         dummy.updateMatrix()
         mesh.setMatrixAt(i, dummy.matrix)
-        mesh.setColorAt(i, crown.clone().lerp(belly, 0.12 + rand() * 0.28))
+        mesh.setColorAt(i, crown.clone().lerp(belly, 0.08 + rand() * 0.18))
     }
     mesh.instanceMatrix.needsUpdate = true
     if (mesh.instanceColor != null) mesh.instanceColor.needsUpdate = true
@@ -894,7 +902,10 @@ export function createWorldArt(
     const particles = makeParticles(kind, typeof spec.seed === 'number' ? spec.seed : 1)
     scene.add(particles.points)
     const pancake = scene.getObjectByName('sky-clouds')
-    if (pancake != null) pancake.visible = false
+    if (pancake != null) {
+        pancake.visible = false
+        pancake.scale.setScalar(0.001)
+    }
     const cumulus = makeCumulusClouds(kind, typeof spec.seed === 'number' ? spec.seed : 1)
     const skyRoot = scene.getObjectByName('sky-rig')
     if (skyRoot != null) skyRoot.add(cumulus)

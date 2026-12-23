@@ -176,9 +176,9 @@ function clearFrostSpawnEdge(x: number, z: number): { x: number, z: number } {
     const along = x * lookX + z * lookZ
     const side = x * rightX + z * rightZ
     const dist = Math.hypot(x, z)
-    if (dist < 11 && along > -6 && along < 12 && side > 0.8) {
-        const push = 7.5
-        return { x: x + rightX * push + lookX * 2.2, z: z + rightZ * push + lookZ * 2.2 }
+    if (dist < 16 && along > -8 && along < 14 && side > 0.15) {
+        const push = 10.5
+        return { x: x + rightX * push + lookX * 3.4, z: z + rightZ * push + lookZ * 3.4 }
     }
     return { x, z }
 }

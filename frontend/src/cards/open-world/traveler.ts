@@ -59,7 +59,7 @@ function cloth(hex: string, rim: string): THREE.MeshStandardMaterial {
         roughness: 0.86,
         metalness: 0.02,
         emissive: lin(rim),
-        emissiveIntensity: 0.08,
+        emissiveIntensity: 0.03,
     })
     applyRim(mat, rim)
     return mat
@@ -83,23 +83,24 @@ export function applyRim(mat: THREE.MeshStandardMaterial, rimHex: string): void 
                 '#endif',
                 'float owLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));',
                 'vec3 owFill = owKeep * 0.78 + vec3(0.07, 0.08, 0.10);',
-                'gl_FragColor.rgb = mix(gl_FragColor.rgb, owFill, 0.48);',
-                'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(owLuma), 0.12);',
+                'gl_FragColor.rgb = mix(gl_FragColor.rgb, owFill, 0.08);',
+                'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(owLuma), 0.03);',
+                'if (owLuma < 0.22) gl_FragColor.rgb *= 0.62;',
             ].join('\n')
         )
     }
-    mat.customProgramCacheKey = () => 'ow-traveler-rim-v2'
+    mat.customProgramCacheKey = () => 'ow-traveler-rim-v4'
 }
 
 function playerOutfit(): Outfit {
     return {
         skin: '#e8b892',
         hair: '#3a2a22',
-        tunic: '#2B3552',
-        cloak: '#2B3552',
-        scarf: '#F2E5C7',
-        trim: '#F2E5C7',
-        pants: '#2B3552',
+        tunic: '#121826',
+        cloak: '#05070e',
+        scarf: '#cbb892',
+        trim: '#d8c8a4',
+        pants: '#060910',
         leather: '#3A2B24',
         hat: 'leaf',
         extra: 'pack',
@@ -248,8 +249,8 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         ? playerOutfit()
         : npcOutfit(opts.name || '', opts.id || '', biome, opts.tint || '')
     if (opts.role === 'remote') {
-        outfit.tunic = '#2B3552'
-        outfit.cloak = '#243044'
+        outfit.tunic = '#1b2438'
+        outfit.cloak = '#121826'
         outfit.scarf = '#F2E5C7'
     }
     const rim = opts.role === 'player' ? '#f0c090' : '#e8d2b0'
@@ -313,7 +314,7 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         const roll = new THREE.CylinderGeometry(0.055, 0.055, 0.28, 7)
         roll.rotateZ(Math.PI / 2)
         roll.translate(0, 0.16, -0.24)
-        bodyParts.push(paintGeo(pack, '#6D4E35'), paintGeo(roll, '#c4b08a'))
+        bodyParts.push(paintGeo(pack, '#2c2118'), paintGeo(roll, '#4a3a2c'))
     } else if (outfit.extra === 'basket') {
         const basket = new THREE.CylinderGeometry(0.1, 0.12, 0.12, 7)
         basket.translate(0.22, -0.18, 0.08)
@@ -528,9 +529,67 @@ function dressNpcHipWeapon(root: THREE.Object3D): void {
             }
             mesh.castShadow = false
         })
+        mergeNpcWeapon(weapon)
         weapon.scale.setScalar(0.7)
     }
     weapon.position.set(0.05, -0.04, 0.01)
+}
+
+function mergeNpcWeapon(weapon: THREE.Object3D): void {
+    if (weapon.userData.owWeaponMerged === true) return
+    weapon.updateMatrixWorld(true)
+    const inv = new THREE.Matrix4().copy(weapon.matrixWorld).invert()
+    const parts: THREE.BufferGeometry[] = []
+    const doomed: THREE.Object3D[] = []
+    weapon.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (mesh.isMesh !== true || mesh.geometry == null) return
+        const geo = mesh.geometry.clone()
+        if (geo.getAttribute('uv') != null) geo.deleteAttribute('uv')
+        const local = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld)
+        geo.applyMatrix4(local)
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        const hexColor = mat != null && mat.color != null ? mat.color : lin('#c5c0b6')
+        const count = geo.getAttribute('position').count
+        const colors = new Float32Array(count * 3)
+        for (let i = 0; i < count; i++) {
+            colors[i * 3] = hexColor.r
+            colors[i * 3 + 1] = hexColor.g
+            colors[i * 3 + 2] = hexColor.b
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+        if (geo.index != null) {
+            const flat = geo.toNonIndexed()
+            geo.dispose()
+            parts.push(flat)
+        } else {
+            parts.push(geo)
+        }
+        doomed.push(mesh)
+    })
+    if (parts.length === 0) return
+    for (let i = 0; i < parts.length; i++) {
+        if (parts[i].getAttribute('normal') == null) parts[i].computeVertexNormals()
+    }
+    const merged = BufferGeometryUtils.mergeBufferGeometries(parts, false)
+    for (let i = 0; i < parts.length; i++) parts[i].dispose()
+    if (merged == null) return
+    merged.computeVertexNormals()
+    for (let i = 0; i < doomed.length; i++) {
+        const mesh = doomed[i] as THREE.Mesh
+        if (mesh.parent != null) mesh.parent.remove(mesh)
+        if (mesh.geometry != null) mesh.geometry.dispose()
+    }
+    const blade = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.42,
+        metalness: 0.38,
+    }))
+    blade.castShadow = false
+    blade.frustumCulled = false
+    blade.name = 'weapon-merged'
+    weapon.add(blade)
+    weapon.userData.owWeaponMerged = true
 }
 
 export function redressTraveler(root: THREE.Object3D, opts: TravelerOpts): void {

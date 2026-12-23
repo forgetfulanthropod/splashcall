@@ -82,20 +82,23 @@ export function spawnWildlife(
         root.add(flies)
     }
 
-    const ribbonCount = biome === 'beach' ? 4 : 7
-    const ribbonMat = new THREE.MeshBasicMaterial({
-        color: lin('#f0d48a'),
-        transparent: true,
-        opacity: 0.28,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-    })
-    const ribbons = new THREE.InstancedMesh(ribbonGeometry(), ribbonMat, ribbonCount)
-    ribbons.frustumCulled = false
-    ribbons.name = 'wildlife-ribbons'
-    const ribPhase = new Float32Array(ribbonCount)
-    for (let i = 0; i < ribbonCount; i++) ribPhase[i] = rand() * Math.PI * 2
-    root.add(ribbons)
+    const ribbonCount = biome === 'beach' ? 0 : 7
+    let ribbons: THREE.InstancedMesh | null = null
+    const ribPhase = new Float32Array(Math.max(1, ribbonCount))
+    if (ribbonCount > 0) {
+        const ribbonMat = new THREE.MeshBasicMaterial({
+            color: lin('#f0d48a'),
+            transparent: true,
+            opacity: 0.28,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+        })
+        ribbons = new THREE.InstancedMesh(ribbonGeometry(), ribbonMat, ribbonCount)
+        ribbons.frustumCulled = false
+        ribbons.name = 'wildlife-ribbons'
+        for (let i = 0; i < ribbonCount; i++) ribPhase[i] = rand() * Math.PI * 2
+        root.add(ribbons)
+    }
 
     scene.add(root)
 
@@ -127,17 +130,19 @@ export function spawnWildlife(
                 }
                 flies.instanceMatrix.needsUpdate = true
             }
-            for (let i = 0; i < ribbonCount; i++) {
-                const drift = (t * 0.35 + ribPhase[i]) % (Math.PI * 2)
-                const x = Math.cos(drift) * 11 - 2
-                const z = Math.sin(drift * 0.8) * 9
-                dummy.position.set(x, heightAt(x, z) + 1.4 + Math.sin(t + i) * 0.2, z)
-                dummy.rotation.set(0.15, drift, 0.05)
-                dummy.scale.set(1, 1, 1)
-                dummy.updateMatrix()
-                ribbons.setMatrixAt(i, dummy.matrix)
+            if (ribbons != null) {
+                for (let i = 0; i < ribbonCount; i++) {
+                    const drift = (t * 0.35 + ribPhase[i]) % (Math.PI * 2)
+                    const x = Math.cos(drift) * 11 - 2
+                    const z = Math.sin(drift * 0.8) * 9
+                    dummy.position.set(x, heightAt(x, z) + 1.4 + Math.sin(t + i) * 0.2, z)
+                    dummy.rotation.set(0.15, drift, 0.05)
+                    dummy.scale.set(1, 1, 1)
+                    dummy.updateMatrix()
+                    ribbons.setMatrixAt(i, dummy.matrix)
+                }
+                ribbons.instanceMatrix.needsUpdate = true
             }
-            ribbons.instanceMatrix.needsUpdate = true
         },
     }
 }
@@ -184,12 +189,11 @@ function makeGemPlinth(radius: number): THREE.Mesh {
     const stone = lin('#8c897e')
     const moss = lin('#6a7a52')
     const rim = lin('#7a756c')
-    const base = new THREE.CylinderGeometry(radius * 1.72, radius * 1.88, 0.07, 10)
-    const tier = new THREE.CylinderGeometry(radius * 1.28, radius * 1.52, 0.055, 10)
-    tier.translate(0, 0.05, 0)
-    const lip = new THREE.TorusGeometry(radius * 1.22, 0.018, 4, 10)
-    lip.rotateX(Math.PI / 2)
-    lip.translate(0, 0.078, 0)
+    const base = new THREE.CylinderGeometry(radius * 2.05, radius * 2.28, 0.11, 12)
+    const tier = new THREE.CylinderGeometry(radius * 1.48, radius * 1.78, 0.08, 12)
+    tier.translate(0, 0.08, 0)
+    const lip = new THREE.CylinderGeometry(radius * 1.22, radius * 1.38, 0.045, 12)
+    lip.translate(0, 0.13, 0)
     const geos = [base, tier, lip]
     const positions: number[] = []
     const colors: number[] = []
@@ -202,7 +206,7 @@ function makeGemPlinth(radius: number): THREE.Mesh {
             const pz = pos.getZ(i)
             positions.push(px, py, pz)
             const rad = Math.hypot(px, pz)
-            const tint = rad > radius * 1.45 ? moss : py > 0.04 ? rim : stone
+            const tint = rad > radius * 1.7 ? moss : py > 0.08 ? rim : stone
             colors.push(tint.r, tint.g, tint.b)
         }
         if (flat !== geos[g]) flat.dispose()

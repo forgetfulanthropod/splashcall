@@ -82,9 +82,9 @@ export function terrainLookFor(kind: TerrainBiome, spec: WorldSpec): TerrainLook
     if (kind === 'ember') {
         return paintFromPalette({
             low: spec.palette.low || '#443d44',
-            high: spec.palette.high || '#5e5250',
-            slope: '#756761',
-            dirt: '#756761',
+            high: '#7a655c',
+            slope: '#8a7064',
+            dirt: '#8a7064',
             rock: spec.palette.rock || '#2e2a33',
             haze: haze || '#ea9b68',
             wet: '#3a3238',
@@ -220,16 +220,18 @@ const FRAG_PAINT = [
     '  owPaint = mix(owPaint, vec3(0.941, 0.776, 0.549), band * 0.12);',
     '}',
     'if (uKind > 1.5 && uKind < 2.5) {',
-    '  owPaint = mix(vec3(0.267, 0.239, 0.267), vec3(0.227, 0.204, 0.259), owMacro);',
-    '  owPaint = mix(owPaint, vec3(0.180, 0.165, 0.200), (1.0 - owBrush) * 0.22);',
+    '  owPaint = mix(vec3(0.545, 0.455, 0.400), vec3(0.640, 0.520, 0.430), owMacro);',
+    '  owPaint = mix(owPaint, vec3(0.710, 0.510, 0.360), owBrush * 0.30);',
     '  float plate = owFbm(owXz / 2.4 + 2.2);',
-    '  owPaint *= mix(0.9, 1.08, plate);',
+    '  owPaint *= mix(0.94, 1.10, plate);',
     '  float vein = abs(sin(owXz.x * 0.21 + owMacro * 5.0) * cos(owXz.y * 0.17 - owBrush * 4.0));',
     '  float crack = smoothstep(0.86, 0.97, vein);',
     '  owPaint = mix(owPaint, vec3(0.941, 0.357, 0.141), crack * 0.55);',
     '  owPaint = mix(owPaint, vec3(1.0, 0.886, 0.439), crack * crack * 0.35);',
     '  float ash = smoothstep(0.58, 0.82, owFbm(owXz / 5.2 - 1.4));',
-    '  owPaint = mix(owPaint, vec3(0.459, 0.404, 0.380), ash * 0.34);',
+    '  owPaint = mix(owPaint, vec3(0.690, 0.612, 0.545), ash * 0.38);',
+    '  float spawnLift = 1.0 - smoothstep(2.4, 9.5, length(owXz));',
+    '  owPaint = mix(owPaint, vec3(0.820, 0.640, 0.480), spawnLift * 0.48);',
     '}',
     'if (uKind > 2.5 && uKind < 3.5) {',
     '  owPaint = mix(owPaint, uSlope, (1.0 - owMacro) * 0.28);',
@@ -277,8 +279,8 @@ const FRAG_PAINT = [
     '  float d5 = length(owXz - uWater[5].xy);',
     '  owWet = max(owWet, (1.0 - smoothstep(uWater[5].z * 0.92, uWater[5].z * 1.38, d5)) * uWater[5].w);',
     '}',
-    'owPaint = mix(owPaint, uWet, owWet * 0.55);',
-    'owPaint *= mix(1.0, 0.82, owWet);',
+    'owPaint = mix(owPaint, mix(uWet, uDirt, 0.35), owWet * 0.42);',
+    'owPaint *= mix(1.0, 0.78, owWet);',
     'diffuseColor.rgb = owPaint;',
     'float owDist = length(vOwWorld - cameraPosition);',
     'float owAir = smoothstep(28.0, 92.0, owDist);',
@@ -353,7 +355,7 @@ export function applyTerrainArt(
         )
         mat.userData.owShader = shader
     }
-    mat.customProgramCacheKey = () => 'ow-terrain-paint-v2'
+    mat.customProgramCacheKey = () => 'ow-terrain-paint-v3'
     mat.needsUpdate = true
 }
 
