@@ -445,10 +445,36 @@ function clearOverlookLip(landmarks) {
     const marks = Array.isArray(landmarks) ? landmarks.map(function (mark) { return Object.assign({}, mark) }) : []
     for (let i = 0; i < marks.length; i++) {
         const dist = Math.hypot(marks[i].x, marks[i].z)
-        if (dist < 12 || dist > 23.2) continue
-        const scale = 24.6 / Math.max(0.001, dist)
-        marks[i].x = round3(marks[i].x * scale)
-        marks[i].z = round3(marks[i].z * scale)
+        if (dist < 12 || dist > 23.2) {
+            // keep going so sightline nudge still runs
+        } else {
+            const scale = 24.6 / Math.max(0.001, dist)
+            marks[i].x = round3(marks[i].x * scale)
+            marks[i].z = round3(marks[i].z * scale)
+        }
+        const { alongLook, latLook, fromLook } = require('./elevation')
+        const along = alongLook(marks[i].x, marks[i].z)
+        const lat = latLook(marks[i].x, marks[i].z)
+        if (along > 10 && along < 40 && Math.abs(lat) < 15) {
+            const side = lat >= 0 ? 16.5 : -16.5
+            const nextAlong = Math.min(along, 22.5)
+            const spot = fromLook(nextAlong, side)
+            marks[i].x = spot.x
+            marks[i].z = spot.z
+        }
+        if (marks[i].kind === 'grove') {
+            const { distToPolyline, layoutRamps } = require('./elevation')
+            const ramps = layoutRamps()
+            let blocked = alongLook(marks[i].x, marks[i].z) > 8 && alongLook(marks[i].x, marks[i].z) < 42 && Math.abs(latLook(marks[i].x, marks[i].z)) < 12
+            for (let r = 0; r < ramps.length; r++) {
+                if (distToPolyline(marks[i].x, marks[i].z, ramps[r].points).d < ramps[r].width + marks[i].r) blocked = true
+            }
+            if (blocked) {
+                const spot = marks[i].id === 'lm-grove' ? fromLook(14, -24) : fromLook(68, -36)
+                marks[i].x = spot.x
+                marks[i].z = spot.z
+            }
+        }
     }
     return marks
 }

@@ -113,6 +113,8 @@ export type WorldEvent =
     | { type: 'mood', name: string, line: string }
     | { type: 'hit', npcId: string, allies: string[] }
     | { type: 'down', npcId: string }
+    | { type: 'chest', id: string, value: number, loot: string }
+    | { type: 'combat-start', foeId: string, foeName: string, foeKind: string, x: number, y: number, z: number }
 
 export type WorldStatus = {
     health: number
@@ -137,6 +139,7 @@ export type MountOptions = {
     kit?: CombatKit
     art?: { enemy?: string, weapon?: string } | null
     collectedGems?: string[]
+    openedChests?: string[]
     relations?: RelationMap | null
     owtest?: boolean
 }
@@ -217,7 +220,11 @@ export type WorldHandle = {
     fallenPose: () => { id: string, headY: number, feetY: number, span: number, lying: boolean }[]
     compassTargets: () => { id: string, kind: string, x: number, z: number, bearing: number, distance: number }[]
     gliding: () => boolean
-    chests: () => { id: string, x: number, z: number, opened: boolean }[]
+    chests: () => { id: string, x: number, z: number, y: number, gems: number, loot: string, opened: boolean }[]
+    openChest: (id?: string) => boolean
+    setCombatMode: (active: boolean, opts?: { ringCenter?: { x: number, z: number }, ringRadius?: number, closeCombat?: boolean, targetId?: string | null }) => void
+    getCombatActors: () => { id: string, name: string, kind: string, team: 'player' | 'foe' | 'npc', x: number, y: number, z: number, yaw: number, hp: number, maxHp: number, hostile: boolean, defeated: boolean }[]
+    hasCoverBetween: (ax: number, az: number, bx: number, bz: number) => boolean
     getBuildings: () => NonNullable<WorldSpec['buildings']>
     getForestZones: () => NonNullable<WorldSpec['forestZones']>
     getCliffZones: () => NonNullable<WorldSpec['cliffZones']>
@@ -391,6 +398,13 @@ export function mountWorld(
     let grounded = true
     let battleFocusId: string | null = null
     let battleBlend = 0
+    let combatMode = false
+    let combatClose = false
+    let combatTargetId: string | null = null
+    let combatRing: { x: number, z: number, radius: number } | null = null
+    let combatRingRoot: THREE.Group | null = null
+    let combatFlash: THREE.Mesh | null = null
+    const combatStarted: { [id: string]: boolean } = {}
     const wildFoes = cloneFoes(Array.isArray(spec.wildFoes) ? spec.wildFoes : [])
     const foeRoots: { [id: string]: THREE.Group } = {}
     const foeRespawn: { [id: string]: number } = {}
@@ -507,8 +521,10 @@ export function mountWorld(
     }
     const chests: Chest[] = []
     const chestList = Array.isArray(spec.chests) ? spec.chests : []
+    const openedChests = Array.isArray(options.openedChests) ? options.openedChests : []
     for (let i = 0; i < chestList.length; i++) {
-        spawnChest(chestList[i], collectedGems.indexOf(chestList[i].id) >= 0)
+        const already = collectedGems.indexOf(chestList[i].id) >= 0 || openedChests.indexOf(chestList[i].id) >= 0
+        spawnChest(chestList[i], already)
     }
     const landmarks: { id: string, kind: string, x: number, z: number }[] = []
     for (let i = 0; i < landmarkList.length; i++) {
@@ -592,13 +608,11 @@ export function mountWorld(
         if (host.__openWorld != null && host.__openWorld.getBuildings == null) {
             host.__openWorld.compassTargets = listCompass
             host.__openWorld.gliding = function (): boolean { return glidingNow }
-            host.__openWorld.chests = function (): { id: string, x: number, z: number, opened: boolean }[] {
-                const out: { id: string, x: number, z: number, opened: boolean }[] = []
-                for (let i = 0; i < chests.length; i++) {
-                    out.push({ id: chests[i].id, x: chests[i].x, z: chests[i].z, opened: chests[i].opened })
-                }
-                return out
-            }
+            host.__openWorld.chests = listChests
+            host.__openWorld.openChest = openChestById
+            host.__openWorld.setCombatMode = setCombatMode
+            host.__openWorld.getCombatActors = getCombatActors
+            host.__openWorld.hasCoverBetween = hasCoverBetween
             host.__openWorld.getBuildings = function () { return Array.isArray(spec.buildings) ? spec.buildings : [] }
             host.__openWorld.getForestZones = function () { return Array.isArray(spec.forestZones) ? spec.forestZones : [] }
             host.__openWorld.getCliffZones = function () { return Array.isArray(spec.cliffZones) ? spec.cliffZones : [] }
@@ -640,7 +654,10 @@ export function mountWorld(
             host.__openWorld.interactWildFoe = function (id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) {
                 const result = interactFoe(wildFoes, id, opts, { x: pos.x, z: pos.z })
                 for (let i = 0; i < result.foes.length; i++) wildFoes[i] = result.foes[i]
-                if (result.hit != null) awardFoeHit(result.hit)
+                if (result.hit != null) {
+                    emitCombatStart(result.hit.id, result.hit.name, foeKindOf(result.hit.id), result.hit.x, result.hit.y, result.hit.z)
+                    awardFoeHit(result.hit)
+                }
                 return { hits: result.hit == null ? [] : [result.hit] }
             }
         }
@@ -727,6 +744,9 @@ export function mountWorld(
             vx *= Math.max(0, 1 - 3.4 * dt)
             vz *= Math.max(0, 1 - 3.4 * dt)
         }
+        clampCombatRing()
+        tickChestLids(dt)
+        tickCombatRing()
 
         if (input.jump) {
             jumpBuffer = 0.14
@@ -1533,6 +1553,11 @@ export function mountWorld(
             if (enemy.respawn <= 0) reviveEnemy(enemy, index)
             return
         }
+        if (combatMode) {
+            enemy.root.position.set(enemy.x, heightAt(enemy.x, enemy.z), enemy.z)
+            enemy.root.rotation.set(0, enemy.yaw, 0)
+            return
+        }
         const brain = stepNpc(toNpc(enemy), dt, { x: pos.x, z: pos.z })
         applyNpc(enemy, brain.npc)
         const dx = pos.x - enemy.x
@@ -1731,7 +1756,7 @@ export function mountWorld(
     }
 
     function damagePlayer(amount: number, fromX: number, fromZ: number): void {
-        if (hurtWait > 0 || health <= 0) return
+        if (combatMode || hurtWait > 0 || health <= 0) return
         health = Math.max(0, health - strikeDamage(amount, kit.defense))
         hurtWait = 0.55
         const away = Math.atan2(pos.x - fromX, pos.z - fromZ)
@@ -1794,6 +1819,7 @@ export function mountWorld(
                 : enemy.name + ' turns hostile. You struck first.'
             options.onEvent({ type: 'mood', name: enemy.name, line })
         }
+        emitCombatStart(enemy.npcId || enemy.id, enemy.name, 'villager', enemy.x, heightAt(enemy.x, enemy.z), enemy.z)
         enemy.health = Math.max(0, enemy.health - amount)
         enemy.flash = 0.28
         const away = Math.atan2(enemy.x - pos.x, enemy.z - pos.z)
@@ -2195,6 +2221,12 @@ export function mountWorld(
         landmarks.push({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z })
     }
 
+    function chestLoot(id: string): string {
+        let hash = 0
+        for (let i = 0; i < id.length; i++) hash += id.charCodeAt(i)
+        return hash % 2 === 0 ? 'healing-potion' : 'stamina-tonic'
+    }
+
     function spawnChest(chest: { id: string, x: number, z: number, gems?: number, kind?: string }, opened: boolean): void {
         const group = new THREE.Group()
         const body = new THREE.Mesh(
@@ -2202,26 +2234,42 @@ export function mountWorld(
             new THREE.MeshStandardMaterial({ color: chest.kind === 'relic' ? '#8a6232' : '#7a4e28', roughness: 0.72, metalness: 0.08 })
         )
         body.position.y = 0.2
+        const lidPivot = new THREE.Group()
+        lidPivot.position.set(0, 0.39, -0.24)
         const lid = new THREE.Mesh(
             new THREE.BoxGeometry(0.74, 0.12, 0.5),
             new THREE.MeshStandardMaterial({ color: '#c4a15a', roughness: 0.55, metalness: 0.18 })
         )
-        lid.position.set(0, 0.44, 0)
-        const merged = mergeLandmarkMeshes([body, lid])
-        group.add(merged)
+        lid.position.set(0, 0.06, 0.24)
+        lidPivot.add(lid)
+        const glow = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.52, 0.32),
+            new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: opened ? 0.85 : 0, side: THREE.DoubleSide })
+        )
+        glow.rotation.x = -Math.PI / 2
+        glow.position.y = 0.4
+        group.add(body)
+        group.add(lidPivot)
+        group.add(glow)
         const y = heightAt(chest.x, chest.z)
         group.position.set(chest.x, y, chest.z)
-        group.visible = !opened
+        group.visible = true
+        if (opened) lidPivot.rotation.x = -1.15
         scene.add(group)
-        colliders.push({ x: chest.x, z: chest.z, r: 0.55 })
+        const block = { x: chest.x, z: chest.z, r: opened ? 0.28 : 0.55 }
+        colliders.push(block)
         chests.push({
             id: chest.id,
             x: chest.x,
             z: chest.z,
             gems: Math.max(1, Math.round(Number(chest.gems) || 5)),
+            loot: chestLoot(chest.id),
             opened,
             mesh: group,
-            lid: merged,
+            lid: lidPivot,
+            glow: glow,
+            lidT: opened ? 1 : 0,
+            block: block,
         })
     }
 
@@ -2323,7 +2371,7 @@ export function mountWorld(
 
     function nearestChest(): { chest: Chest | null, dist: number } {
         let chest: Chest | null = null
-        let dist = 2.15
+        let dist = 2.85
         for (let i = 0; i < chests.length; i++) {
             if (chests[i].opened) continue
             const d = Math.hypot(chests[i].x - pos.x, chests[i].z - pos.z)
@@ -2335,15 +2383,56 @@ export function mountWorld(
         return { chest, dist }
     }
 
-    function openChest(chest: Chest): void {
-        if (chest.opened) return
+    function openChest(chest: Chest): boolean {
+        if (chest.opened) return false
         const accepted = options.onEvent == null
             ? true
             : options.onEvent({ type: 'gem', id: chest.id, value: chest.gems }) !== false
-        if (!accepted) return
+        if (!accepted) return false
         chest.opened = true
-        chest.mesh.visible = false
-        chest.lid.rotation.x = -1.05
+        chest.mesh.visible = true
+        chest.block.r = 0.28
+        if (options.onEvent != null) options.onEvent({ type: 'chest', id: chest.id, value: chest.gems, loot: chest.loot })
+        return true
+    }
+
+    function listChests(): { id: string, x: number, z: number, y: number, gems: number, loot: string, opened: boolean }[] {
+        const out: { id: string, x: number, z: number, y: number, gems: number, loot: string, opened: boolean }[] = []
+        for (let i = 0; i < chests.length; i++) {
+            out.push({
+                id: chests[i].id,
+                x: chests[i].x,
+                z: chests[i].z,
+                y: heightAt(chests[i].x, chests[i].z),
+                gems: chests[i].gems,
+                loot: chests[i].loot,
+                opened: chests[i].opened,
+            })
+        }
+        return out
+    }
+
+    function openChestById(id?: string): boolean {
+        if (id == null || id === '') {
+            const near = nearestChest()
+            if (near.chest == null) return false
+            return openChest(near.chest)
+        }
+        for (let i = 0; i < chests.length; i++) {
+            if (chests[i].id === id) return openChest(chests[i])
+        }
+        return false
+    }
+
+    function tickChestLids(dt: number): void {
+        for (let i = 0; i < chests.length; i++) {
+            const chest = chests[i]
+            const goal = chest.opened ? 1 : 0
+            if (chest.lidT < goal) chest.lidT = Math.min(goal, chest.lidT + dt / 0.35)
+            chest.lid.rotation.x = -1.15 * chest.lidT
+            const glow = chest.glow.material as THREE.MeshBasicMaterial
+            glow.opacity = chest.lidT * 0.9
+        }
     }
 
     function listCompass(): { id: string, kind: string, x: number, z: number, bearing: number, distance: number }[] {
@@ -2476,6 +2565,15 @@ export function mountWorld(
 
     function tryInteract(): void {
         const near = nearest()
+        const box = nearestChest()
+        const chestClosest = box.chest != null
+            && (near.gem == null || box.dist <= near.gemDist)
+            && (near.pickup == null || box.dist <= near.pickupDist)
+            && (near.npc == null || box.dist <= near.npcDist)
+        if (chestClosest && box.chest != null) {
+            openChest(box.chest)
+            return
+        }
         const pickupCloser = near.pickup != null && (near.gem == null || near.pickupDist <= near.gemDist)
         if (!pickupCloser && near.gem != null) {
             takeGem(near.gem)
@@ -2488,11 +2586,6 @@ export function mountWorld(
             if (!accepted) return
             near.pickup.alive = false
             near.pickup.mesh.visible = false
-            return
-        }
-        const box = nearestChest()
-        if (box.chest != null && (near.npc == null || box.dist <= near.npcDist) && (near.gem == null || box.dist <= near.gemDist) && (near.pickup == null || box.dist <= near.pickupDist)) {
-            openChest(box.chest)
             return
         }
         if (near.npc == null || options.onEvent == null) return
@@ -2517,12 +2610,17 @@ export function mountWorld(
         const near = nearest()
         let nearby = ''
         const pickupCloser = near.pickup != null && (near.gem == null || near.pickupDist <= near.gemDist)
-        if (pickupCloser && (near.npc == null || near.pickupDist <= near.npcDist)) {
+        const box = nearestChest()
+        const chestClosest = box.chest != null
+            && (near.gem == null || box.dist <= near.gemDist)
+            && (near.pickup == null || box.dist <= near.pickupDist)
+            && (near.npc == null || box.dist <= near.npcDist)
+        if (chestClosest) {
+            nearby = 'Open chest'
+        } else if (pickupCloser && (near.npc == null || near.pickupDist <= near.npcDist)) {
             nearby = 'Take ' + itemLabel(near.pickup.item)
         } else if (near.gem != null) {
             nearby = 'Take ◆ Gem'
-        } else if (nearestChest().chest != null) {
-            nearby = 'Open chest'
         } else if (near.npc != null) {
             nearby = 'Talk to ' + near.npc.name
         }
@@ -2684,9 +2782,182 @@ export function mountWorld(
         for (let i = 0; i < result.foes.length; i++) wildFoes[i] = result.foes[i]
         for (let i = 0; i < result.hits.length; i++) {
             const hit = result.hits[i]
-            if (String(hit.id).indexOf('foe-') === 0) awardFoeHit(hit)
+            if (String(hit.id).indexOf('foe-') === 0) {
+                emitCombatStart(hit.id, hit.name, foeKindOf(hit.id), hit.x, hit.y, hit.z)
+                awardFoeHit(hit)
+            }
         }
         return { hits: result.hits }
+    }
+
+    function foeKindOf(id: string): string {
+        for (let i = 0; i < wildFoes.length; i++) {
+            if (wildFoes[i].id === id) return wildFoes[i].kind
+        }
+        return 'wild-foe'
+    }
+
+    function emitCombatStart(foeId: string, foeName: string, foeKind: string, x: number, y: number, z: number): void {
+        if (combatStarted[foeId] === true) return
+        combatStarted[foeId] = true
+        if (options.onEvent != null) options.onEvent({ type: 'combat-start', foeId: foeId, foeName: foeName, foeKind: foeKind, x: x, y: y, z: z })
+    }
+
+    function clampCombatRing(): void {
+        if (!combatMode || combatRing == null) return
+        const dx = pos.x - combatRing.x
+        const dz = pos.z - combatRing.z
+        const dist = Math.hypot(dx, dz)
+        if (dist <= combatRing.radius || dist < 0.001) return
+        pos.x = combatRing.x + dx / dist * combatRing.radius
+        pos.z = combatRing.z + dz / dist * combatRing.radius
+    }
+
+    function setCombatMode(active: boolean, opts?: { ringCenter?: { x: number, z: number }, ringRadius?: number, closeCombat?: boolean, targetId?: string | null }): void {
+        combatMode = active === true
+        combatClose = opts != null && opts.closeCombat === true
+        combatTargetId = opts != null && opts.targetId != null ? opts.targetId : null
+        if (opts != null && opts.ringCenter != null && Number.isFinite(opts.ringRadius)) {
+            combatRing = { x: opts.ringCenter.x, z: opts.ringCenter.z, radius: Math.max(1.2, Number(opts.ringRadius)) }
+        } else if (!combatMode) {
+            combatRing = null
+        }
+        if (!combatMode) {
+            combatRing = null
+            combatTargetId = null
+            combatClose = false
+        }
+        ensureCombatRing()
+        tickCombatRing()
+    }
+
+    function ensureCombatRing(): void {
+        if (combatRingRoot != null) return
+        combatRingRoot = new THREE.Group()
+        const color = combatClose ? '#e0a24a' : '#3ec6b0'
+        for (let i = 0; i < 16; i++) {
+            const pylon = new THREE.Mesh(
+                new THREE.OctahedronGeometry(0.28, 0),
+                new THREE.MeshStandardMaterial({ color: color, emissive: color, emissiveIntensity: 0.45, roughness: 0.35 })
+            )
+            combatRingRoot.add(pylon)
+        }
+        scene.add(combatRingRoot)
+        combatFlash = new THREE.Mesh(
+            new THREE.SphereGeometry(0.55, 10, 8),
+            new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.0, depthWrite: false })
+        )
+        scene.add(combatFlash)
+    }
+
+    function tickCombatRing(): void {
+        if (combatRingRoot == null) return
+        combatRingRoot.visible = combatMode && combatRing != null
+        if (combatFlash != null) combatFlash.visible = false
+        if (!combatMode || combatRing == null) return
+        const tint = combatClose ? '#e0a24a' : '#3ec6b0'
+        for (let i = 0; i < combatRingRoot.children.length; i++) {
+            const ang = (i / combatRingRoot.children.length) * Math.PI * 2
+            const x = combatRing.x + Math.cos(ang) * combatRing.radius
+            const z = combatRing.z + Math.sin(ang) * combatRing.radius
+            const pylon = combatRingRoot.children[i] as THREE.Mesh
+            pylon.position.set(x, heightAt(x, z) + 0.42, z)
+            pylon.rotation.y = ang
+            const mat = pylon.material as THREE.MeshStandardMaterial
+            mat.color.set(tint)
+            mat.emissive.set(tint)
+        }
+        if (combatFlash == null || combatTargetId == null) return
+        const target = combatTargetPose(combatTargetId)
+        if (target == null) return
+        const melee = Math.hypot(target.x - pos.x, target.z - pos.z) <= 2.4
+        combatFlash.visible = melee
+        combatFlash.position.set(target.x, target.y + 1.15, target.z)
+        const flashMat = combatFlash.material as THREE.MeshBasicMaterial
+        flashMat.opacity = melee ? 0.55 : 0
+    }
+
+    function combatTargetPose(id: string): { x: number, y: number, z: number } | null {
+        for (let i = 0; i < wildFoes.length; i++) {
+            if (wildFoes[i].id === id) return { x: wildFoes[i].x, y: wildFoes[i].y, z: wildFoes[i].z }
+        }
+        for (let i = 0; i < enemies.length; i++) {
+            if (enemies[i].id === id || enemies[i].npcId === id) {
+                return { x: enemies[i].x, y: heightAt(enemies[i].x, enemies[i].z), z: enemies[i].z }
+            }
+        }
+        return null
+    }
+
+    function getCombatActors(): { id: string, name: string, kind: string, team: 'player' | 'foe' | 'npc', x: number, y: number, z: number, yaw: number, hp: number, maxHp: number, hostile: boolean, defeated: boolean }[] {
+        const out: { id: string, name: string, kind: string, team: 'player' | 'foe' | 'npc', x: number, y: number, z: number, yaw: number, hp: number, maxHp: number, hostile: boolean, defeated: boolean }[] = []
+        out.push({
+            id: 'player',
+            name: 'Traveler',
+            kind: 'player',
+            team: 'player',
+            x: pos.x,
+            y: pos.y,
+            z: pos.z,
+            yaw: facing,
+            hp: health,
+            maxHp: kit.maxHp,
+            hostile: false,
+            defeated: health <= 0,
+        })
+        for (let i = 0; i < wildFoes.length; i++) {
+            const foe = wildFoes[i]
+            out.push({
+                id: foe.id,
+                name: foe.name,
+                kind: foe.kind,
+                team: 'foe',
+                x: foe.x,
+                y: foe.y,
+                z: foe.z,
+                yaw: 0,
+                hp: foe.hp,
+                maxHp: foe.maxHp,
+                hostile: true,
+                defeated: foe.defeated,
+            })
+        }
+        for (let i = 0; i < enemies.length; i++) {
+            const enemy = enemies[i]
+            const rel = relations[enemy.npcId]
+            out.push({
+                id: enemy.npcId || enemy.id,
+                name: enemy.name,
+                kind: 'villager',
+                team: 'npc',
+                x: enemy.x,
+                y: heightAt(enemy.x, enemy.z),
+                z: enemy.z,
+                yaw: enemy.yaw,
+                hp: enemy.health,
+                maxHp: enemy.maxHealth,
+                hostile: enemy.mood === 'aggro' || enemy.mood === 'provoked' || (rel != null && rel.disposition === 'hostile'),
+                defeated: !enemy.alive || enemy.dying > 0,
+            })
+        }
+        return out
+    }
+
+    function hasCoverBetween(ax: number, az: number, bx: number, bz: number): boolean {
+        const dx = bx - ax
+        const dz = bz - az
+        const len2 = dx * dx + dz * dz
+        if (len2 < 0.0001) return false
+        for (let i = 0; i < colliders.length; i++) {
+            const c = colliders[i]
+            if (c.r < 0.7) continue
+            const t = Math.max(0, Math.min(1, ((c.x - ax) * dx + (c.z - az) * dz) / len2))
+            const px = ax + dx * t
+            const pz = az + dz * t
+            const dist = Math.hypot(c.x - px, c.z - pz)
+            if (dist < c.r && t > 0.04 && t < 0.96) return true
+        }
+        return false
     }
 
     function tickWildFoes(dt: number): void {
@@ -2702,6 +2973,12 @@ export function mountWorld(
                 continue
             }
             const dist = Math.hypot(foe.x - pos.x, foe.z - pos.z)
+            if (combatMode) {
+                foe.y = heightAt(foe.x, foe.z)
+                const held = foeRoots[foe.id]
+                if (held != null) held.position.set(foe.x, foe.y, foe.z)
+                continue
+            }
             if (dist < foe.aggroRadius) foe.state = foe.state === 'stagger' ? 'stagger' : 'aggro'
             else foe.state = 'idle'
             const hop = foe.kind === 'moss-slime' ? Math.abs(Math.sin(clock.elapsedTime * 3.2 + i)) * 0.28 : 0
@@ -3119,12 +3396,20 @@ export function mountWorld(
         gliding(): boolean {
             return glidingNow
         },
-        chests(): { id: string, x: number, z: number, opened: boolean }[] {
-            const out: { id: string, x: number, z: number, opened: boolean }[] = []
-            for (let i = 0; i < chests.length; i++) {
-                out.push({ id: chests[i].id, x: chests[i].x, z: chests[i].z, opened: chests[i].opened })
-            }
-            return out
+        chests(): { id: string, x: number, z: number, y: number, gems: number, loot: string, opened: boolean }[] {
+            return listChests()
+        },
+        openChest(id?: string): boolean {
+            return openChestById(id)
+        },
+        setCombatMode(active: boolean, opts?: { ringCenter?: { x: number, z: number }, ringRadius?: number, closeCombat?: boolean, targetId?: string | null }): void {
+            setCombatMode(active, opts)
+        },
+        getCombatActors(): { id: string, name: string, kind: string, team: 'player' | 'foe' | 'npc', x: number, y: number, z: number, yaw: number, hp: number, maxHp: number, hostile: boolean, defeated: boolean }[] {
+            return getCombatActors()
+        },
+        hasCoverBetween(ax: number, az: number, bx: number, bz: number): boolean {
+            return hasCoverBetween(ax, az, bx, bz)
         },
         getBuildings() {
             return Array.isArray(spec.buildings) ? spec.buildings.map(item => Object.assign({}, item)) : []
@@ -3193,7 +3478,10 @@ export function mountWorld(
         interactWildFoe(id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) {
             const result = interactFoe(wildFoes, id, opts, { x: pos.x, z: pos.z })
             for (let i = 0; i < result.foes.length; i++) wildFoes[i] = result.foes[i]
-            if (result.hit != null) awardFoeHit(result.hit)
+            if (result.hit != null) {
+                emitCombatStart(result.hit.id, result.hit.name, foeKindOf(result.hit.id), result.hit.x, result.hit.y, result.hit.z)
+                awardFoeHit(result.hit)
+            }
             return { hits: result.hit == null ? [] : [result.hit] }
         },
         fallenPose(): { id: string, headY: number, feetY: number, span: number, lying: boolean }[] {
@@ -3451,9 +3739,13 @@ type Chest = {
     x: number
     z: number
     gems: number
+    loot: string
     opened: boolean
     mesh: THREE.Object3D
     lid: THREE.Object3D
+    glow: THREE.Mesh
+    lidT: number
+    block: Circle
 }
 
 type Gem = {
@@ -3683,9 +3975,10 @@ function spawnPass5aWorld(
         const corners = foundationCorners(bld)
         let minCorner = y
         for (let c = 0; c < corners.length; c++) minCorner = Math.min(minCorner, heightAt(corners[c].x, corners[c].z))
-        const plinthH = Math.max(0.55, y - minCorner + 1.8)
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(bld.width + 0.5, plinthH, bld.depth + 0.5), stoneMat)
-        plinth.position.y = -plinthH + 0.12
+        const plinthH = Math.max(1.8, y - minCorner + 1.8)
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(bld.width + 0.35, plinthH, bld.depth + 0.35), stoneMat)
+        // BoxGeometry is centered: keep the top flush with the pad and drop the skirt downward only.
+        plinth.position.y = 0.04 - plinthH / 2
         plinth.castShadow = true
         plinth.receiveShadow = true
         group.add(plinth)
@@ -3752,11 +4045,6 @@ function spawnPass5aWorld(
         scene.add(pole)
         scene.add(sock)
     }
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(12.6, 0.18, 6, 24), stoneMat)
-    lip.rotation.x = Math.PI / 2
-    lip.position.set(0, heightAt(0, 0) + 0.08, 0)
-    lip.name = 'spawn-lip'
-    scene.add(lip)
     for (let i = 0; i < foes.length; i++) {
         const foe = foes[i]
         const root = makeWildFoeMesh(foe.kind, spec.biome)

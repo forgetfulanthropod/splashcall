@@ -31,7 +31,7 @@ function starSeatY(ground, dx, dz) {
 }
 
 function gemSeatY(ground) {
-    return ground + 0.52
+    return ground + 0.16
 }
 
 module.exports = {

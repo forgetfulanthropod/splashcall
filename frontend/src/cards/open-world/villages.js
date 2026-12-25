@@ -94,7 +94,7 @@ function buildingRecord(id, kind, biome, x, z, yaw, hubId) {
 
 function ringSlots(hub, count) {
     const slots = []
-    const radius = 11.8
+    const radius = 8.2
     for (let i = 0; i < count; i++) {
         const ang = -Math.PI * 0.08 + (i / count) * Math.PI * 2
         const x = hub.x + Math.cos(ang) * radius
@@ -129,7 +129,7 @@ function placeBuildings(biome) {
         { along: -12.4, lat: 12.8 },
         { along: 11.4, lat: -13.2 },
         { along: 12.8, lat: 5.2 },
-        { along: -8.6, lat: 3.4 },
+        { along: -6.2, lat: -11.2 },
         { along: 0.4, lat: -0.6 },
     ]
     const buildings = []

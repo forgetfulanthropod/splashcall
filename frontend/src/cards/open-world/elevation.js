@@ -16,8 +16,8 @@ const {
 const SPAWN_HEIGHT = 22
 const SPAWN_FLAT_R = 11.2
 const SPAWN_LIP_R = 16.4
-const VILLAGE_ALONG = 32
-const VILLAGE_HEIGHT = 8
+const VILLAGE_ALONG = 38
+const VILLAGE_HEIGHT = 11
 const VILLAGE_RADIUS = 13.6
 const SHRINE_HEIGHT = 30
 const LOOKOUT_HEIGHT = 23
@@ -198,14 +198,16 @@ function layoutRamps() {
     const hub = villageHub()
     const shrine = shrinePeak()
     const lookout = lookoutBluff()
-    const spawnLip = fromLook(SPAWN_LIP_R - 1.2, 6.4)
-    const villageGate = fromLook(VILLAGE_ALONG - VILLAGE_RADIUS + 1.2, 6.8)
+    const spawnLip = fromLook(SPAWN_LIP_R - 1.2, 16.4)
+    const villageGate = fromLook(VILLAGE_ALONG - VILLAGE_RADIUS + 1.2, 16.8)
     const shrineFoot = fromLook(58, 22)
+    const shrineStart = fromLook(VILLAGE_ALONG + 2, 16.5)
+    const lookoutStart = fromLook(VILLAGE_ALONG - 2, -16.5)
     return [
         rampRecord('ramp-overlook', 'switchback', switchbackPoints(spawnLip.x, spawnLip.z, SPAWN_HEIGHT - 1.2, villageGate.x, villageGate.z, VILLAGE_HEIGHT, 1), RAMP_WIDTH, SPAWN_HEIGHT - 1.2, VILLAGE_HEIGHT),
-        rampRecord('ramp-shrine', 'switchback', switchbackPoints(hub.x + 4, hub.z - 3, VILLAGE_HEIGHT, shrine.x, shrine.z, SHRINE_HEIGHT, -1), RAMP_WIDTH + 0.4, VILLAGE_HEIGHT, SHRINE_HEIGHT),
+        rampRecord('ramp-shrine', 'switchback', switchbackPoints(shrineStart.x, shrineStart.z, VILLAGE_HEIGHT, shrine.x, shrine.z, SHRINE_HEIGHT, -1), RAMP_WIDTH + 0.4, VILLAGE_HEIGHT, SHRINE_HEIGHT),
         rampRecord('stairs-shrine', 'stairs', switchbackPoints(shrineFoot.x, shrineFoot.z, VILLAGE_HEIGHT + 1.5, shrine.x, shrine.z, SHRINE_HEIGHT, 1), STAIR_WIDTH + 0.6, VILLAGE_HEIGHT + 1.5, SHRINE_HEIGHT),
-        rampRecord('ramp-lookout', 'switchback', switchbackPoints(hub.x - 6, hub.z + 2, VILLAGE_HEIGHT, lookout.x, lookout.z, LOOKOUT_HEIGHT - 0.3, -1), RAMP_WIDTH, VILLAGE_HEIGHT, LOOKOUT_HEIGHT - 0.3),
+        rampRecord('ramp-lookout', 'switchback', switchbackPoints(lookoutStart.x, lookoutStart.z, VILLAGE_HEIGHT, lookout.x, lookout.z, LOOKOUT_HEIGHT - 0.3, -1), RAMP_WIDTH, VILLAGE_HEIGHT, LOOKOUT_HEIGHT - 0.3),
     ]
 }
 
@@ -386,6 +388,34 @@ function updrafts() {
     ]
 }
 
+function sightlineHeight(along) {
+    const nearEnd = 12
+    const farEnd = 26
+    const nearGrade = Math.tan(18 * Math.PI / 180)
+    if (along <= 0) return SPAWN_HEIGHT
+    if (along <= nearEnd) return SPAWN_HEIGHT - along * nearGrade
+    const nearH = SPAWN_HEIGHT - nearEnd * nearGrade
+    if (along >= farEnd) return VILLAGE_HEIGHT
+    const t = (along - nearEnd) / (farEnd - nearEnd)
+    return nearH + (VILLAGE_HEIGHT - nearH) * t
+}
+
+function applySightlineRamp(h, x, z) {
+    const along = alongLook(x, z)
+    const lat = latLook(x, z)
+    if (along < -2 || along > 40) return h
+    const half = along < 12 ? 12 : 12 + (along - 12) * 0.22
+    if (Math.abs(lat) > half + 6) return h
+    const target = sightlineHeight(Math.max(0, along))
+    let w = 1
+    if (Math.abs(lat) > half) {
+        w = 1 - fade((Math.abs(lat) - half) / 5)
+    }
+    if (along < 0) w *= fade((along + 2) / 2)
+    if (along > 34) w *= 1 - fade((along - 34) / 6)
+    return h * (1 - w) + target * w
+}
+
 function elevationHeight(x, z, hills) {
     const hillAmt = hills == null ? 0.35 : hills
     const r = Math.hypot(x, z)
@@ -397,18 +427,10 @@ function elevationHeight(x, z, hills) {
     let h = MID_BASE + Math.sin(x * 0.031) * Math.cos(z * 0.027) * (0.55 + hillAmt * 0.35)
     h += Math.sin(x * 0.07 + z * 0.05) * 0.22
 
-    const spawnD = r
-    if (spawnD < SPAWN_LIP_R + 5.5) {
-        if (spawnD <= SPAWN_FLAT_R) h = SPAWN_HEIGHT
-        else if (spawnD < SPAWN_LIP_R) {
-            const t = (spawnD - SPAWN_FLAT_R) / (SPAWN_LIP_R - SPAWN_FLAT_R)
-            h = SPAWN_HEIGHT * (1 - fade(t) * 0.08) + (SPAWN_HEIGHT - 1.1) * fade(t) * 0.08
-            h = SPAWN_HEIGHT - fade(t) * 1.15
-        } else {
-            const t = (spawnD - SPAWN_LIP_R) / 5.5
-            const lip = SPAWN_HEIGHT - 1.15
-            h = lip * (1 - fade(t)) + h * fade(t)
-        }
+    h = applySightlineRamp(h, x, z)
+    if (r < 7.2) {
+        const w = 1 - r / 7.2
+        h = h * (1 - w) + SPAWN_HEIGHT * w
     }
 
     h = terraceBlend(h, VILLAGE_HEIGHT, Math.hypot(x - hub.x, z - hub.z), VILLAGE_RADIUS * 0.72, VILLAGE_RADIUS + 7.5)
@@ -457,6 +479,7 @@ function elevationHeight(x, z, hills) {
         // Later ramps must not undo an earlier corridor; applyRamps already
         // walks every ramp, so keep the closest corridor authoritative.
         h = applyClosestRamp(h, x, z, layoutRamps())
+    h = applySightlineRamp(h, x, z)
 
     if (r > RIM_START) {
         const t = fade(Math.min(1, (r - RIM_START) / 16))
