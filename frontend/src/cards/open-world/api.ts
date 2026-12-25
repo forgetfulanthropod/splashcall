@@ -111,7 +111,6 @@ function asLayer(value: unknown): WorldLayerV2 | null {
 /** Ask for a world. Offline play starts first. AI details never block it. */
 export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
     const offline = generateWorld(idea)
-    remember({ flag: localAiFlag(), source: 'offline', lastError: '' })
     const seed = typeof offline.seed === 'number' ? offline.seed : 1
     if (localAiFlag()) {
         const cached = await readCachedLayer(seed)
@@ -119,7 +118,7 @@ export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
             const packed = cached as { layer?: unknown, art?: unknown }
             const layer = asLayer(packed.layer != null ? packed.layer : cached)
             if (layer != null) {
-                remember({ source: 'ai-cached' })
+                remember({ flag: true, source: 'ai-cached', lastError: '' })
                 return {
                     world: mergeLayer(offline, layer),
                     mock: false,
@@ -131,6 +130,7 @@ export async function imagineWorld(idea: string): Promise<ImagineWorldResult> {
             }
         }
     }
+    remember({ flag: localAiFlag(), source: 'offline', lastError: '' })
     let capability: AiCapability | null = null
     try {
         const probe = await fetchJson(imagineWorldApiUrl(), { method: 'GET' }, WORLD_TIMEOUT_MS)

@@ -250,3 +250,11 @@ test('Pixel 7 and desktop ability and battle buttons clear Cards and keep 44 px 
         assert.ok(chrome[i].height >= 44)
     }
 })
+
+test('a second read of the same AI seed returns the in-memory layer', async function () {
+    const { writeCachedLayer, readCachedLayer } = require('../src/cards/open-world/ai-cache')
+    const payload = { layer: { schemaVersion: 2, npcs: [{ id: 'npc-0', name: 'Liora' }] }, art: null }
+    await writeCachedLayer(4242, payload)
+    const cached = await readCachedLayer(4242)
+    assert.equal(cached.layer.npcs[0].name, 'Liora')
+})
