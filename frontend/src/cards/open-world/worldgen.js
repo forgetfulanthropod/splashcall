@@ -20,6 +20,9 @@ const { generateCast, practicePersonas, toEnemySpec } = require('./npc')
 const { fork, worldSeed } = require('./rng')
 const { attachQuests } = require('./quests')
 const { buildPlacements, practiceWorldFor, sanitizeWorld } = require('./spec')
+const { layoutElevation } = require('./elevation')
+const { forestZones, placeBuildings, plazaSpots, seatBuildings, villagePaths } = require('./villages')
+const { placeWildFoes, seatFoes } = require('./foes')
 
 const LANDMARK_KINDS = ['grove', 'pond', 'rock', 'ruin', 'well', 'camp', 'shrine', 'dock', 'bridge']
 
@@ -354,9 +357,9 @@ function decorateWorld(spec, seed) {
             const patched = Object.assign({}, clean)
             if (!Array.isArray(patched.paths) || patched.paths.length === 0) patched.paths = buildPaths(patched)
             if (!Array.isArray(patched.chests) || patched.chests.length < 4) patched.chests = placeChests(patched, fork(stable, 'chests'))
-            return sanitizeWorld(patched)
+            return attachPass5a(sanitizeWorld(patched))
         }
-        return clean
+        return attachPass5a(clean)
     }
     const landmarks = Array.isArray(clean.landmarks) && clean.landmarks.length >= 2
         ? clean.landmarks
@@ -388,7 +391,106 @@ function decorateWorld(spec, seed) {
         seed: stable,
     }))
     const storied = sanitizeWorld(attachQuests(built, fork(stable, 'quests')))
-    return sanitizeWorld(attachItems(storied, stable))
+    return attachPass5a(sanitizeWorld(attachItems(storied, stable)))
+}
+
+function attachPass5a(world) {
+    const layout = layoutElevation(world.biome)
+    const buildings = seatBuildings(placeBuildings(world.biome), function () { return 0 })
+    const forests = forestZones(world.biome)
+    const foes = placeWildFoes(world.biome)
+    const landmarks = clearOverlookLip(world.landmarks)
+    const paths = buildPaths({ landmarks: landmarks, paths: world.paths })
+    const extra = villagePaths(buildings)
+    for (let i = 0; i < extra.length; i++) {
+        let seen = false
+        for (let p = 0; p < paths.length; p++) {
+            if (paths[p].id === extra[i].id) seen = true
+        }
+        if (!seen) paths.push(extra[i])
+    }
+    const npcs = seatVillagers(world.npcs, buildings)
+    const enemies = Array.isArray(world.enemies) ? world.enemies.map(function (enemy, index) {
+        const copy = Object.assign({}, enemy)
+        const npc = npcs != null ? npcs[index] : null
+        if (npc != null && Number.isFinite(npc.x) && Number.isFinite(npc.z)) {
+            copy.x = npc.x
+            copy.z = npc.z
+        }
+        return copy
+    }) : world.enemies
+    const next = Object.assign({}, world, {
+        landmarks: landmarks,
+        paths: paths,
+        buildings: buildings,
+        forestZones: forests,
+        cliffZones: layout.cliffZones,
+        bridgeSpans: layout.bridgeSpans,
+        updrafts: layout.updrafts,
+        wildFoes: foes,
+        ramps: layout.ramps,
+        launches: layout.launches,
+        npcs: npcs,
+        enemies: enemies,
+    })
+    const terrain = require('./terrain')
+    terrain.bindTerrainLayout(next)
+    next.buildings = seatBuildings(buildings, function (x, z) { return terrain.terrainHeight(x, z, next.hills) })
+    next.wildFoes = seatFoes(foes, function (x, z) { return terrain.terrainHeight(x, z, next.hills) })
+    terrain.bindTerrainLayout(next)
+    return sanitizeWorld(next)
+}
+
+function clearOverlookLip(landmarks) {
+    const marks = Array.isArray(landmarks) ? landmarks.map(function (mark) { return Object.assign({}, mark) }) : []
+    for (let i = 0; i < marks.length; i++) {
+        const dist = Math.hypot(marks[i].x, marks[i].z)
+        if (dist < 12 || dist > 23.2) {
+            // keep going so sightline nudge still runs
+        } else {
+            const scale = 24.6 / Math.max(0.001, dist)
+            marks[i].x = round3(marks[i].x * scale)
+            marks[i].z = round3(marks[i].z * scale)
+        }
+        const { alongLook, latLook, fromLook } = require('./elevation')
+        const along = alongLook(marks[i].x, marks[i].z)
+        const lat = latLook(marks[i].x, marks[i].z)
+        if (along > 10 && along < 40 && Math.abs(lat) < 15) {
+            const side = lat >= 0 ? 16.5 : -16.5
+            const nextAlong = Math.min(along, 22.5)
+            const spot = fromLook(nextAlong, side)
+            marks[i].x = spot.x
+            marks[i].z = spot.z
+        }
+        if (marks[i].kind === 'grove') {
+            const { distToPolyline, layoutRamps } = require('./elevation')
+            const ramps = layoutRamps()
+            let blocked = alongLook(marks[i].x, marks[i].z) > 8 && alongLook(marks[i].x, marks[i].z) < 42 && Math.abs(latLook(marks[i].x, marks[i].z)) < 12
+            for (let r = 0; r < ramps.length; r++) {
+                if (distToPolyline(marks[i].x, marks[i].z, ramps[r].points).d < ramps[r].width + marks[i].r) blocked = true
+            }
+            if (blocked) {
+                const spot = marks[i].id === 'lm-grove' ? fromLook(14, -24) : fromLook(68, -36)
+                marks[i].x = spot.x
+                marks[i].z = spot.z
+            }
+        }
+    }
+    return marks
+}
+
+function seatVillagers(npcs, buildings) {
+    if (!Array.isArray(npcs) || npcs.length === 0) return npcs
+    const spots = plazaSpots(Math.max(0, npcs.length - 1))
+    return npcs.map(function (npc, index) {
+        const copy = Object.assign({}, npc)
+        if (index === 0) return copy
+        const spot = spots[index - 1] || spots[0]
+        copy.x = spot.x
+        copy.z = spot.z
+        if (buildings != null && buildings[index] != null) copy.home = copy.home
+        return copy
+    })
 }
 
 function meadowLeafCap() {
@@ -514,7 +616,7 @@ function applyDressing(world, idea) {
     if (!Array.isArray(next.chests) || next.chests.length < 4) {
         next.chests = placeChests(next, fork(next.seed || 1, 'chests'))
     }
-    return sanitizeWorld(next)
+    return attachPass5a(sanitizeWorld(next))
 }
 
 module.exports = {
@@ -526,4 +628,5 @@ module.exports = {
     attachItems,
     buildPaths,
     placeChests,
+    attachPass5a,
 }
