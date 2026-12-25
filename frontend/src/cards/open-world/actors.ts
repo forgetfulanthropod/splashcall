@@ -1,5 +1,10 @@
 import * as THREE from 'three'
 import { Accessory, WeaponSpec } from './spec'
+import { makeLockChevron as makeVfxLockChevron } from './vfx'
+
+export { makeLockChevron } from './vfx'
+
+export type WildFoeKind = 'moss-slime' | 'ember-slime' | 'frost-slime' | 'ruin-construct' | 'dune-beetle' | 'training-golem'
 
 export function findBone(root: THREE.Object3D, name: string): THREE.Object3D | null {
     const found = root.getObjectByName(name)
@@ -396,6 +401,419 @@ export function standOnGround(object: THREE.Object3D, height: number): void {
     const fitted = new THREE.Box3().setFromObject(object)
     object.position.y -= fitted.min.y
 }
+
+function foeMat(hex: string, extras?: { transparent?: boolean, opacity?: number, emissive?: string, emit?: number, roughness?: number, metalness?: number }): THREE.MeshStandardMaterial {
+    const color = new THREE.Color(hex).convertSRGBToLinear()
+    const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: extras != null && extras.roughness != null ? extras.roughness : 0.42,
+        metalness: extras != null && extras.metalness != null ? extras.metalness : 0.04,
+        transparent: extras != null && extras.transparent === true,
+        opacity: extras != null && extras.opacity != null ? extras.opacity : 1,
+        emissive: extras != null && extras.emissive != null ? new THREE.Color(extras.emissive).convertSRGBToLinear() : new THREE.Color(0x000000),
+        emissiveIntensity: extras != null && extras.emit != null ? extras.emit : 0,
+    })
+    return mat
+}
+
+function foeMesh(geo: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh {
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.castShadow = false
+    mesh.receiveShadow = false
+    mesh.frustumCulled = false
+    return mesh
+}
+
+function paintTeardrop(geo: THREE.BufferGeometry, topHex: string, botHex: string): void {
+    const top = new THREE.Color(topHex).convertSRGBToLinear()
+    const bot = new THREE.Color(botHex).convertSRGBToLinear()
+    const pos = geo.getAttribute('position')
+    const colors = new Float32Array(pos.count * 3)
+    let minY = Infinity
+    let maxY = -Infinity
+    for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i)
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+    }
+    const span = Math.max(0.001, maxY - minY)
+    for (let i = 0; i < pos.count; i++) {
+        const t = (pos.getY(i) - minY) / span
+        colors[i * 3] = bot.r + (top.r - bot.r) * t
+        colors[i * 3 + 1] = bot.g + (top.g - bot.g) * t
+        colors[i * 3 + 2] = bot.b + (top.b - bot.b) * t
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+}
+
+function sculptTeardrop(geo: THREE.SphereGeometry): void {
+    const pos = geo.getAttribute('position')
+    for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i)
+        let y = pos.getY(i)
+        let z = pos.getZ(i)
+        const ny = y / 0.42
+        if (ny > 0) {
+            y *= 1.22
+            x *= 1 - ny * 0.28
+            z *= 1 - ny * 0.28
+        } else {
+            y *= 0.78
+            x *= 1.08
+            z *= 1.08
+        }
+        pos.setXYZ(i, x, y, z)
+    }
+    pos.needsUpdate = true
+    geo.computeVertexNormals()
+}
+
+function addCuteEyes(parent: THREE.Object3D, y: number, z: number, spread: number, size: number): void {
+    const eyeMat = foeMat('#1c1c1c', { roughness: 0.28 })
+    const shineMat = foeMat('#ffffff', { roughness: 0.12, emissive: '#ffffff', emit: 0.35 })
+    const left = foeMesh(new THREE.SphereGeometry(size, 8, 7), eyeMat)
+    left.position.set(-spread, y, z)
+    left.scale.set(1, 1.15, 0.7)
+    const right = foeMesh(new THREE.SphereGeometry(size, 8, 7), eyeMat)
+    right.position.set(spread, y, z)
+    right.scale.set(1, 1.15, 0.7)
+    const shineL = foeMesh(new THREE.SphereGeometry(size * 0.32, 6, 5), shineMat)
+    shineL.position.set(-spread + size * 0.28, y + size * 0.28, z + size * 0.45)
+    const shineR = foeMesh(new THREE.SphereGeometry(size * 0.32, 6, 5), shineMat)
+    shineR.position.set(spread + size * 0.28, y + size * 0.28, z + size * 0.45)
+    parent.add(left, right, shineL, shineR)
+}
+
+function makeSlime(kind: 'moss-slime' | 'ember-slime' | 'frost-slime', tintOverride?: string): THREE.Group {
+    const palette = kind === 'ember-slime'
+        ? { top: '#ffb15a', bot: '#e25a28', core: '#ffd27a', accent: '#ff7a32' }
+        : kind === 'frost-slime'
+            ? { top: '#d7f3ff', bot: '#6aa8d8', core: '#eef9ff', accent: '#9ad4f0' }
+            : { top: '#8ee0a0', bot: '#2f8a58', core: '#c8f5c0', accent: '#6fbf62' }
+    if (tintOverride != null && tintOverride.length > 0) {
+        palette.top = tintOverride
+        palette.bot = tintOverride
+    }
+    const root = new THREE.Group()
+    root.name = 'wild-foe'
+    root.userData.wildFoe = kind
+    const body = new THREE.Group()
+    body.name = 'foe-body'
+    const jellyGeo = new THREE.SphereGeometry(0.42, 14, 12)
+    sculptTeardrop(jellyGeo)
+    paintTeardrop(jellyGeo, palette.top, palette.bot)
+    const jelly = foeMesh(jellyGeo, new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.22,
+        metalness: 0.06,
+        transparent: true,
+        opacity: 0.88,
+        emissive: new THREE.Color(palette.core).convertSRGBToLinear(),
+        emissiveIntensity: 0.12,
+    }))
+    jelly.position.y = 0.4
+    const core = foeMesh(new THREE.SphereGeometry(0.18, 8, 7), foeMat(palette.core, {
+        transparent: true,
+        opacity: 0.55,
+        emissive: palette.core,
+        emit: 0.35,
+        roughness: 0.3,
+    }))
+    core.position.y = 0.36
+    body.add(jelly, core)
+    const eyes = new THREE.Group()
+    eyes.name = 'foe-eyes'
+    addCuteEyes(eyes, 0.46, 0.3, 0.12, 0.075)
+    const accent = new THREE.Group()
+    accent.name = 'foe-accent'
+    if (kind === 'moss-slime') {
+        const stem = foeMesh(new THREE.CylinderGeometry(0.018, 0.024, 0.12, 5), foeMat('#3f6a38'))
+        stem.position.set(0.02, 0.86, 0)
+        const leaf = foeMesh(new THREE.SphereGeometry(0.08, 6, 5), foeMat('#6fbf62'))
+        leaf.scale.set(1.5, 0.28, 0.8)
+        leaf.position.set(0.08, 0.92, 0.02)
+        leaf.rotation.z = -0.4
+        accent.add(stem, leaf)
+    } else if (kind === 'ember-slime') {
+        const horn = foeMesh(new THREE.ConeGeometry(0.06, 0.18, 5), foeMat('#ffd27a', { emissive: '#ff9a3a', emit: 0.45 }))
+        horn.position.set(0, 0.9, 0)
+        accent.add(horn)
+    } else {
+        const crown = foeMesh(new THREE.ConeGeometry(0.11, 0.1, 5), foeMat('#eef9ff', { emissive: '#9ad4f0', emit: 0.25 }))
+        crown.position.set(0, 0.88, 0)
+        const spikeL = foeMesh(new THREE.ConeGeometry(0.035, 0.1, 4), foeMat('#d7f3ff'))
+        spikeL.position.set(-0.08, 0.84, 0)
+        const spikeR = foeMesh(new THREE.ConeGeometry(0.035, 0.1, 4), foeMat('#d7f3ff'))
+        spikeR.position.set(0.08, 0.84, 0)
+        accent.add(crown, spikeL, spikeR)
+    }
+    const arms = new THREE.Group()
+    arms.name = 'foe-arms'
+    root.add(body, eyes, accent, arms)
+    root.userData.foeRest = { bodyY: 0.4 }
+    return root
+}
+
+function makeRuinConstruct(tintOverride?: string): THREE.Group {
+    const stoneHex = tintOverride != null && tintOverride.length > 0 ? tintOverride : '#8c897e'
+    const root = new THREE.Group()
+    root.name = 'wild-foe'
+    root.userData.wildFoe = 'ruin-construct'
+    const body = new THREE.Group()
+    body.name = 'foe-body'
+    const stone = foeMat(stoneHex, { roughness: 0.88 })
+    const moss = foeMat('#6a7a52', { roughness: 0.9 })
+    const torso = foeMesh(new THREE.BoxGeometry(0.52, 0.46, 0.36), stone)
+    torso.position.y = 0.62
+    const seam = foeMesh(new THREE.BoxGeometry(0.54, 0.05, 0.38), moss)
+    seam.position.y = 0.62
+    const hip = foeMesh(new THREE.BoxGeometry(0.4, 0.16, 0.3), stone)
+    hip.position.y = 0.34
+    const rune = foeMesh(new THREE.TorusGeometry(0.12, 0.025, 6, 12), foeMat('#63d2c8', { emissive: '#4fd1c5', emit: 0.7, roughness: 0.3 }))
+    rune.position.set(0, 0.64, 0.19)
+    const runeCore = foeMesh(new THREE.CircleGeometry(0.07, 10), foeMat('#f6ad55', { emissive: '#f6ad55', emit: 0.55 }))
+    runeCore.position.set(0, 0.64, 0.195)
+    body.add(torso, seam, hip, rune, runeCore)
+    const head = new THREE.Group()
+    head.name = 'foe-eyes'
+    head.position.y = 1.08
+    const skull = foeMesh(new THREE.SphereGeometry(0.2, 8, 7), stone)
+    skull.scale.set(1.05, 0.9, 0.95)
+    const visor = foeMesh(new THREE.SphereGeometry(0.08, 8, 6), foeMat('#7ef0ff', { emissive: '#4fd1c5', emit: 0.85, roughness: 0.2 }))
+    visor.position.set(0, 0.02, 0.16)
+    visor.scale.set(1.3, 0.7, 0.5)
+    head.add(skull, visor)
+    const accent = new THREE.Group()
+    accent.name = 'foe-accent'
+    const mossCap = foeMesh(new THREE.SphereGeometry(0.12, 6, 5), moss)
+    mossCap.scale.set(1.3, 0.35, 1)
+    mossCap.position.set(0.04, 1.24, -0.02)
+    accent.add(mossCap)
+    const arms = new THREE.Group()
+    arms.name = 'foe-arms'
+    const armL = new THREE.Group()
+    armL.name = 'foe-arm-l'
+    armL.position.set(-0.34, 0.78, 0)
+    const upperL = foeMesh(new THREE.BoxGeometry(0.12, 0.22, 0.12), stone)
+    upperL.position.y = -0.1
+    const fistL = foeMesh(new THREE.SphereGeometry(0.09, 6, 5), stone)
+    fistL.position.y = -0.26
+    armL.add(upperL, fistL)
+    const armR = armL.clone()
+    armR.name = 'foe-arm-r'
+    armR.position.x = 0.34
+    arms.add(armL, armR)
+    root.add(body, head, accent, arms)
+    return root
+}
+
+function makeTrainingGolem(tintOverride?: string): THREE.Group {
+    const woodHex = tintOverride != null && tintOverride.length > 0 ? tintOverride : '#b08958'
+    const root = new THREE.Group()
+    root.name = 'wild-foe'
+    root.userData.wildFoe = 'training-golem'
+    const body = new THREE.Group()
+    body.name = 'foe-body'
+    const wood = foeMat(woodHex, { roughness: 0.78 })
+    const moss = foeMat('#6f8a4e', { roughness: 0.9 })
+    const stone = foeMat('#9a9488', { roughness: 0.86 })
+    const torso = foeMesh(new THREE.CylinderGeometry(0.26, 0.3, 0.5, 8), wood)
+    torso.position.y = 0.62
+    const belly = foeMesh(new THREE.SphereGeometry(0.28, 8, 7), wood)
+    belly.scale.set(1, 0.85, 0.8)
+    belly.position.y = 0.58
+    const mossBelt = foeMesh(new THREE.TorusGeometry(0.27, 0.035, 5, 12), moss)
+    mossBelt.rotation.x = Math.PI / 2
+    mossBelt.position.y = 0.42
+    const targetOuter = foeMesh(new THREE.RingGeometry(0.13, 0.18, 16), foeMat('#c8433b', { roughness: 0.5 }))
+    targetOuter.position.set(0, 0.64, 0.27)
+    const targetMid = foeMesh(new THREE.RingGeometry(0.07, 0.12, 16), foeMat('#f2ede2', { roughness: 0.5 }))
+    targetMid.position.set(0, 0.64, 0.272)
+    const targetBull = foeMesh(new THREE.CircleGeometry(0.065, 14), foeMat('#c8433b', { roughness: 0.45 }))
+    targetBull.position.set(0, 0.64, 0.274)
+    const footL = foeMesh(new THREE.SphereGeometry(0.1, 6, 5), stone)
+    footL.scale.set(1.1, 0.55, 1.3)
+    footL.position.set(-0.12, 0.08, 0.04)
+    const footR = footL.clone()
+    footR.position.x = 0.12
+    body.add(torso, belly, mossBelt, targetOuter, targetMid, targetBull, footL, footR)
+    const head = new THREE.Group()
+    head.name = 'foe-eyes'
+    head.position.y = 1.05
+    const helmet = foeMesh(new THREE.SphereGeometry(0.2, 8, 7), stone)
+    helmet.scale.set(1.05, 0.92, 1)
+    const brim = foeMesh(new THREE.CylinderGeometry(0.22, 0.22, 0.04, 10), wood)
+    brim.position.y = -0.04
+    head.add(helmet, brim)
+    addCuteEyes(head, 0.02, 0.16, 0.07, 0.045)
+    const accent = new THREE.Group()
+    accent.name = 'foe-accent'
+    const leaf = foeMesh(new THREE.SphereGeometry(0.07, 6, 5), moss)
+    leaf.scale.set(1.4, 0.3, 0.8)
+    leaf.position.set(0.1, 1.22, 0.02)
+    accent.add(leaf)
+    const arms = new THREE.Group()
+    arms.name = 'foe-arms'
+    function springArm(side: number, name: string): THREE.Group {
+        const arm = new THREE.Group()
+        arm.name = name
+        arm.position.set(side * 0.32, 0.74, 0)
+        const coil = foeMesh(new THREE.TorusGeometry(0.055, 0.02, 5, 8), foeMat('#d7b15a', { roughness: 0.4 }))
+        coil.rotation.y = Math.PI / 2
+        const upper = foeMesh(new THREE.CylinderGeometry(0.045, 0.05, 0.16, 6), wood)
+        upper.position.set(side * 0.04, -0.1, 0)
+        const nub = foeMesh(new THREE.SphereGeometry(0.08, 6, 5), wood)
+        nub.position.set(side * 0.08, -0.2, 0)
+        arm.add(coil, upper, nub)
+        return arm
+    }
+    arms.add(springArm(-1, 'foe-arm-l'), springArm(1, 'foe-arm-r'))
+    root.add(body, head, accent, arms)
+    return root
+}
+
+function makeDuneBeetle(tintOverride?: string): THREE.Group {
+    const shellHex = tintOverride != null && tintOverride.length > 0 ? tintOverride : '#2e8a86'
+    const root = new THREE.Group()
+    root.name = 'wild-foe'
+    root.userData.wildFoe = 'dune-beetle'
+    const body = new THREE.Group()
+    body.name = 'foe-body'
+    const shell = foeMesh(new THREE.SphereGeometry(0.4, 10, 8), foeMat(shellHex, { roughness: 0.38, metalness: 0.12 }))
+    shell.scale.set(1.2, 0.68, 1.4)
+    shell.position.y = 0.32
+    const stripe = foeMesh(new THREE.SphereGeometry(0.3, 8, 6), foeMat('#d4a15a', { roughness: 0.5 }))
+    stripe.scale.set(0.35, 0.5, 1.2)
+    stripe.position.y = 0.32
+    const belly = foeMesh(new THREE.SphereGeometry(0.22, 8, 6), foeMat('#c4a07a', { roughness: 0.7 }))
+    belly.scale.set(1, 0.45, 1.1)
+    belly.position.y = 0.16
+    body.add(shell, stripe, belly)
+    const eyes = new THREE.Group()
+    eyes.name = 'foe-eyes'
+    addCuteEyes(eyes, 0.3, 0.32, 0.1, 0.055)
+    const accent = new THREE.Group()
+    accent.name = 'foe-accent'
+    const antL = foeMesh(new THREE.CylinderGeometry(0.012, 0.016, 0.28, 5), foeMat('#3a2a22'))
+    antL.position.set(-0.1, 0.46, 0.22)
+    antL.rotation.z = 0.45
+    antL.rotation.x = -0.4
+    const antR = antL.clone()
+    antR.position.x = 0.1
+    antR.rotation.z = -0.45
+    const tipL = foeMesh(new THREE.SphereGeometry(0.03, 5, 4), foeMat('#f2e6cf'))
+    tipL.position.set(-0.18, 0.58, 0.3)
+    const tipR = tipL.clone()
+    tipR.position.x = 0.18
+    accent.add(antL, antR, tipL, tipR)
+    const arms = new THREE.Group()
+    arms.name = 'foe-arms'
+    for (let i = 0; i < 6; i++) {
+        const side = i < 3 ? -1 : 1
+        const row = i % 3
+        const leg = foeMesh(new THREE.CylinderGeometry(0.018, 0.022, 0.2, 5), foeMat('#3a3228'))
+        leg.position.set(side * 0.28, 0.12, -0.16 + row * 0.16)
+        leg.rotation.z = side * 0.9
+        arms.add(leg)
+    }
+    root.add(body, eyes, accent, arms)
+    return root
+}
+
+export function makeWildFoe(kind: WildFoeKind, tintOverride?: string): THREE.Group {
+    if (kind === 'ruin-construct') return makeRuinConstruct(tintOverride)
+    if (kind === 'training-golem') return makeTrainingGolem(tintOverride)
+    if (kind === 'dune-beetle') return makeDuneBeetle(tintOverride)
+    return makeSlime(kind, tintOverride)
+}
+
+function foePart(root: THREE.Object3D, name: string): THREE.Object3D | null {
+    const found = root.getObjectByName(name)
+    return found == null ? null : found
+}
+
+export function poseWildFoe(
+    root: THREE.Object3D,
+    kind: WildFoeKind,
+    anim: 'idle' | 'hop' | 'windup' | 'bonked' | 'stagger' | 'defeat',
+    time: number
+): void {
+    const body = foePart(root, 'foe-body')
+    const eyes = foePart(root, 'foe-eyes')
+    const accent = foePart(root, 'foe-accent')
+    const arms = foePart(root, 'foe-arms')
+    const armL = foePart(root, 'foe-arm-l')
+    const armR = foePart(root, 'foe-arm-r')
+    root.rotation.x = 0
+    root.rotation.y = 0
+    root.rotation.z = 0
+    root.position.y = 0
+    root.scale.setScalar(1)
+    if (body != null) {
+        body.scale.set(1, 1, 1)
+        body.rotation.set(0, 0, 0)
+        body.position.y = 0
+    }
+    if (eyes != null) eyes.rotation.set(0, 0, 0)
+    if (accent != null) accent.rotation.set(0, 0, 0)
+    if (arms != null) arms.rotation.set(0, 0, 0)
+    if (armL != null) armL.rotation.set(0, 0, 0)
+    if (armR != null) armR.rotation.set(0, 0, 0)
+
+    const bounce = Math.sin(time * 3.2)
+    if (anim === 'idle') {
+        const squash = kind.indexOf('slime') >= 0 ? 1 + bounce * 0.06 : 1 + bounce * 0.025
+        root.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash))
+        root.position.y = Math.abs(bounce) * (kind === 'dune-beetle' ? 0.03 : 0.04)
+        if (accent != null) accent.rotation.z = Math.sin(time * 2.4) * 0.12
+        if (arms != null && kind === 'dune-beetle') arms.position.y = Math.sin(time * 8) * 0.015
+        if (armL != null) armL.rotation.z = Math.sin(time * 2.2) * 0.12
+        if (armR != null) armR.rotation.z = -Math.sin(time * 2.2) * 0.12
+        if (eyes != null && (kind === 'ruin-construct' || kind === 'training-golem')) {
+            const blink = Math.sin(time * 1.7) > 0.92 ? 0.15 : 1
+            eyes.scale.y = blink
+        } else if (eyes != null) {
+            eyes.scale.y = 1
+        }
+        return
+    }
+    if (anim === 'hop') {
+        const hop = Math.abs(Math.sin(time * 7))
+        const stretch = 1 + hop * 0.18
+        root.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch))
+        root.position.y = hop * 0.28
+        if (accent != null) accent.rotation.x = -hop * 0.3
+        return
+    }
+    if (anim === 'windup') {
+        const lean = Math.min(1, (time % 0.65) / 0.65)
+        root.rotation.x = -0.28 * lean
+        root.scale.set(1.08, 0.9, 1.08)
+        if (armL != null) armL.rotation.x = -0.8 * lean
+        if (armR != null) armR.rotation.x = -0.8 * lean
+        if (eyes != null) eyes.rotation.x = 0.15 * lean
+        return
+    }
+    if (anim === 'bonked' || anim === 'stagger') {
+        const spin = anim === 'bonked' ? time * 10 : time * 5
+        root.rotation.z = Math.sin(spin) * (anim === 'bonked' ? 0.7 : 0.35)
+        root.rotation.x = Math.cos(spin * 0.8) * 0.25
+        root.position.y = Math.abs(Math.sin(spin)) * 0.12
+        root.scale.set(1.12, 0.82, 1.12)
+        if (eyes != null) eyes.rotation.z = Math.sin(spin * 1.4) * 0.4
+        if (armL != null) armL.rotation.z = 0.6
+        if (armR != null) armR.rotation.z = -0.6
+        return
+    }
+    const pop = Math.max(0.15, 1 - Math.min(1, time) * 0.7)
+    const joy = 1 + Math.abs(Math.sin(time * 9)) * 0.12
+    root.scale.set(pop * joy, pop / joy, pop * joy)
+    root.position.y = Math.abs(Math.sin(time * 9)) * 0.1
+    root.rotation.y = time * 4
+}
+
+/** Re-export keeps a local binding for bundlers that tree-shake unused imports. */
+void makeVfxLockChevron
 
 export function cloneProp(root: THREE.Object3D, name: string): THREE.Object3D | null {
     const node = root.getObjectByName(name)
