@@ -308,6 +308,36 @@ export function setFlash(root: THREE.Object3D, amount: number): void {
     })
 }
 
+type MeleeFlashSave = { hex: number, intensity: number }
+
+export function setMeleeRangeFlash(root: THREE.Object3D, inRange: boolean, time?: number): void {
+    const pulse = inRange
+        ? (time == null || !Number.isFinite(time) ? 0.55 : 0.38 + (Math.sin(time * 8.4) * 0.5 + 0.5) * 0.3)
+        : 0
+    root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (mesh.isMesh !== true) return
+        const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        for (let i = 0; i < list.length; i++) {
+            const mat = list[i] as THREE.MeshStandardMaterial
+            if (mat == null || mat.emissive == null) continue
+            const key = 'meleeFlashSave' + i
+            const saved = mesh.userData[key] as MeleeFlashSave | undefined
+            if (inRange) {
+                if (saved == null) {
+                    mesh.userData[key] = { hex: mat.emissive.getHex(), intensity: mat.emissiveIntensity }
+                }
+                mat.emissive.setHex(0xffffff)
+                mat.emissiveIntensity = pulse
+            } else if (saved != null) {
+                mat.emissive.setHex(saved.hex)
+                mat.emissiveIntensity = saved.intensity
+                delete mesh.userData[key]
+            }
+        }
+    })
+}
+
 export function dressAdventurer(root: THREE.Object3D, tint: string): void {
     if (root.userData.traveler === true) return
     let walk: THREE.Object3D | null = root
@@ -617,29 +647,30 @@ function makeTrainingGolem(tintOverride?: string): THREE.Group {
     const wood = foeMat(woodHex, { roughness: 0.78 })
     const moss = foeMat('#6f8a4e', { roughness: 0.9 })
     const stone = foeMat('#9a9488', { roughness: 0.86 })
+    const lift = 0.12
     const torso = foeMesh(new THREE.CylinderGeometry(0.26, 0.3, 0.5, 8), wood)
-    torso.position.y = 0.62
+    torso.position.y = 0.62 + lift
     const belly = foeMesh(new THREE.SphereGeometry(0.28, 8, 7), wood)
     belly.scale.set(1, 0.85, 0.8)
-    belly.position.y = 0.58
+    belly.position.y = 0.58 + lift
     const mossBelt = foeMesh(new THREE.TorusGeometry(0.27, 0.035, 5, 12), moss)
     mossBelt.rotation.x = Math.PI / 2
-    mossBelt.position.y = 0.42
+    mossBelt.position.y = 0.42 + lift
     const targetOuter = foeMesh(new THREE.RingGeometry(0.13, 0.18, 16), foeMat('#c8433b', { roughness: 0.5 }))
-    targetOuter.position.set(0, 0.64, 0.27)
+    targetOuter.position.set(0, 0.64 + lift, 0.27)
     const targetMid = foeMesh(new THREE.RingGeometry(0.07, 0.12, 16), foeMat('#f2ede2', { roughness: 0.5 }))
-    targetMid.position.set(0, 0.64, 0.272)
+    targetMid.position.set(0, 0.64 + lift, 0.272)
     const targetBull = foeMesh(new THREE.CircleGeometry(0.065, 14), foeMat('#c8433b', { roughness: 0.45 }))
-    targetBull.position.set(0, 0.64, 0.274)
+    targetBull.position.set(0, 0.64 + lift, 0.274)
     const footL = foeMesh(new THREE.SphereGeometry(0.1, 6, 5), stone)
     footL.scale.set(1.1, 0.55, 1.3)
-    footL.position.set(-0.12, 0.08, 0.04)
+    footL.position.set(-0.12, 0.08 + lift, 0.04)
     const footR = footL.clone()
     footR.position.x = 0.12
     body.add(torso, belly, mossBelt, targetOuter, targetMid, targetBull, footL, footR)
     const head = new THREE.Group()
     head.name = 'foe-eyes'
-    head.position.y = 1.05
+    head.position.y = 1.05 + lift
     const helmet = foeMesh(new THREE.SphereGeometry(0.2, 8, 7), stone)
     helmet.scale.set(1.05, 0.92, 1)
     const brim = foeMesh(new THREE.CylinderGeometry(0.22, 0.22, 0.04, 10), wood)
@@ -650,14 +681,14 @@ function makeTrainingGolem(tintOverride?: string): THREE.Group {
     accent.name = 'foe-accent'
     const leaf = foeMesh(new THREE.SphereGeometry(0.07, 6, 5), moss)
     leaf.scale.set(1.4, 0.3, 0.8)
-    leaf.position.set(0.1, 1.22, 0.02)
+    leaf.position.set(0.1, 1.22 + lift, 0.02)
     accent.add(leaf)
     const arms = new THREE.Group()
     arms.name = 'foe-arms'
     function springArm(side: number, name: string): THREE.Group {
         const arm = new THREE.Group()
         arm.name = name
-        arm.position.set(side * 0.32, 0.74, 0)
+        arm.position.set(side * 0.32, 0.74 + lift, 0)
         const coil = foeMesh(new THREE.TorusGeometry(0.055, 0.02, 5, 8), foeMat('#d7b15a', { roughness: 0.4 }))
         coil.rotation.y = Math.PI / 2
         const upper = foeMesh(new THREE.CylinderGeometry(0.045, 0.05, 0.16, 6), wood)
@@ -677,32 +708,33 @@ function makeDuneBeetle(tintOverride?: string): THREE.Group {
     const root = new THREE.Group()
     root.name = 'wild-foe'
     root.userData.wildFoe = 'dune-beetle'
+    const lift = 0.16
     const body = new THREE.Group()
     body.name = 'foe-body'
     const shell = foeMesh(new THREE.SphereGeometry(0.4, 10, 8), foeMat(shellHex, { roughness: 0.38, metalness: 0.12 }))
     shell.scale.set(1.2, 0.68, 1.4)
-    shell.position.y = 0.32
+    shell.position.y = 0.32 + lift
     const stripe = foeMesh(new THREE.SphereGeometry(0.3, 8, 6), foeMat('#d4a15a', { roughness: 0.5 }))
     stripe.scale.set(0.35, 0.5, 1.2)
-    stripe.position.y = 0.32
+    stripe.position.y = 0.32 + lift
     const belly = foeMesh(new THREE.SphereGeometry(0.22, 8, 6), foeMat('#c4a07a', { roughness: 0.7 }))
     belly.scale.set(1, 0.45, 1.1)
-    belly.position.y = 0.16
+    belly.position.y = 0.16 + lift
     body.add(shell, stripe, belly)
     const eyes = new THREE.Group()
     eyes.name = 'foe-eyes'
-    addCuteEyes(eyes, 0.3, 0.32, 0.1, 0.055)
+    addCuteEyes(eyes, 0.3 + lift, 0.32, 0.1, 0.055)
     const accent = new THREE.Group()
     accent.name = 'foe-accent'
     const antL = foeMesh(new THREE.CylinderGeometry(0.012, 0.016, 0.28, 5), foeMat('#3a2a22'))
-    antL.position.set(-0.1, 0.46, 0.22)
+    antL.position.set(-0.1, 0.46 + lift, 0.22)
     antL.rotation.z = 0.45
     antL.rotation.x = -0.4
     const antR = antL.clone()
     antR.position.x = 0.1
     antR.rotation.z = -0.45
     const tipL = foeMesh(new THREE.SphereGeometry(0.03, 5, 4), foeMat('#f2e6cf'))
-    tipL.position.set(-0.18, 0.58, 0.3)
+    tipL.position.set(-0.18, 0.58 + lift, 0.3)
     const tipR = tipL.clone()
     tipR.position.x = 0.18
     accent.add(antL, antR, tipL, tipR)
@@ -711,8 +743,8 @@ function makeDuneBeetle(tintOverride?: string): THREE.Group {
     for (let i = 0; i < 6; i++) {
         const side = i < 3 ? -1 : 1
         const row = i % 3
-        const leg = foeMesh(new THREE.CylinderGeometry(0.018, 0.022, 0.2, 5), foeMat('#3a3228'))
-        leg.position.set(side * 0.28, 0.12, -0.16 + row * 0.16)
+        const leg = foeMesh(new THREE.CylinderGeometry(0.018, 0.022, 0.26, 5), foeMat('#3a3228'))
+        leg.position.set(side * 0.28, 0.14 + lift, -0.16 + row * 0.16)
         leg.rotation.z = side * 0.9
         arms.add(leg)
     }

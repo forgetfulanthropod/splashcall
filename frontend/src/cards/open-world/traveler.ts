@@ -635,6 +635,35 @@ function poseAbility(
         rig.head.rotation.x = 0.08
         return true
     }
+    if (anim === 'cast') {
+        const lift = 0.55 + Math.sin(time * 3.4) * 0.06
+        rig.pelvis.position.y = 0.74
+        rig.legL.rotation.x = 0.18
+        rig.legR.rotation.x = -0.12
+        if (shinL != null) shinL.rotation.x = 0.16
+        rig.armL.rotation.x = -2.15
+        rig.armR.rotation.x = -2.45
+        rig.armL.rotation.z = 0.42
+        rig.armR.rotation.z = -0.28
+        rig.chest.rotation.x = -0.18 * lift
+        rig.head.rotation.x = -0.22
+        return true
+    }
+    if (anim === 'ready') {
+        rig.pelvis.position.y = 0.68
+        rig.legL.rotation.x = 0.38
+        rig.legR.rotation.x = -0.22
+        if (shinL != null) shinL.rotation.x = 0.32
+        if (shinR != null) shinR.rotation.x = 0.18
+        rig.armL.rotation.x = -0.72
+        rig.armL.rotation.z = 0.38
+        rig.armR.rotation.x = -1.05
+        rig.armR.rotation.z = -0.42
+        rig.chest.rotation.x = 0.1
+        rig.chest.rotation.y = 0.16
+        rig.head.rotation.x = 0.04
+        return true
+    }
     return false
 }
 

@@ -10,6 +10,16 @@ export type ArchitectureHandle = {
     tick: (time: number, reduceMotion: boolean, playerX: number, playerZ: number) => void
 }
 
+export type InteractiveChestHandle = {
+    group: THREE.Group
+    lid: THREE.Object3D
+    beacon: THREE.Object3D
+    setNearby(on: boolean): void
+    setOpened(open: boolean): void
+    tick(dt: number): void
+    dispose(): void
+}
+
 export type BuildingSpec = {
     id?: string
     kind?: string
@@ -274,10 +284,39 @@ function campfire(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x
     glow.push(sph(0.1, '#ffe270', x, y + 0.28, z))
 }
 
-function chest(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, yaw: number): void {
-    parts.push(box(0.42, 0.24, 0.28, '#8a5a32', x, y, z, yaw))
-    parts.push(box(0.44, 0.1, 0.3, '#6b4a2e', x, y + 0.24, z, yaw))
-    glow.push(box(0.08, 0.08, 0.04, '#d7b15a', x, y + 0.16, z + 0.15, yaw))
+function chestFootprint(heightAt: HeightAt | undefined, x: number, z: number, fallbackY: number): { floor: number, minY: number } {
+    if (heightAt == null) return { floor: fallbackY, minY: fallbackY }
+    const samples = [
+        heightAt(x, z),
+        heightAt(x + 0.28, z + 0.2),
+        heightAt(x - 0.28, z + 0.2),
+        heightAt(x + 0.28, z - 0.2),
+        heightAt(x - 0.28, z - 0.2),
+    ]
+    let minY = Infinity
+    let maxY = -Infinity
+    for (let i = 0; i < samples.length; i++) {
+        const y = samples[i]
+        if (!Number.isFinite(y)) continue
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+    }
+    if (!Number.isFinite(minY) || !Number.isFinite(maxY)) return { floor: fallbackY, minY: fallbackY }
+    return { floor: maxY + 0.04, minY }
+}
+
+function chest(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, yaw: number, heightAt?: HeightAt): void {
+    const pad = chestFootprint(heightAt, x, z, y)
+    const floor = pad.floor
+    const bottom = pad.minY - 1.2
+    const plinthH = Math.max(0.28, floor - bottom)
+    parts.push(box(0.62, plinthH, 0.48, '#6a6458', x, bottom, z, yaw))
+    parts.push(box(0.56, 0.06, 0.42, '#5c584c', x, floor - 0.06, z, yaw))
+    parts.push(box(0.5, 0.05, 0.08, '#6b4a2e', x, floor - 0.02, z, yaw))
+    parts.push(box(0.42, 0.24, 0.28, '#8a5a32', x, floor, z, yaw))
+    parts.push(box(0.44, 0.1, 0.3, '#6b4a2e', x, floor + 0.24, z, yaw))
+    parts.push(box(0.44, 0.04, 0.3, '#4a453e', x, floor + 0.1, z, yaw))
+    glow.push(box(0.08, 0.08, 0.04, '#d7b15a', x, floor + 0.16, z + 0.15, yaw))
 }
 
 function crystals(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, hex: string): void {
@@ -695,6 +734,15 @@ function plinth(parts: THREE.BufferGeometry[], x: number, floor: number, z: numb
     const h = Math.max(0.42, floor - bottom)
     parts.push(box(w + 0.38, h, d + 0.38, hex, x, bottom, z, yaw))
     parts.push(box(w + 0.18, 0.12, d + 0.18, hex, x, floor - 0.12, z, yaw))
+    if (h > 0.7) {
+        const courses = Math.min(4, Math.max(2, Math.floor(h / 0.62)))
+        const courseHex = '#7a756c'
+        for (let i = 0; i < courses; i++) {
+            const cy = bottom + ((i + 1) / (courses + 1)) * h
+            parts.push(box(w + 0.44, 0.045, d + 0.44, courseHex, x, cy, z, yaw))
+        }
+        parts.push(box(w + 0.24, 0.07, d + 0.24, '#6b4a2e', x, floor - 0.07, z, yaw))
+    }
 }
 
 function shutterWindow(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, yaw: number, pal: HamletPalette): void {
@@ -1003,6 +1051,65 @@ function placeKind(
     return null
 }
 
+function grovePadRadius(r: number): number {
+    return Math.min(2.7, Math.max(2.25, r * 0.46))
+}
+
+function buildingHalf(kind: string): number {
+    if (kind === 'inn' || kind === 'hall') return 3.6
+    if (kind === 'smithy') return 2.8
+    if (kind === 'stall') return 1.15
+    if (kind === 'tower' || kind === 'windmill') return 1.5
+    return 2.7
+}
+
+function nudgeVillageSpot(
+    x: number,
+    z: number,
+    kind: string,
+    marks: LandmarkSpot[],
+    biome: BiomeKind
+): { x: number, z: number } {
+    let px = x
+    let pz = z
+    const half = buildingHalf(kind)
+    for (let n = 0; n < 6; n++) {
+        let moved = false
+        for (let i = 0; i < marks.length; i++) {
+            const mark = marks[i]
+            if (mark.kind === 'grove') {
+                const need = grovePadRadius(Math.max(1.5, mark.r)) + 4 + half
+                const dx = px - mark.x
+                const dz = pz - mark.z
+                const dist = Math.hypot(dx, dz)
+                if (dist < need) {
+                    const len = dist < 0.001 ? 1 : dist
+                    const nx = dist < 0.001 ? 1 : dx / len
+                    const nz = dist < 0.001 ? 0 : dz / len
+                    px = mark.x + nx * need
+                    pz = mark.z + nz * need
+                    moved = true
+                }
+            } else if ((biome === 'meadow' || biome === 'village') && (mark.kind === 'pond' || mark.kind === 'dock')) {
+                const need = Math.max(1.5, mark.r) + 3.6 + half * 0.35
+                const dx = px - mark.x
+                const dz = pz - mark.z
+                const dist = Math.hypot(dx, dz)
+                if (dist < need) {
+                    const len = dist < 0.001 ? 1 : dist
+                    const nx = dist < 0.001 ? 1 : dx / len
+                    const nz = dist < 0.001 ? 0 : dz / len
+                    px = mark.x + nx * need
+                    pz = mark.z + nz * need
+                    moved = true
+                }
+            }
+        }
+        if (!moved) break
+    }
+    return { x: px, z: pz }
+}
+
 function hubCenter(marks: LandmarkSpot[], heightAt: HeightAt): { x: number, z: number } {
     let x = HUB_LOOK_X * 31
     let z = HUB_LOOK_Z * 31
@@ -1040,7 +1147,8 @@ function buildHamlet(
         for (let i = 0; i < listed.length; i++) {
             const b = listed[i]
             const yaw = typeof b.yaw === 'number' ? b.yaw : Math.atan2(hub.x - b.x, hub.z - b.z)
-            const chim = placeKind(solid, glow, b.kind || 'cottage', b.x, b.z, yaw, heightAt, pal, biome)
+            const spot = nudgeVillageSpot(b.x, b.z, b.kind || 'cottage', marks, biome)
+            const chim = placeKind(solid, glow, b.kind || 'cottage', spot.x, spot.z, yaw, heightAt, pal, biome)
             if (chim != null && smoke == null) smoke = chim
         }
     } else {
@@ -1056,8 +1164,16 @@ function buildHamlet(
         ]
         for (let i = 0; i < slots.length; i++) {
             const slot = slots[i]
-            const x = hub.x + Math.cos(slot.ang) * slot.rad
-            const z = hub.z + Math.sin(slot.ang) * slot.rad
+            let x = hub.x + Math.cos(slot.ang) * slot.rad
+            let z = hub.z + Math.sin(slot.ang) * slot.rad
+            if ((biome === 'dunes' || biome === 'bazaar') && slot.kind === 'stall') {
+                const side = slot.ang < 3 ? 1 : -1
+                x = hub.x + HUB_PERP_X * 3.15 * side + HUB_LOOK_X * 1.35
+                z = hub.z + HUB_PERP_Z * 3.15 * side + HUB_LOOK_Z * 1.35
+            }
+            const nudged = nudgeVillageSpot(x, z, slot.kind, marks, biome)
+            x = nudged.x
+            z = nudged.z
             if (inWater(x, z, marks, 1.4)) continue
             const yaw = Math.atan2(hub.x - x, hub.z - z) + slot.yawOff * 0
             const chim = placeKind(solid, glow, slot.kind, x, z, yaw, heightAt, pal, biome)
@@ -1157,7 +1273,7 @@ export function spawnArchitecture(
                 if (biome === 'frost') solid.push(sph(0.5, '#e6eef4', mark.x, y + 0.55, mark.z, 0.35))
             }
         }
-        chest(solid, glow, mark.x + r * 0.7, heightAt(mark.x + r * 0.7, mark.z - r * 0.45), mark.z - r * 0.45, 0.4)
+        chest(solid, glow, mark.x + r * 0.7, heightAt(mark.x + r * 0.7, mark.z - r * 0.45), mark.z - r * 0.45, 0.4, heightAt)
         if (mark.id === 'lm-well' || mark.kind === 'well') {
             // already built
         }
@@ -1350,4 +1466,194 @@ export function spawnDressingArchitecture(
     }
     scene.add(group)
     return group
+}
+
+function chestMat(hex: string, extras?: { roughness?: number, metalness?: number, emissive?: string, emit?: number, transparent?: boolean, opacity?: number }): THREE.MeshStandardMaterial {
+    return new THREE.MeshStandardMaterial({
+        color: lin(hex),
+        roughness: extras != null && extras.roughness != null ? extras.roughness : 0.72,
+        metalness: extras != null && extras.metalness != null ? extras.metalness : 0.08,
+        emissive: extras != null && extras.emissive != null ? lin(extras.emissive) : new THREE.Color(0x000000),
+        emissiveIntensity: extras != null && extras.emit != null ? extras.emit : 0,
+        transparent: extras != null && extras.transparent === true,
+        opacity: extras != null && extras.opacity != null ? extras.opacity : 1,
+    })
+}
+
+function markChestMesh(mesh: THREE.Mesh): void {
+    mesh.castShadow = false
+    mesh.receiveShadow = false
+    mesh.frustumCulled = false
+}
+
+export function makeInteractiveChest(
+    x: number,
+    y: number,
+    z: number,
+    yaw = 0,
+    heightAt?: HeightAt
+): InteractiveChestHandle {
+    const pad = chestFootprint(heightAt, x, z, y)
+    const floor = pad.floor
+    const group = new THREE.Group()
+    group.name = 'interactive-chest'
+    group.position.set(x, floor, z)
+    group.rotation.y = yaw
+
+    const bottom = pad.minY - 1.2 - floor
+    const plinthH = Math.max(0.28, -bottom)
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.78, plinthH, 0.62), chestMat('#6a6458', { roughness: 0.9 }))
+    plinth.position.y = bottom + plinthH / 2
+    markChestMesh(plinth)
+    const moss = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.05, 0.66), chestMat('#4a5a38', { roughness: 0.94 }))
+    moss.position.y = 0.01
+    markChestMesh(moss)
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.54), chestMat('#6b4a2e', { roughness: 0.8 }))
+    sill.position.y = 0.04
+    markChestMesh(sill)
+
+    const oak = chestMat('#8a5a32', { roughness: 0.68 })
+    const oakDark = chestMat('#6b4a2e', { roughness: 0.74 })
+    const iron = chestMat('#4a453e', { roughness: 0.42, metalness: 0.55 })
+    const brass = chestMat('#d7b15a', { roughness: 0.32, metalness: 0.62, emissive: '#c9a24a', emit: 0.12 })
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.32, 0.42), oak)
+    body.position.y = 0.22
+    markChestMesh(body)
+    const plankA = new THREE.Mesh(new THREE.BoxGeometry(0.63, 0.015, 0.43), oakDark)
+    plankA.position.y = 0.16
+    markChestMesh(plankA)
+    const plankB = new THREE.Mesh(new THREE.BoxGeometry(0.63, 0.015, 0.43), oakDark)
+    plankB.position.y = 0.28
+    markChestMesh(plankB)
+    const bandL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.44), iron)
+    bandL.position.set(-0.2, 0.22, 0)
+    markChestMesh(bandL)
+    const bandR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.44), iron)
+    bandR.position.set(0.2, 0.22, 0)
+    markChestMesh(bandR)
+    const bandMid = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.045, 0.44), iron)
+    bandMid.position.y = 0.22
+    markChestMesh(bandMid)
+    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.05), brass)
+    clasp.position.set(0, 0.28, 0.22)
+    markChestMesh(clasp)
+    const rim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.38, 0.018, 6, 18),
+        chestMat('#d7b15a', { roughness: 0.28, metalness: 0.7, emissive: '#f6d56a', emit: 0.08, transparent: true, opacity: 0.0 })
+    )
+    rim.rotation.x = Math.PI / 2
+    rim.position.y = 0.08
+    markChestMesh(rim)
+
+    const lid = new THREE.Group()
+    lid.name = 'chest-lid'
+    lid.position.set(0, 0.38, -0.21)
+    const lidMesh = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.1, 0.44), oakDark)
+    lidMesh.position.set(0, 0.05, 0.21)
+    markChestMesh(lidMesh)
+    const lidBand = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.03, 0.08), iron)
+    lidBand.position.set(0, 0.1, 0.21)
+    markChestMesh(lidBand)
+    const lidCap = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.64, 10, 1, false, 0, Math.PI), oak)
+    lidCap.rotation.z = Math.PI / 2
+    lidCap.position.set(0, 0.1, 0.21)
+    markChestMesh(lidCap)
+    lid.add(lidMesh, lidBand, lidCap)
+
+    const shimmer = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.46, 0.28),
+        chestMat('#ffe27a', { roughness: 0.3, emissive: '#ffcc66', emit: 0.85, transparent: true, opacity: 0.0 })
+    )
+    shimmer.rotation.x = -Math.PI / 2
+    shimmer.position.y = 0.37
+    markChestMesh(shimmer)
+
+    const beacon = new THREE.Group()
+    beacon.name = 'chest-beacon'
+    const diamond = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.11, 0),
+        new THREE.MeshBasicMaterial({
+            color: lin('#f6d56a'),
+            transparent: true,
+            opacity: 0.95,
+            depthWrite: false,
+        })
+    )
+    diamond.position.y = 1.18
+    markChestMesh(diamond)
+    const spark = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.045, 0),
+        new THREE.MeshBasicMaterial({
+            color: lin('#fff4c4'),
+            transparent: true,
+            opacity: 0.8,
+            depthWrite: false,
+        })
+    )
+    spark.position.set(0.12, 1.32, 0.04)
+    markChestMesh(spark)
+    beacon.add(diamond, spark)
+    beacon.visible = false
+
+    group.add(plinth, moss, sill, body, plankA, plankB, bandL, bandR, bandMid, clasp, rim, lid, shimmer, beacon)
+
+    let nearby = false
+    let opened = false
+    let lidTarget = 0
+    let age = 0
+
+    function syncBeacon(): void {
+        beacon.visible = nearby && !opened
+        const rimMat = rim.material as THREE.MeshStandardMaterial
+        rimMat.opacity = nearby && !opened ? 0.55 : 0
+        rimMat.transparent = true
+    }
+
+    return {
+        group,
+        lid,
+        beacon,
+        setNearby(on: boolean): void {
+            nearby = on === true
+            syncBeacon()
+        },
+        setOpened(open: boolean): void {
+            opened = open === true
+            lidTarget = opened ? -1.85 : 0
+            syncBeacon()
+        },
+        tick(dt: number): void {
+            const step = dt < 0 ? 0 : dt > 0.08 ? 0.08 : dt
+            age += step
+            const delta = lidTarget - lid.rotation.x
+            lid.rotation.x += delta * Math.min(1, step * 7.5)
+            const shimmerMat = shimmer.material as THREE.MeshStandardMaterial
+            if (opened) {
+                shimmerMat.opacity = 0.42 + Math.sin(age * 3.2) * 0.12
+                shimmerMat.emissiveIntensity = 0.7 + Math.sin(age * 2.6) * 0.2
+            } else {
+                shimmerMat.opacity = 0
+            }
+            if (beacon.visible) {
+                beacon.position.y = Math.sin(age * 2.8) * 0.07
+                diamond.rotation.y = age * 1.6
+                spark.position.y = 1.32 + Math.sin(age * 4.1) * 0.04
+                const rimMat = rim.material as THREE.MeshStandardMaterial
+                rimMat.opacity = 0.38 + Math.sin(age * 3.4) * 0.16
+                rimMat.emissiveIntensity = 0.18 + Math.sin(age * 3.4) * 0.1
+            }
+        },
+        dispose(): void {
+            group.traverse((obj) => {
+                const mesh = obj as THREE.Mesh
+                if (mesh.isMesh !== true) return
+                if (mesh.geometry != null) mesh.geometry.dispose()
+                const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+                for (let i = 0; i < list.length; i++) {
+                    if (list[i] != null) list[i].dispose()
+                }
+            })
+            if (group.parent != null) group.parent.remove(group)
+        },
+    }
 }
