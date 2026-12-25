@@ -382,29 +382,42 @@ function makeClouds(kind: SkyBiome, seed: number): THREE.InstancedMesh {
     const geo = puffGeometry()
     const mat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.92,
+        roughness: 0.94,
         metalness: 0,
         fog: false,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
         emissive: lin(kind === 'ember' ? '#9c5145' : '#d7e4f0'),
-        emissiveIntensity: 0.08,
+        emissiveIntensity: 0.045,
     })
     const mesh = new THREE.InstancedMesh(geo, mat, count)
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
     const dummy = new THREE.Object3D()
     const rand = mulberry32((seed || 1) >>> 0)
-    const crown = new THREE.Color(kind === 'ember' ? '#f0c8a8' : '#f7f1e4')
-    const belly = new THREE.Color(kind === 'ember' ? '#6a5878' : '#b7c4d8')
+    const crown = new THREE.Color(kind === 'ember' ? '#f0c8a8' : '#f4efe6')
+    const belly = new THREE.Color(kind === 'ember' ? '#8a7088' : '#c5d0de')
     crown.convertSRGBToLinear()
     belly.convertSRGBToLinear()
+    const lookAng = Math.atan2(LOOK_X, LOOK_Z)
     for (let i = 0; i < count; i++) {
-        const ang = rand() * Math.PI * 2
-        const rad = 70 + rand() * 210
-        dummy.position.set(Math.cos(ang) * rad, 38 + rand() * 28, Math.sin(ang) * rad)
-        dummy.rotation.set(0, rand() * Math.PI, 0)
-        dummy.scale.set(10 + rand() * 16, 4 + rand() * 5, 8 + rand() * 12)
+        let ang = rand() * Math.PI * 2 + i * 0.37
+        let guard = 0
+        while (guard < 10) {
+            let delta = ang - lookAng
+            while (delta > Math.PI) delta -= Math.PI * 2
+            while (delta < -Math.PI) delta += Math.PI * 2
+            if (Math.abs(delta) > 0.56) break
+            ang += 0.62 + rand() * 0.35
+            guard += 1
+        }
+        const rad = 115 + rand() * 175
+        dummy.position.set(Math.cos(ang) * rad, 62 + rand() * 44, Math.sin(ang) * rad)
+        dummy.rotation.set((rand() - 0.5) * 0.12, rand() * Math.PI, (rand() - 0.5) * 0.1)
+        dummy.scale.set(5 + rand() * 6, 1.8 + rand() * 1.6, 4 + rand() * 5)
         dummy.updateMatrix()
         mesh.setMatrixAt(i, dummy.matrix)
-        const tint = crown.clone().lerp(belly, 0.25 + rand() * 0.45)
+        const tint = crown.clone().lerp(belly, 0.18 + rand() * 0.38)
         mesh.setColorAt(i, tint)
     }
     mesh.instanceMatrix.needsUpdate = true

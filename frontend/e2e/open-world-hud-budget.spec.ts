@@ -9,10 +9,12 @@ import { expect, test } from './test-base'
 // live audit harness, with one fix: an element hidden by an ancestor's opacity (the health bar,
 // whose HealthRow parent sits at opacity 0 while the player is at full health) is not counted.
 //
-// Thresholds are a ratchet on main c4797b8 (Pass 2A.1: corner pills, collapsed WASD hint, HealthRow
-// unmounted at full health). Tighten them as later passes shrink the HUD.
-// TODO(Pass 2A / shell trim): Pixel 7 hudUnionPct <= 15, and Designer gate 6 combined top+bottom
-//   bands <= 24% (Pixel 7) and <= 16% (desktop). Desktop is already at the 10% target.
+// Thresholds are a ratchet. Tightened on main 7e49445 (Pass 4A + 4B), which measures a stable
+// 12.10% on Pixel 7 and 3.44% on desktop (three local runs, identical). Caps keep ~0.9-1.0 points of
+// margin: Pixel 7 <= 13 (the requested 12.5 would leave only 0.4), desktop <= 4.5.
+// Designer ZELDA-UPGRADE-SPEC.md gate G2: idle raw <= 15% Pixel 7 / <= 10% desktop, top+bottom bands
+//   <= 24% (Pixel 7) / <= 16% (desktop). The bands are tracked here (31.51% / 29.75% on 7e49445) and
+//   annotated, not failed, until a later pass brings them down.
 
 type Rect = { x: number, y: number, w: number, h: number, right: number, bottom: number }
 
@@ -50,7 +52,8 @@ const viewports = [
         name: 'Pixel 7',
         slug: 'pixel7',
         phone: true,
-        hudMaxPct: 15.5, // TODO(Pass 2A / shell trim): 15
+        hudMaxPct: 13, // G2 target 15; measured 12.10 on 7e49445
+        bandMaxPct: 24, // G2 top+bottom band target, tracked only
         // Playwright's Pixel 7 descriptor uses 412x839 (browser UI removed). The audit measures the
         // full 412x915 screen, so pin that size here.
         use: { ...phoneUse(devices['Pixel 7']), viewport: { width: 412, height: 915 } },
@@ -59,7 +62,8 @@ const viewports = [
         name: 'desktop 1280x800',
         slug: 'desktop',
         phone: false,
-        hudMaxPct: 10,
+        hudMaxPct: 4.5, // G2 target 10; measured 3.44 on 7e49445
+        bandMaxPct: 16, // G2 top+bottom band target, tracked only
         use: {
             viewport: { width: 1280, height: 800 },
             isMobile: false,
@@ -344,6 +348,90 @@ async function settledHud(page: Page): Promise<HudMetrics> {
     return last
 }
 
+
+type NoteOverlap = {
+    nearby: { text: string, rect: number[] } | null
+    notes: { sel: string, text: string, rect: number[], overlapPx2: number }[]
+    maxOverlapPx2: number
+}
+
+// Visible bottom status / offline notes ([data-game-note], [data-game-toast], [data-game-notice])
+// against the "Take ..." prompt pill ([data-game-nearby]). Hidden copies parked in the sr-only
+// clip (1x1, clip rect(0 0 0 0)) are ignored. Runs in the page.
+function measureNoteOverlapInPage(): NoteOverlap {
+    function shown(el: Element): boolean {
+        const r = el.getBoundingClientRect()
+        if (r.width < 2 || r.height < 2) return false
+        for (let p: Element | null = el; p != null && p !== document.documentElement; p = p.parentElement) {
+            const cs = getComputedStyle(p)
+            if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.01) return false
+            if (cs.clip && /rect\(0px,? 0px,? 0px,? 0px\)/.test(cs.clip)) return false
+        }
+        return true
+    }
+    const round = (r: DOMRect) => [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]
+    const nearbyEl = document.querySelector('[data-game-nearby]')
+    const nearbyShown = nearbyEl != null && shown(nearbyEl) && /^\s*Take /.test(nearbyEl.textContent || '')
+    const nr = nearbyShown && nearbyEl != null ? nearbyEl.getBoundingClientRect() : null
+    const notes: NoteOverlap['notes'] = []
+    let maxOverlapPx2 = 0
+    const all = document.querySelectorAll('[data-game-note], [data-game-toast], [data-game-notice]')
+    for (let i = 0; i < all.length; i++) {
+        const el = all[i]
+        if (!shown(el)) continue
+        const r = el.getBoundingClientRect()
+        // Bottom status only: the note must sit in the lower half of the screen.
+        if (r.top < window.innerHeight * 0.5) continue
+        let overlap = 0
+        if (nr != null) {
+            const ix = Math.max(0, Math.min(r.right, nr.right) - Math.max(r.left, nr.left))
+            const iy = Math.max(0, Math.min(r.bottom, nr.bottom) - Math.max(r.top, nr.top))
+            overlap = ix * iy
+        }
+        maxOverlapPx2 = Math.max(maxOverlapPx2, overlap)
+        notes.push({
+            sel: Array.from(el.attributes).filter(a => a.name !== 'class').map(a => a.name).join(','),
+            text: (el.textContent || '').trim().slice(0, 80),
+            rect: round(r),
+            overlapPx2: Math.round(overlap),
+        })
+    }
+    return {
+        nearby: nr != null && nearbyEl != null ? { text: (nearbyEl.textContent || '').trim(), rect: round(nr) } : null,
+        notes,
+        maxOverlapPx2: Math.round(maxOverlapPx2),
+    }
+}
+
+async function setIdea(page: Page, idea: string): Promise<void> {
+    await page.evaluate((value) => {
+        const input = document.querySelector('input[aria-label="What world do you imagine?"]')
+        if (!(input instanceof HTMLInputElement)) return
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+        if (setter == null || setter.set == null) return
+        setter.set.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+    }, idea)
+}
+
+// Pixel 7 touch targets (G4: >= 44x44). Measured and annotated; enforced only with ZELDA_STRICT=1
+// until Pass 5A grows the 36x36 call chrome.
+async function touchTargets(page: Page): Promise<{ label: string, w: number, h: number }[]> {
+    return page.evaluate(() => {
+        const sels = ['[aria-label="Unmute microphone"], [aria-label="Mute microphone"]', '[aria-label="Volume"]', '[aria-label^="Reload"]',
+            '[data-world-menu-toggle]', '[data-control="attack"]', '[data-control="jump"]', '[data-control="interact"]']
+        const out: { label: string, w: number, h: number }[] = []
+        for (const sel of sels) {
+            const el = document.querySelector(sel)
+            if (el == null) continue
+            const r = el.getBoundingClientRect()
+            if (r.width < 1 || r.height < 1) continue
+            out.push({ label: (el.getAttribute('aria-label') || el.getAttribute('data-control') || sel).slice(0, 32), w: Math.round(r.width), h: Math.round(r.height) })
+        }
+        return out
+    })
+}
+
 for (const size of viewports) {
     test.describe('Open World HUD budget at ' + size.name, () => {
         test.use(size.use)
@@ -386,6 +474,11 @@ for (const size of viewports) {
             expect(closed.viewport).toEqual(size.phone ? { width: 412, height: 915 } : { width: 1280, height: 800 })
             expect(closed.cardsFound, 'Cards switcher a[aria-label="Cards"] is on screen').toBe(true)
             expect(closed.hudUnionPct, 'HUD union % of viewport (closed)').toBeLessThanOrEqual(size.hudMaxPct)
+            test.info().annotations.push({
+                type: 'g2-bands-' + size.slug,
+                description: 'top+bottom bands ' + closed.combinedBandPct + '% (G2 target <= ' + size.bandMaxPct + '%): '
+                    + (closed.combinedBandPct <= size.bandMaxPct ? 'pass' : 'over target, tracked only'),
+            })
             expect(closed.cardsOverlapPx2, 'Cards overlap px2, menu closed: ' + closed.cardsOverlaps.join(', ')).toBe(0)
             expect(open.cardsOverlapPx2, 'Cards overlap px2, World menu open: ' + open.cardsOverlaps.join(', ')).toBe(0)
             expect(closed.creditsVisible, 'visible "xAI credits" text, menu closed').toBe(0)
@@ -399,6 +492,63 @@ for (const size of viewports) {
                 expect(closed.questTopPct, 'quest whisper [data-quest-tracker] top edge, % of viewport height').not.toBeNull()
                 expect(closed.questTopPct as number).toBeLessThan(20)
             }
+        })
+
+        test('bottom status / offline note never overlaps the "Take ..." prompt pill', async ({ page }) => {
+            await openMeadow(page)
+            await settledHud(page)
+            const idle = await page.evaluate(measureNoteOverlapInPage)
+            const targets = size.phone ? await touchTargets(page) : []
+
+            // The default spawn shows no bottom note on 7e49445, so imagine a world: the creator route
+            // answers 403 and the offline note "The creator needs xAI credits. Playing offline instead."
+            // flashes for ~2.5 s (NOTE_FLASH_MS) at bottom: 118px, just above the Take pill (bottom: 92px).
+            await page.locator('[data-world-menu-toggle]').click()
+            await expect(page.locator('[data-control="world-menu"]')).toBeVisible({ timeout: 10000 })
+            await setIdea(page, 'frost')
+            await page.locator('[data-control="imagine"]').click({ force: true })
+            if (await page.locator('[data-control="world-menu"]').isVisible()) {
+                await page.locator('[data-world-menu-toggle]').click()
+            }
+            await expect(page.locator('[data-control="world-menu"]')).toHaveCount(0, { timeout: 10000 })
+
+            const samples: NoteOverlap[] = []
+            let worst: NoteOverlap | null = null
+            let sawNote = false
+            let sawNoteWithPill = false
+            const deadline = Date.now() + 6000
+            while (Date.now() < deadline) {
+                const sample = await page.evaluate(measureNoteOverlapInPage)
+                samples.push(sample)
+                if (sample.notes.length > 0) {
+                    sawNote = true
+                    if (sample.nearby != null) sawNoteWithPill = true
+                    if (worst == null || sample.maxOverlapPx2 > worst.maxOverlapPx2) worst = sample
+                } else if (sawNote) {
+                    break // the flash ended
+                }
+                await page.waitForTimeout(100)
+            }
+            const after = await page.evaluate(measureNoteOverlapInPage)
+
+            const report = { viewport: size.slug, idle, flashSeen: sawNote, flashSeenWithTakePill: sawNoteWithPill, worstDuringFlash: worst, afterFlash: after, samples: samples.length }
+            console.log('[hud-note-overlap] ' + JSON.stringify(report))
+            test.info().annotations.push({ type: 'note-vs-take-' + size.slug, description: JSON.stringify(report) })
+            if (size.phone) {
+                const small = targets.filter(t => t.w < 44 || t.h < 44)
+                const line = targets.map(t => t.label + ' ' + t.w + 'x' + t.h).join(', ')
+                console.log('[hud-touch] pixel7 ' + line)
+                test.info().annotations.push({ type: 'g4-touch-pixel7', description: line + (small.length ? ' | under 44x44: ' + small.map(t => t.label).join(', ') : '') })
+                if (process.env.ZELDA_STRICT === '1') {
+                    expect(small.map(t => t.label + ' ' + t.w + 'x' + t.h), 'G4 Pixel 7 hit targets >= 44x44 (ZELDA_STRICT=1)').toEqual([])
+                }
+            }
+
+            expect(idle.maxOverlapPx2, 'idle: bottom note overlaps the Take pill: ' + JSON.stringify(idle)).toBe(0)
+            expect(sawNote, 'offline note flashed on the canvas after a 403 imagine').toBe(true)
+            expect(sawNoteWithPill, 'the "Take ..." pill was on screen while the offline note flashed').toBe(true)
+            expect(worst == null ? 0 : worst.maxOverlapPx2, 'offline note overlaps the Take pill during the flash: ' + JSON.stringify(worst)).toBe(0)
+            expect(after.maxOverlapPx2, 'bottom note overlaps the Take pill after the flash: ' + JSON.stringify(after)).toBe(0)
         })
     })
 }

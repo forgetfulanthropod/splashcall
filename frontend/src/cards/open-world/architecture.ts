@@ -10,6 +10,46 @@ export type ArchitectureHandle = {
     tick: (time: number, reduceMotion: boolean, playerX: number, playerZ: number) => void
 }
 
+export type BuildingSpec = {
+    id?: string
+    kind?: string
+    biome?: string
+    x: number
+    z: number
+    y?: number
+    yaw?: number
+    width?: number
+    depth?: number
+    height?: number
+    hubId?: string
+    r?: number
+}
+
+export type BridgeSpanSpec = {
+    id?: string
+    kind?: string
+    x: number
+    z: number
+    y?: number
+    yaw?: number
+    length?: number
+    width?: number
+    startX?: number
+    startZ?: number
+    endX?: number
+    endZ?: number
+}
+
+type WorldSpecZelda = {
+    biome?: string
+    seed?: number
+    dressing?: { kits?: string[] } | null
+    buildings?: BuildingSpec[]
+    bridgeSpans?: BridgeSpanSpec[]
+    forestZones?: { x: number, z: number, radius?: number, r?: number }[]
+    cliffZones?: { x: number, z: number }[]
+}
+
 type WaterBody = ArchitectureHandle['waters'][number]
 
 function lin(hex: string): THREE.Color {
@@ -241,10 +281,11 @@ function chest(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: n
 }
 
 function crystals(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, hex: string): void {
-    parts.push(sph(0.28, '#6a6458', x, y + 0.08, z, 0.45))
-    glow.push(cone(0.08, 0.42, hex, x, y + 0.12, z, 5))
-    glow.push(cone(0.06, 0.3, hex, x + 0.12, y + 0.1, z + 0.06, 5))
-    glow.push(cone(0.05, 0.24, hex, x - 0.1, y + 0.1, z - 0.05, 5))
+    parts.push(cyl(0.34, 0.42, 0.28, '#6a6458', x, y, z, 7))
+    parts.push(cyl(0.26, 0.3, 0.1, '#7a756c', x, y + 0.28, z, 7))
+    glow.push(cone(0.08, 0.42, hex, x, y + 0.38, z, 5))
+    glow.push(cone(0.06, 0.3, hex, x + 0.12, y + 0.36, z + 0.06, 5))
+    glow.push(cone(0.05, 0.24, hex, x - 0.1, y + 0.36, z - 0.05, 5))
 }
 
 function lighthouse(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number): THREE.Group {
@@ -616,12 +657,458 @@ function scenicSpot(mark: LandmarkSpot, biome: BiomeKind): { x: number, z: numbe
     return { x: Math.cos(ang) * rad, z: Math.sin(ang) * rad }
 }
 
-export function spawnArchitecture(
-    scene: THREE.Scene,
-    spec: { biome?: string, seed?: number, dressing?: { kits?: string[] } | null },
+const HUB_LOOK_X = -Math.sin(0.62)
+const HUB_LOOK_Z = -Math.cos(0.62)
+const HUB_PERP_X = -HUB_LOOK_Z
+const HUB_PERP_Z = HUB_LOOK_X
+
+type HamletPalette = { wall: string, roof: string, roofB: string, awning: string, awningB: string, timber: string, stone: string }
+
+function hamletPalette(biome: BiomeKind): HamletPalette {
+    if (biome === 'beach') return { wall: '#eadec9', roof: '#c7a568', roofB: '#b08b4c', awning: '#de6b55', awningB: '#3ca6a6', timber: '#6b4a2e', stone: '#b9b19e' }
+    if (biome === 'dunes' || biome === 'bazaar') return { wall: '#dfc296', roof: '#c99c62', roofB: '#a87544', awning: '#e8a838', awningB: '#3d5278', timber: '#6b4a2e', stone: '#c4a15a' }
+    if (biome === 'ember') return { wall: '#4c4140', roof: '#6b4c3d', roofB: '#8c5433', awning: '#e87a2e', awningB: '#b04632', timber: '#3a2c28', stone: '#5a5258' }
+    if (biome === 'frost') return { wall: '#dce3ea', roof: '#3e5063', roofB: '#4a5d70', awning: '#c43e35', awningB: '#ede5d8', timber: '#5a4a3c', stone: '#8aa0b4' }
+    return { wall: '#f2eadc', roof: '#b5563b', roofB: '#8f4734', awning: '#3d7698', awningB: '#5c8a58', timber: '#6b4a2e', stone: '#8c897e' }
+}
+
+function footprintSample(heightAt: HeightAt, x: number, z: number, hw: number, hd: number, yaw: number): { floor: number, minY: number, maxY: number } {
+    const corners = [
+        yawOffset(x, z, -hw, -hd, yaw),
+        yawOffset(x, z, hw, -hd, yaw),
+        yawOffset(x, z, -hw, hd, yaw),
+        yawOffset(x, z, hw, hd, yaw),
+        { x, z },
+    ]
+    let minY = Infinity
+    let maxY = -Infinity
+    for (let i = 0; i < corners.length; i++) {
+        const y = heightAt(corners[i].x, corners[i].z)
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+    }
+    return { floor: maxY + 0.14, minY, maxY }
+}
+
+function plinth(parts: THREE.BufferGeometry[], x: number, floor: number, z: number, w: number, d: number, minY: number, hex: string, yaw: number): void {
+    const bottom = minY - 2.4
+    const h = Math.max(0.42, floor - bottom)
+    parts.push(box(w + 0.38, h, d + 0.38, hex, x, bottom, z, yaw))
+    parts.push(box(w + 0.18, 0.12, d + 0.18, hex, x, floor - 0.12, z, yaw))
+}
+
+function shutterWindow(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, y: number, z: number, yaw: number, pal: HamletPalette): void {
+    glow.push(box(0.32, 0.32, 0.04, '#ffcc66', x, y, z, yaw))
+    const left = yawOffset(x, z, -0.22, 0.02, yaw)
+    const right = yawOffset(x, z, 0.22, 0.02, yaw)
+    parts.push(box(0.1, 0.34, 0.04, pal.awning, left.x, y - 0.02, left.z, yaw))
+    parts.push(box(0.1, 0.34, 0.04, pal.awning, right.x, y - 0.02, right.z, yaw))
+    parts.push(box(0.42, 0.06, 0.12, pal.timber, x, y - 0.08, z, yaw))
+    parts.push(box(0.38, 0.08, 0.1, pal.awningB, x, y - 0.16, z, yaw))
+}
+
+function hamletCottage(
+    parts: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    yaw: number,
+    heightAt: HeightAt,
+    pal: HamletPalette,
+    w: number,
+    d: number
+): { floor: number, chim: { x: number, y: number, z: number } } {
+    const pad = footprintSample(heightAt, x, z, w * 0.52, d * 0.52, yaw)
+    plinth(parts, x, pad.floor, z, w, d, pad.minY, pal.stone, yaw)
+    const y = pad.floor
+    parts.push(box(w, 1.55, d, pal.wall, x, y, z, yaw))
+    parts.push(box(0.08, 1.55, d + 0.04, pal.timber, yawOffset(x, z, -w * 0.48, 0, yaw).x, y, yawOffset(x, z, -w * 0.48, 0, yaw).z, yaw))
+    parts.push(box(0.08, 1.55, d + 0.04, pal.timber, yawOffset(x, z, w * 0.48, 0, yaw).x, y, yawOffset(x, z, w * 0.48, 0, yaw).z, yaw))
+    pitchedRoof(parts, x, y + 1.52, z, w + 0.45, d + 0.35, pal.roof, yaw)
+    gableEnd(parts, x, y + 1.52, z, w, pal.wall, yaw, d * 0.5)
+    gableEnd(parts, x, y + 1.52, z, w, pal.wall, yaw, -d * 0.5)
+    const door = yawOffset(x, z, 0, d * 0.5 + 0.02, yaw)
+    parts.push(box(0.46, 0.92, 0.06, pal.timber, door.x, y, door.z, yaw))
+    const winL = yawOffset(x, z, -w * 0.28, d * 0.5 + 0.03, yaw)
+    const winR = yawOffset(x, z, w * 0.28, d * 0.5 + 0.03, yaw)
+    shutterWindow(parts, glow, winL.x, y + 0.78, winL.z, yaw, pal)
+    shutterWindow(parts, glow, winR.x, y + 0.78, winR.z, yaw, pal)
+    const chim = yawOffset(x, z, w * 0.28, -d * 0.18, yaw)
+    parts.push(box(0.3, 0.85, 0.3, pal.roofB, chim.x, y + 1.45, chim.z, yaw))
+    const porch = yawOffset(x, z, 0, d * 0.5 + 0.42, yaw)
+    parts.push(box(w * 0.62, 0.08, 0.7, pal.timber, porch.x, y, porch.z, yaw))
+    parts.push(box(0.42, 0.1, 0.28, pal.stone, porch.x, y - 0.1, yawOffset(x, z, 0, d * 0.5 + 0.78, yaw).z, yaw))
+    return { floor: y, chim: { x: chim.x, y: y + 2.32, z: chim.z } }
+}
+
+function hamletInn(
+    parts: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    yaw: number,
+    heightAt: HeightAt,
+    pal: HamletPalette
+): { floor: number, chim: { x: number, y: number, z: number } } {
+    const w = 7
+    const d = 5
+    const pad = footprintSample(heightAt, x, z, 3.5, 2.5, yaw)
+    plinth(parts, x, pad.floor, z, w, d, pad.minY, pal.stone, yaw)
+    const y = pad.floor
+    parts.push(box(w, 2.15, d, pal.wall, x, y, z, yaw))
+    pitchedRoof(parts, x, y + 2.12, z, w + 0.55, d + 0.4, pal.roof, yaw)
+    gableEnd(parts, x, y + 2.12, z, w, pal.wall, yaw, d * 0.5)
+    const awn = yawOffset(x, z, 0, d * 0.5 + 0.55, yaw)
+    parts.push(box(w * 0.72, 0.08, 1.15, pal.awning, awn.x, y + 1.55, awn.z, yaw))
+    parts.push(cyl(0.07, 0.08, 1.55, pal.timber, yawOffset(x, z, -2.1, d * 0.5 + 0.95, yaw).x, y, yawOffset(x, z, -2.1, d * 0.5 + 0.95, yaw).z, 6, yaw))
+    parts.push(cyl(0.07, 0.08, 1.55, pal.timber, yawOffset(x, z, 2.1, d * 0.5 + 0.95, yaw).x, y, yawOffset(x, z, 2.1, d * 0.5 + 0.95, yaw).z, 6, yaw))
+    const door = yawOffset(x, z, 0, d * 0.5 + 0.03, yaw)
+    parts.push(box(0.7, 1.15, 0.07, pal.timber, door.x, y, door.z, yaw))
+    for (let i = -2; i <= 2; i++) {
+        if (i === 0) continue
+        const win = yawOffset(x, z, i * 1.15, d * 0.5 + 0.03, yaw)
+        shutterWindow(parts, glow, win.x, y + 1.15, win.z, yaw, pal)
+    }
+    const sign = yawOffset(x, z, 2.4, d * 0.5 + 0.2, yaw)
+    parts.push(box(0.08, 0.7, 0.08, pal.timber, sign.x, y + 1.35, sign.z, yaw))
+    glow.push(box(0.55, 0.32, 0.06, '#ffcc66', sign.x, y + 1.55, sign.z, yaw))
+    parts.push(box(1.4, 0.1, 0.7, pal.timber, yawOffset(x, z, 0, d * 0.5 + 0.7, yaw).x, y, yawOffset(x, z, 0, d * 0.5 + 0.7, yaw).z, yaw))
+    parts.push(box(0.7, 0.1, 0.32, pal.stone, yawOffset(x, z, 0, d * 0.5 + 1.15, yaw).x, y - 0.1, yawOffset(x, z, 0, d * 0.5 + 1.15, yaw).z, yaw))
+    const chim = yawOffset(x, z, 2.4, -1.4, yaw)
+    parts.push(box(0.38, 1.05, 0.38, pal.roofB, chim.x, y + 2.05, chim.z, yaw))
+    return { floor: y, chim: { x: chim.x, y: y + 3.15, z: chim.z } }
+}
+
+function hamletSmithy(
+    parts: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    yaw: number,
+    heightAt: HeightAt,
+    pal: HamletPalette
+): { floor: number, chim: { x: number, y: number, z: number } } {
+    const w = 5.2
+    const d = 4.2
+    const pad = footprintSample(heightAt, x, z, 2.6, 2.1, yaw)
+    plinth(parts, x, pad.floor, z, w, d, pad.minY, pal.stone, yaw)
+    const y = pad.floor
+    parts.push(box(w, 1.7, d * 0.72, pal.stone, x, y, z, yaw))
+    const porch = yawOffset(x, z, 0, d * 0.42, yaw)
+    parts.push(box(w * 0.92, 0.08, 1.5, pal.awning, porch.x, y + 1.55, porch.z, yaw))
+    parts.push(cyl(0.07, 0.08, 1.55, pal.timber, yawOffset(x, z, -2.1, d * 0.55, yaw).x, y, yawOffset(x, z, -2.1, d * 0.55, yaw).z, 6, yaw))
+    parts.push(cyl(0.07, 0.08, 1.55, pal.timber, yawOffset(x, z, 2.1, d * 0.55, yaw).x, y, yawOffset(x, z, 2.1, d * 0.55, yaw).z, 6, yaw))
+    const anvil = yawOffset(x, z, -0.7, 0.7, yaw)
+    parts.push(box(0.42, 0.28, 0.22, '#4a453e', anvil.x, y, anvil.z, yaw))
+    parts.push(box(0.55, 0.08, 0.18, '#6a6458', anvil.x, y + 0.28, anvil.z, yaw))
+    const bench = yawOffset(x, z, 0.85, 0.55, yaw)
+    parts.push(box(0.9, 0.42, 0.4, pal.timber, bench.x, y, bench.z, yaw))
+    glow.push(box(0.38, 0.32, 0.12, '#ff9a3c', yawOffset(x, z, 0, -0.6, yaw).x, y + 0.35, yawOffset(x, z, 0, -0.6, yaw).z, yaw))
+    const chim = yawOffset(x, z, 1.7, -1.3, yaw)
+    parts.push(box(0.48, 2.15, 0.48, pal.stone, chim.x, y + 1.4, chim.z, yaw))
+    pitchedRoof(parts, x, y + 1.68, z, w + 0.3, d * 0.8, pal.roofB, yaw)
+    return { floor: y, chim: { x: chim.x, y: y + 3.6, z: chim.z } }
+}
+
+function hamletStall(
+    parts: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    yaw: number,
+    heightAt: HeightAt,
+    pal: HamletPalette
+): void {
+    const pad = footprintSample(heightAt, x, z, 0.95, 0.7, yaw)
+    plinth(parts, x, pad.floor, z, 1.7, 1.15, pad.minY, pal.stone, yaw)
+    const y = pad.floor
+    parts.push(box(1.55, 0.72, 0.92, pal.wall, x, y, z, yaw))
+    parts.push(cyl(0.05, 0.05, 1.2, pal.timber, yawOffset(x, z, -0.72, 0.4, yaw).x, y, yawOffset(x, z, -0.72, 0.4, yaw).z, 6, yaw))
+    parts.push(cyl(0.05, 0.05, 1.2, pal.timber, yawOffset(x, z, 0.72, 0.4, yaw).x, y, yawOffset(x, z, 0.72, 0.4, yaw).z, 6, yaw))
+    parts.push(box(1.85, 0.06, 1.2, pal.awning, x, y + 1.18, z, yaw))
+    parts.push(box(0.28, 0.05, 1.2, pal.awningB, yawOffset(x, z, -0.45, 0, yaw).x, y + 1.21, yawOffset(x, z, -0.45, 0, yaw).z, yaw))
+    parts.push(box(0.28, 0.05, 1.2, pal.awningB, yawOffset(x, z, 0.45, 0, yaw).x, y + 1.21, yawOffset(x, z, 0.45, 0, yaw).z, yaw))
+    parts.push(box(0.32, 0.28, 0.32, pal.timber, yawOffset(x, z, -0.85, -0.55, yaw).x, y, yawOffset(x, z, -0.85, -0.55, yaw).z, yaw))
+    parts.push(cyl(0.16, 0.18, 0.38, '#8a5a32', yawOffset(x, z, 0.9, -0.5, yaw).x, y, yawOffset(x, z, 0.9, -0.5, yaw).z, 7, yaw))
+    parts.push(cyl(0.16, 0.18, 0.38, '#8a5a32', yawOffset(x, z, 1.15, -0.28, yaw).x, y, yawOffset(x, z, 1.15, -0.28, yaw).z, 7, yaw))
+    parts.push(sph(0.12, pal.awningB, yawOffset(x, z, 0.2, 0.15, yaw).x, y + 0.82, yawOffset(x, z, 0.2, 0.15, yaw).z, 0.7))
+}
+
+function hamletHall(
+    parts: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    yaw: number,
+    heightAt: HeightAt,
+    pal: HamletPalette
+): void {
+    hamletInn(parts, glow, x, z, yaw, heightAt, pal)
+}
+
+function hamletTower(
+    parts: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    heightAt: HeightAt,
+    pal: HamletPalette
+): void {
+    const pad = footprintSample(heightAt, x, z, 1.3, 1.3, 0)
+    plinth(parts, x, pad.floor, z, 2.4, 2.4, pad.minY, pal.stone, 0)
+    parts.push(cyl(1.05, 1.25, 5.4, pal.stone, x, pad.floor, z, 8))
+    parts.push(cyl(1.25, 1.15, 0.28, pal.roof, x, pad.floor + 5.4, z, 8))
+    glow.push(box(0.28, 0.34, 0.06, '#ffcc66', x, pad.floor + 3.4, z + 1.12))
+}
+
+function hamletWindmill(
+    parts: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
+    x: number,
+    z: number,
+    heightAt: HeightAt,
+    pal: HamletPalette
+): void {
+    const pad = footprintSample(heightAt, x, z, 1.4, 1.4, 0)
+    plinth(parts, x, pad.floor, z, 2.6, 2.6, pad.minY, pal.stone, 0)
+    parts.push(cyl(0.85, 1.15, 4.6, pal.wall, x, pad.floor, z, 8))
+    parts.push(cone(1.25, 1.15, pal.roof, x, pad.floor + 4.6, z, 8))
+    glow.push(box(0.24, 0.28, 0.05, '#ffcc66', x, pad.floor + 2.2, z + 0.95))
+}
+
+function cobbleSquare(parts: THREE.BufferGeometry[], x: number, z: number, heightAt: HeightAt, pal: HamletPalette): void {
+    const stones = ['#9a9488', '#8c897e', '#a39c90', '#7f7a70', '#b0a898']
+    for (let ring = 0; ring < 7; ring++) {
+        const rad = 1.6 + ring * 1.85
+        const n = 8 + ring * 4
+        for (let i = 0; i < n; i++) {
+            const ang = (i / n) * Math.PI * 2 + ring * 0.11
+            const jitter = ((i * 17 + ring * 9) % 7) * 0.04
+            const px = x + Math.cos(ang) * (rad + jitter)
+            const pz = z + Math.sin(ang) * (rad + jitter)
+            const y = heightAt(px, pz)
+            const fade = ring >= 5 ? 0.72 : 1
+            parts.push(box(0.62 * fade, 0.07, 0.48 * fade, stones[(i + ring) % stones.length], px, y + 0.02, pz, ang))
+        }
+    }
+    const hubY = heightAt(x, z)
+    stoneRing(parts, x, hubY, z, 1.15, pal.stone)
+}
+
+function lanternPost(parts: THREE.BufferGeometry[], glow: THREE.BufferGeometry[], x: number, z: number, heightAt: HeightAt, pal: HamletPalette): void {
+    const y = heightAt(x, z)
+    parts.push(cyl(0.05, 0.07, 1.55, pal.timber, x, y, z, 6))
+    glow.push(box(0.16, 0.18, 0.16, '#ffcc66', x, y + 1.55, z))
+}
+
+function splitFence(parts: THREE.BufferGeometry[], x: number, z: number, yaw: number, heightAt: HeightAt, pal: HamletPalette): void {
+    const y = heightAt(x, z)
+    parts.push(box(0.08, 0.55, 0.08, pal.timber, yawOffset(x, z, -0.55, 0, yaw).x, y, yawOffset(x, z, -0.55, 0, yaw).z, yaw))
+    parts.push(box(0.08, 0.55, 0.08, pal.timber, yawOffset(x, z, 0.55, 0, yaw).x, y, yawOffset(x, z, 0.55, 0, yaw).z, yaw))
+    parts.push(box(1.2, 0.06, 0.06, pal.timber, x, y + 0.38, z, yaw))
+    parts.push(box(1.2, 0.05, 0.05, pal.timber, x, y + 0.2, z, yaw))
+}
+
+function stoneStairs(parts: THREE.BufferGeometry[], x: number, z: number, yaw: number, heightAt: HeightAt, pal: HamletPalette): void {
+    for (let i = 0; i < 5; i++) {
+        const at = yawOffset(x, z, 0, i * 0.38, yaw)
+        const y = heightAt(at.x, at.z)
+        parts.push(box(1.15, 0.12, 0.36, pal.stone, at.x, y + i * 0.08, at.z, yaw))
+    }
+}
+
+function woodenCart(parts: THREE.BufferGeometry[], x: number, z: number, yaw: number, heightAt: HeightAt, pal: HamletPalette): void {
+    const y = heightAt(x, z)
+    parts.push(box(1.15, 0.28, 0.7, pal.timber, x, y + 0.22, z, yaw))
+    parts.push(cyl(0.18, 0.18, 0.08, '#3a2a22', yawOffset(x, z, -0.42, 0.38, yaw).x, y + 0.08, yawOffset(x, z, -0.42, 0.38, yaw).z, 8, yaw + 1.57))
+    parts.push(cyl(0.18, 0.18, 0.08, '#3a2a22', yawOffset(x, z, 0.42, 0.38, yaw).x, y + 0.08, yawOffset(x, z, 0.42, 0.38, yaw).z, 8, yaw + 1.57))
+}
+
+function signboard(parts: THREE.BufferGeometry[], x: number, z: number, yaw: number, heightAt: HeightAt, pal: HamletPalette): void {
+    const y = heightAt(x, z)
+    parts.push(cyl(0.05, 0.06, 1.25, pal.timber, x, y, z, 6))
+    parts.push(box(0.7, 0.38, 0.06, pal.wall, x, y + 0.85, z, yaw))
+}
+
+function spanBridge(
+    parts: THREE.BufferGeometry[],
+    span: BridgeSpanSpec,
+    heightAt: HeightAt,
+    pal: HamletPalette
+): void {
+    let x = span.x
+    let z = span.z
+    let yaw = typeof span.yaw === 'number' ? span.yaw : 0
+    let length = typeof span.length === 'number' ? span.length : 3.2
+    if (typeof span.startX === 'number' && typeof span.endX === 'number' && typeof span.startZ === 'number' && typeof span.endZ === 'number') {
+        x = (span.startX + span.endX) * 0.5
+        z = (span.startZ + span.endZ) * 0.5
+        yaw = Math.atan2(span.endX - span.startX, span.endZ - span.startZ)
+        length = Math.max(1.6, Math.hypot(span.endX - span.startX, span.endZ - span.startZ))
+    }
+    const y = typeof span.y === 'number' ? span.y : heightAt(x, z)
+    const width = typeof span.width === 'number' ? span.width : 0.85
+    const deck = span.kind === 'stone' ? pal.stone : pal.timber
+    parts.push(box(width, 0.1, length, deck, x, y + 0.28, z, yaw))
+    if (span.kind === 'rope') {
+        parts.push(box(0.04, 0.04, length, '#c4a07a', yawOffset(x, z, width * 0.48, 0, yaw).x, y + 0.72, yawOffset(x, z, width * 0.48, 0, yaw).z, yaw))
+        parts.push(box(0.04, 0.04, length, '#c4a07a', yawOffset(x, z, -width * 0.48, 0, yaw).x, y + 0.72, yawOffset(x, z, -width * 0.48, 0, yaw).z, yaw))
+    } else {
+        parts.push(box(0.08, 0.42, 0.08, pal.timber, yawOffset(x, z, width * 0.45, length * 0.4, yaw).x, y + 0.28, yawOffset(x, z, width * 0.45, length * 0.4, yaw).z, yaw))
+        parts.push(box(0.08, 0.42, 0.08, pal.timber, yawOffset(x, z, -width * 0.45, length * 0.4, yaw).x, y + 0.28, yawOffset(x, z, -width * 0.45, length * 0.4, yaw).z, yaw))
+        parts.push(box(width, 0.05, 0.05, pal.timber, x, y + 0.68, z, yaw))
+    }
+}
+
+function placeKind(
+    parts: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
+    kind: string,
+    x: number,
+    z: number,
+    yaw: number,
+    heightAt: HeightAt,
+    pal: HamletPalette,
+    biome: BiomeKind
+): { x: number, y: number, z: number } | null {
+    if (kind === 'inn' || kind === 'hall') {
+        return hamletInn(parts, glow, x, z, yaw, heightAt, pal).chim
+    }
+    if (kind === 'smithy') return hamletSmithy(parts, glow, x, z, yaw, heightAt, pal).chim
+    if (kind === 'stall') {
+        hamletStall(parts, x, z, yaw, heightAt, pal)
+        return null
+    }
+    if (kind === 'tower') {
+        hamletTower(parts, glow, x, z, heightAt, pal)
+        return null
+    }
+    if (kind === 'windmill') {
+        hamletWindmill(parts, glow, x, z, heightAt, pal)
+        return null
+    }
+    if (kind === 'shrine') {
+        const y = heightAt(x, z)
+        torii(parts, glow, x, y, z, biome === 'frost' ? '#c8433b' : pal.awning)
+        return null
+    }
+    if (kind === 'well') {
+        well(parts, glow, x, heightAt(x, z), z)
+        return null
+    }
+    if (kind === 'dock') {
+        dockBoat(parts, glow, x, heightAt(x, z), z)
+        return null
+    }
+    hamletCottage(parts, glow, x, z, yaw, heightAt, pal, 5.1, 4.3)
+    return null
+}
+
+function hubCenter(marks: LandmarkSpot[], heightAt: HeightAt): { x: number, z: number } {
+    let x = HUB_LOOK_X * 31
+    let z = HUB_LOOK_Z * 31
+    if (inWater(x, z, marks, 3.2)) {
+        x += HUB_PERP_X * 8
+        z += HUB_PERP_Z * 8
+    }
+    for (let i = 0; i < marks.length; i++) {
+        if (marks[i].kind === 'grove' && Math.hypot(x - marks[i].x, z - marks[i].z) < 16) {
+            x += HUB_PERP_X * 10
+            z += HUB_PERP_Z * 10
+        }
+    }
+    heightAt(x, z)
+    return { x, z }
+}
+
+function buildHamlet(
+    solid: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
     marks: LandmarkSpot[],
     heightAt: HeightAt,
-    biome: BiomeKind
+    biome: BiomeKind,
+    buildings: BuildingSpec[] | undefined,
+    bridgeSpans: BridgeSpanSpec[] | undefined
+): { smoke: { x: number, y: number, z: number } | null, boat: THREE.Group | null } {
+    const pal = hamletPalette(biome)
+    const hub = hubCenter(marks, heightAt)
+    cobbleSquare(solid, hub.x, hub.z, heightAt, pal)
+    well(solid, glow, hub.x, heightAt(hub.x, hub.z), hub.z)
+    let smoke: { x: number, y: number, z: number } | null = null
+    let boat: THREE.Group | null = null
+    const listed = buildings != null ? buildings : []
+    if (listed.length > 0) {
+        for (let i = 0; i < listed.length; i++) {
+            const b = listed[i]
+            const yaw = typeof b.yaw === 'number' ? b.yaw : Math.atan2(hub.x - b.x, hub.z - b.z)
+            const chim = placeKind(solid, glow, b.kind || 'cottage', b.x, b.z, yaw, heightAt, pal, biome)
+            if (chim != null && smoke == null) smoke = chim
+        }
+    } else {
+        const slots = [
+            { kind: 'inn', ang: 0.15, rad: 12.4, yawOff: Math.PI },
+            { kind: 'smithy', ang: 1.35, rad: 12.8, yawOff: Math.PI },
+            { kind: 'cottage', ang: 2.25, rad: 12.2, yawOff: Math.PI },
+            { kind: 'cottage', ang: 3.15, rad: 12.6, yawOff: Math.PI },
+            { kind: 'cottage', ang: 4.05, rad: 12.1, yawOff: Math.PI },
+            { kind: 'cottage', ang: 5.05, rad: 12.5, yawOff: Math.PI },
+            { kind: 'stall', ang: 0.85, rad: 8.4, yawOff: Math.PI },
+            { kind: 'stall', ang: 5.55, rad: 8.2, yawOff: Math.PI },
+        ]
+        for (let i = 0; i < slots.length; i++) {
+            const slot = slots[i]
+            const x = hub.x + Math.cos(slot.ang) * slot.rad
+            const z = hub.z + Math.sin(slot.ang) * slot.rad
+            if (inWater(x, z, marks, 1.4)) continue
+            const yaw = Math.atan2(hub.x - x, hub.z - z) + slot.yawOff * 0
+            const chim = placeKind(solid, glow, slot.kind, x, z, yaw, heightAt, pal, biome)
+            if (chim != null && smoke == null) smoke = chim
+        }
+    }
+    const entrance = { x: hub.x - HUB_LOOK_X * 15.5, z: hub.z - HUB_LOOK_Z * 15.5 }
+    archway(solid, glow, entrance.x, heightAt(entrance.x, entrance.z), entrance.z, pal.stone, Math.atan2(HUB_LOOK_X, HUB_LOOK_Z))
+    signboard(solid, entrance.x + HUB_PERP_X * 2.1, entrance.z + HUB_PERP_Z * 2.1, 0.2, heightAt, pal)
+    woodenCart(solid, hub.x + HUB_PERP_X * 6.2, hub.z + HUB_PERP_Z * 6.2, 0.4, heightAt, pal)
+    for (let i = 0; i < 10; i++) {
+        const ang = i / 10 * Math.PI * 2 + 0.2
+        splitFence(solid, hub.x + Math.cos(ang) * 15.4, hub.z + Math.sin(ang) * 15.4, ang, heightAt, pal)
+    }
+    for (let i = 0; i < 8; i++) {
+        const ang = i / 8 * Math.PI * 2
+        lanternPost(solid, glow, hub.x + Math.cos(ang) * 9.2, hub.z + Math.sin(ang) * 9.2, heightAt, pal)
+    }
+    stoneStairs(solid, hub.x + HUB_PERP_X * 11.5, hub.z + HUB_PERP_Z * 11.5, 0.3, heightAt, pal)
+    const spans = bridgeSpans != null ? bridgeSpans : []
+    if (spans.length > 0) {
+        for (let i = 0; i < spans.length; i++) spanBridge(solid, spans[i], heightAt, pal)
+    } else {
+        let pond: LandmarkSpot | null = null
+        for (let i = 0; i < marks.length; i++) {
+            if (marks[i].kind === 'pond' || marks[i].kind === 'dock') {
+                pond = marks[i]
+                break
+            }
+        }
+        if (pond != null) {
+            const bx = pond.x + (hub.x - pond.x) * 0.35
+            const bz = pond.z + (hub.z - pond.z) * 0.35
+            if (biome === 'beach' || biome === 'frost') {
+                boat = dockBoat(solid, glow, pond.x + pond.r * 0.9, heightAt(pond.x, pond.z), pond.z)
+            } else {
+                footbridge(solid, bx, heightAt(bx, bz), bz)
+            }
+        }
+    }
+    return { smoke, boat }
+}
+
+export function spawnArchitecture(
+    scene: THREE.Scene,
+    spec: WorldSpecZelda,
+    marks: LandmarkSpot[],
+    heightAt: HeightAt,
+    biome: BiomeKind,
+    buildings?: BuildingSpec[],
+    bridgeSpans?: BridgeSpanSpec[]
 ): ArchitectureHandle {
     const root = new THREE.Group()
     root.name = 'architecture'
@@ -676,39 +1163,18 @@ export function spawnArchitecture(
         }
     }
 
-    const hero = scenicSpot(marks[0] || { id: 'x', kind: 'well', x: 8, z: 0, r: 2 }, biome)
-    const hy = heightAt(hero.x, hero.z)
-    if (biome === 'meadow' || biome === 'village') {
-        const look = 0.62
-        const ahead = 23.2
-        const side = -4.4
-        const cottageX = -Math.sin(look) * ahead + Math.cos(look) * side
-        const cottageZ = -Math.cos(look) * ahead - Math.sin(look) * side
-        const cottageY = heightAt(cottageX, cottageZ)
-        const face = Math.atan2(-cottageX, -cottageZ) + 0.42
-        cottage(solid, glow, cottageX, cottageY + 0.34, cottageZ, '#eae0ce', '#b6553e', face)
-        archway(solid, glow, cottageX - 3.2, heightAt(cottageX - 3.2, cottageZ + 1.4), cottageZ + 1.4, '#8c897e', 0.5)
-        footbridge(solid, cottageX + 2.4, heightAt(cottageX + 2.4, cottageZ - 1.6), cottageZ - 1.6)
-        const chim = chimneyWorld(cottageX, cottageY + 0.34, cottageZ, face)
-        smoke = makeSmoke(chim.x, chim.y, chim.z)
+    const listedBuildings = buildings != null && buildings.length > 0 ? buildings : (spec.buildings != null ? spec.buildings : undefined)
+    const listedBridges = bridgeSpans != null && bridgeSpans.length > 0 ? bridgeSpans : (spec.bridgeSpans != null ? spec.bridgeSpans : undefined)
+    const hamlet = buildHamlet(solid, glow, marks, heightAt, biome, listedBuildings, listedBridges)
+    if (hamlet.smoke != null) {
+        smoke = makeSmoke(hamlet.smoke.x, hamlet.smoke.y, hamlet.smoke.z)
         root.add(smoke)
-    } else if (biome === 'beach') {
-        stall(solid, hero.x - 2.6, heightAt(hero.x - 2.6, hero.z + 1.2), hero.z + 1.2, '#c84e42', '#f2ede2')
-        archway(solid, glow, hero.x + 2.8, heightAt(hero.x + 2.8, hero.z - 1.1), hero.z - 1.1, '#b9b19e', 0.2)
-    } else if (biome === 'ember') {
-        torii(solid, glow, hero.x, hy, hero.z, '#5a3030')
-        campfire(solid, glow, hero.x + 2.2, heightAt(hero.x + 2.2, hero.z + 0.8), hero.z + 0.8)
+    }
+    if (hamlet.boat != null) animated.push(hamlet.boat)
+    if (biome === 'ember') {
+        const hero = scenicSpot(marks[0] || { id: 'x', kind: 'well', x: 8, z: 0, r: 2 }, biome)
         basaltCluster(solid, glow, hero.x - 1.8, heightAt(hero.x - 1.8, hero.z), hero.z, 1)
         basaltCluster(solid, glow, hero.x + 3.1, heightAt(hero.x + 3.1, hero.z - 1.4), hero.z - 1.4, 0.78)
-    } else if (biome === 'dunes' || biome === 'bazaar') {
-        archway(solid, glow, hero.x, hy, hero.z, '#c4a15a', 0.15)
-        stall(solid, hero.x + 2.4, heightAt(hero.x + 2.4, hero.z + 0.6), hero.z + 0.6, '#2e7e7b', '#e8c468')
-        solid.push(cyl(0.18, 0.28, 2.4, '#bd8557', hero.x - 2.2, heightAt(hero.x - 2.2, hero.z), hero.z, 6))
-        glow.push(sph(0.12, '#ffe27a', hero.x - 2.2, heightAt(hero.x - 2.2, hero.z) + 2.5, hero.z))
-    } else if (biome === 'frost') {
-        torii(solid, glow, hero.x, hy, hero.z, '#c8433b')
-        cottage(solid, glow, hero.x + 2.8, heightAt(hero.x + 2.8, hero.z - 0.8) + 0.28, hero.z - 0.8, '#d9e6f0', '#5e6873')
-        solid.push(sph(0.35, '#e6eef4', hero.x - 1.6, heightAt(hero.x - 1.6, hero.z) + 0.2, hero.z, 0.7))
     }
 
     const weenie = weenieSpot(heightAt, marks, biome)

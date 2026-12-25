@@ -114,13 +114,13 @@ const WATER_FRAG = [
     '  if (uLava > 0.5) {',
     '    float vein = abs(sin((vWorld.x * 1.7 + vWorld.z * 1.3) + uTime * 0.7) * cos(vWorld.z * 2.1 - uTime * 0.45));',
     '    float crack = smoothstep(0.42, 0.86, vein);',
-    '    vec3 core = vec3(1.0, 0.886, 0.439);',
-    '    vec3 rim = vec3(0.941, 0.357, 0.141);',
+    '    vec3 core = vec3(1.0, 0.722, 0.188);',
+    '    vec3 rim = vec3(1.0, 0.353, 0.122);',
     '    col = mix(rim, core, crack);',
-    '    col += core * (0.18 + 0.16 * sin(uTime * 1.7 + r * 9.0));',
-    '    float crust = smoothstep(0.48, 0.96, r) * (0.42 + 0.28 * sin(r * 16.0 + uTime * 0.8 + vein * 4.0));',
-    '    col = mix(col, vec3(0.180, 0.165, 0.200), crust);',
-    '    float glow = (1.0 - r) * 0.22;',
+    '    col += core * (0.22 + 0.18 * sin(uTime * 1.7 + r * 9.0));',
+    '    float crust = smoothstep(0.52, 0.97, r) * (0.55 + 0.28 * sin(r * 16.0 + uTime * 0.8 + vein * 4.0));',
+    '    col = mix(col, vec3(0.145, 0.125, 0.130), crust);',
+    '    float glow = (1.0 - r) * 0.28;',
     '    col += rim * glow;',
     '  }',
     '  float fres = pow(1.0 - max(dot(view, n), 0.0), 2.2);',
@@ -373,9 +373,9 @@ export function makeWaterSurface(
         uniforms: {
             uTime: { value: 0 },
             uAmp: { value: lava ? 0.55 : 1 },
-            uShallow: { value: lin(lava ? '#ffe270' : kind === 'beach' ? '#3ea2ac' : kind === 'dunes' || kind === 'bazaar' ? '#348f8c' : '#38909c') },
-            uDeep: { value: lin(lava ? '#f05b24' : kind === 'beach' ? '#1b5e76' : kind === 'dunes' || kind === 'bazaar' ? '#1e5c64' : '#1b556b') },
-            uFoam: { value: lin(lava ? '#3a3238' : '#bfe6e2') },
+            uShallow: { value: lin(lava ? '#ffb830' : kind === 'beach' ? '#3ea2ac' : kind === 'dunes' || kind === 'bazaar' ? '#348f8c' : '#38909c') },
+            uDeep: { value: lin(lava ? '#ff5a1f' : kind === 'beach' ? '#1b5e76' : kind === 'dunes' || kind === 'bazaar' ? '#1e5c64' : '#1b556b') },
+            uFoam: { value: lin(lava ? '#2a2428' : '#bfe6e2') },
             uSunDir: { value: new THREE.Vector3(0.35, 0.8, 0.3).normalize() },
             uSunColor: { value: lin('#fff1c8') },
             uLava: { value: lava ? 1 : 0 },
@@ -582,21 +582,25 @@ function makeCumulusClouds(kind: BiomeKind, seed: number): THREE.InstancedMesh {
     const rand = mulberry32((seed ^ 0x51f2) >>> 0)
     const lookX = -Math.sin(0.62)
     const lookZ = -Math.cos(0.62)
+    const lookAng = Math.atan2(lookX, lookZ)
     for (let i = 0; i < count; i++) {
-        if (i < 4) {
-            const spread = (i < 2 ? -1 : 1) * (26 + i * 5)
-            dummy.position.set(lookX * (62 + i * 9) + lookZ * spread, 15.2 + i * 1.1, lookZ * (62 + i * 9) - lookX * spread)
-            dummy.scale.set(13 + i * 1.2, 7.4 + i * 0.4, 11.5 + i)
-        } else {
-            const ang = rand() * Math.PI * 2
-            const rad = 82 + rand() * 150
-            dummy.position.set(Math.cos(ang) * rad, 18 + rand() * 10, Math.sin(ang) * rad)
-            dummy.scale.set(12 + rand() * 9, 7.2 + rand() * 3.6, 11 + rand() * 8)
+        let ang = rand() * Math.PI * 2
+        let guard = 0
+        while (guard < 8) {
+            let delta = ang - lookAng
+            while (delta > Math.PI) delta -= Math.PI * 2
+            while (delta < -Math.PI) delta += Math.PI * 2
+            if (Math.abs(delta) > 0.56) break
+            ang += 0.7 + rand() * 0.4
+            guard += 1
         }
+        const rad = 118 + rand() * 160
+        dummy.position.set(Math.cos(ang) * rad, 62 + rand() * 40, Math.sin(ang) * rad)
+        dummy.scale.set(5.2 + rand() * 5.4, 1.9 + rand() * 1.4, 4.4 + rand() * 4.2)
         dummy.rotation.set((rand() - 0.5) * 0.1, rand() * Math.PI, (rand() - 0.5) * 0.08)
         dummy.updateMatrix()
         mesh.setMatrixAt(i, dummy.matrix)
-        const tint = new THREE.Color(0.94 + rand() * 0.06, 0.95 + rand() * 0.05, 0.96 + rand() * 0.04)
+        const tint = new THREE.Color(0.94 + rand() * 0.05, 0.95 + rand() * 0.04, 0.96 + rand() * 0.03)
         mesh.setColorAt(i, tint)
     }
     mesh.instanceMatrix.needsUpdate = true
@@ -642,30 +646,50 @@ export function makeGroundLife(
     const rand = mulberry32((seed ^ 0x9e3779b9) >>> 0)
     const dummy = new THREE.Object3D()
     const out: THREE.Object3D[] = []
-    const grassCount = kind === 'frost' ? 24 : kind === 'ember' || kind === 'dunes' ? 80 : 220
+    const grassCount = kind === 'frost' ? 180 : kind === 'ember' || kind === 'dunes' || kind === 'bazaar' ? 240 : 420
     const grassMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.86,
         metalness: 0,
         side: THREE.DoubleSide,
     })
+    grassMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = { value: 0 }
+        grassMat.userData.windShader = shader
+        shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader
+        shader.vertexShader = shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            [
+                '#include <begin_vertex>',
+                'float swayPhase = 0.0;',
+                '#ifdef USE_INSTANCING',
+                'swayPhase = instanceMatrix[3][0] * 0.55 + instanceMatrix[3][2] * 0.37;',
+                '#endif',
+                'float sway = sin(uTime * 1.35 + swayPhase) * 0.08 * max(transformed.y, 0.0);',
+                'transformed.x += sway;',
+                'transformed.z += sway * 0.45;',
+            ].join('\n')
+        )
+    }
+    grassMat.customProgramCacheKey = () => 'ow-ground-wind'
     const grass = new THREE.InstancedMesh(grassGeometry(), grassMat, grassCount)
     grass.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(grassCount * 3), 3)
+    grass.userData.windMat = grassMat
     let placed = 0
     let guard = 0
     while (placed < grassCount && guard < grassCount * 12) {
         guard += 1
         const ang = rand() * Math.PI * 2
-        const rad = 1.6 + Math.sqrt(rand()) * 18
+        const rad = 1.6 + Math.sqrt(rand()) * 36
         const x = Math.cos(ang) * rad
         const z = Math.sin(ang) * rad
         if (inWater(x, z, marks, 0.35)) continue
         dummy.position.set(x, heightAt(x, z), z)
         dummy.rotation.set(0, rand() * Math.PI * 2, 0)
-        dummy.scale.set(1.15 + rand() * 0.7, 0.72 + rand() * 0.45, 1.15 + rand() * 0.7)
+        dummy.scale.set(1.15 + rand() * 0.7, 1.05 + rand() * 0.55, 1.15 + rand() * 0.7)
         dummy.updateMatrix()
         grass.setMatrixAt(placed, dummy.matrix)
-        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' ? '#c89b62' : kind === 'ember' ? '#4a403c' : kind === 'frost' ? '#d9e6f0' : spec.palette.high)
+        const tint = new THREE.Color(kind === 'beach' ? '#7a9454' : kind === 'dunes' || kind === 'bazaar' ? '#c89b62' : kind === 'ember' ? '#4a403c' : kind === 'frost' ? '#d9e6f0' : spec.palette.high)
         tint.offsetHSL((rand() - 0.5) * 0.08, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.1)
         tint.convertSRGBToLinear()
         grass.setColorAt(placed, tint)
@@ -679,19 +703,23 @@ export function makeGroundLife(
     grass.receiveShadow = true
     out.push(grass)
 
-    const flowerCount = kind === 'meadow' || kind === 'village' ? 70 : kind === 'beach' ? 36 : 18
-    const flowerGeo = new THREE.SphereGeometry(0.055, 6, 5)
+    const flowerCount = kind === 'frost' ? 160 : 300
+    const flowerGeo = new THREE.IcosahedronGeometry(0.055, 0)
     flowerGeo.translate(0, 0.16, 0)
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 })
     const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount)
     flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)
-    const petals = ['#f2d56a', '#f27cbf', '#f7f4ee', '#f08a2c', '#dce6ff']
+    const petals = kind === 'beach' ? ['#f27cbf', '#f4a0c8', '#de6b55', '#f7d0dc']
+        : kind === 'dunes' || kind === 'bazaar' ? ['#c4b48a', '#d24b3a', '#e8a838', '#c4a15a']
+            : kind === 'ember' ? ['#e87a2e', '#d4894a', '#c45a28', '#b66e3e']
+                : kind === 'frost' ? ['#dce6ff', '#c5d8f0', '#eef4ff', '#b7cce4']
+                    : ['#f7f4ee', '#f2d56a', '#6a8ad4', '#f7f4ee', '#dce6ff']
     let blooms = 0
     guard = 0
     while (blooms < flowerCount && guard < flowerCount * 14) {
         guard += 1
         const ang = rand() * Math.PI * 2
-        const rad = 2 + Math.sqrt(rand()) * 16
+        const rad = 2 + Math.sqrt(rand()) * 36
         const x = Math.cos(ang) * rad
         const z = Math.sin(ang) * rad
         if (inWater(x, z, marks, 0.4)) continue
@@ -700,7 +728,7 @@ export function makeGroundLife(
         dummy.scale.setScalar(0.8 + rand() * 0.7)
         dummy.updateMatrix()
         flowers.setMatrixAt(blooms, dummy.matrix)
-        const tint = new THREE.Color(kind === 'beach' ? '#f4efe4' : petals[(rand() * petals.length) | 0])
+        const tint = new THREE.Color(petals[(rand() * petals.length) | 0])
         tint.convertSRGBToLinear()
         flowers.setColorAt(blooms, tint)
         blooms += 1
@@ -938,6 +966,10 @@ export function createWorldArt(
         groundLife.push(accents)
     }
     const windMats: THREE.MeshStandardMaterial[] = []
+    for (let i = 0; i < groundLife.length; i++) {
+        const windMat = groundLife[i].userData.windMat as THREE.MeshStandardMaterial | undefined
+        if (windMat != null) windMats.push(windMat)
+    }
     const handle: WorldArtHandle = {
         sky,
         sun,
@@ -1018,7 +1050,7 @@ export function lightingFor(kind: BiomeKind): {
     sunElev: number
 } {
     if (kind === 'ember') {
-        return { sun: '#d8c0b4', sunIntensity: 0.98, hemiSky: '#4a3a4e', hemiGround: '#2a242c', hemiIntensity: 0.78, ambient: 0.22, fogNear: 55, fogFar: 160, sunElev: 16 }
+        return { sun: '#d8c0b4', sunIntensity: 0.98, hemiSky: '#685060', hemiGround: '#4a3538', hemiIntensity: 0.92, ambient: 0.30, fogNear: 55, fogFar: 160, sunElev: 16 }
     }
     if (kind === 'beach') {
         return { sun: '#fff1cf', sunIntensity: 1.24, hemiSky: '#7dbcd6', hemiGround: '#5b87a8', hemiIntensity: 0.9, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 36 }
