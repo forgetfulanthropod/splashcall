@@ -37,8 +37,39 @@ function restoreKit(progress) {
     }
 }
 
+function normalizeOpenedChests(value) {
+    const source = Array.isArray(value) ? value : []
+    const out = []
+    for (let i = 0; i < source.length; i++) {
+        if (typeof source[i] !== 'string' || source[i].length === 0) continue
+        if (out.indexOf(source[i]) >= 0) continue
+        out.push(source[i])
+    }
+    return out
+}
+
+function mergeCollectedWithChests(collected, opened) {
+    const gems = Array.isArray(collected) ? collected.filter(function (id) { return typeof id === 'string' }) : []
+    const chests = normalizeOpenedChests(opened)
+    const out = gems.slice()
+    for (let i = 0; i < chests.length; i++) {
+        if (out.indexOf(chests[i]) < 0) out.push(chests[i])
+    }
+    return out
+}
+
+function chestAlreadyOpen(opened, collected, id) {
+    if (typeof id !== 'string' || id.length === 0) return false
+    const chests = normalizeOpenedChests(opened)
+    if (chests.indexOf(id) >= 0) return true
+    return Array.isArray(collected) && collected.indexOf(id) >= 0
+}
+
 module.exports = {
     normalizeBag,
     normalizeLoadout,
     restoreKit,
+    normalizeOpenedChests,
+    mergeCollectedWithChests,
+    chestAlreadyOpen,
 }

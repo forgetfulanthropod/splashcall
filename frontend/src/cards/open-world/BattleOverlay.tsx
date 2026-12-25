@@ -7,6 +7,7 @@ import {
     remainingCd,
     isReady,
 } from './abilities'
+import { AIDYN_SPELLS, AidynSpellId } from './aidyn-combat'
 import { BattleState, heartsRow } from './battle'
 import {
     ABILITY_DESKTOP_BOTTOM,
@@ -30,13 +31,18 @@ type Props = {
     abilities: AbilityState
     battle: BattleState
     onCast: (id: AbilityId) => void
-    onAction: (name: 'strike' | 'guard' | 'dodge' | 'flee' | 'lock') => void
+    onAction: (name: 'strike' | 'attack' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock', spell?: string) => void
+    onTrain?: (key: string) => void
     onDismissVictory: () => void
     showLock?: boolean
 }
 
+const SPELL_IDS: AidynSpellId[] = ['fireball', 'lightning', 'air-shield', 'weakness', 'haste', 'sense-aura', 'heal']
+
 export default function BattleOverlay(props: Props): JSX.Element {
-    const battleOn = props.battle.mode === 'locked' || props.battle.mode === 'flurry' || props.battle.mode === 'victory' || props.battle.mode === 'defeat'
+    const battleOn = props.battle.mode === 'player-turn' || props.battle.mode === 'enemy-turn' || props.battle.mode === 'victory' || props.battle.mode === 'defeat' || props.battle.mode === 'locked' || props.battle.mode === 'flurry'
+    const aidyn = props.battle.aidyn
+    const playerTurn = props.battle.mode === 'player-turn' || props.battle.mode === 'locked'
     const showHearts = battleOn || props.battle.playerHp < props.battle.playerMaxHp
     const showStamina = props.abilities.stamina < 99.5 || props.battle.stamina < 99.5
     const stamina = Math.min(props.abilities.stamina, props.battle.stamina)
@@ -63,8 +69,10 @@ export default function BattleOverlay(props: Props): JSX.Element {
             data-battle-overlay
             data-battle-mode={props.battle.mode}
             data-battle-target={props.battle.targetId || ''}
-            $shake={props.battle.shake > 0}
-            $flash={props.battle.flash > 0}
+            data-aidyn-ring-radius={aidyn == null ? '' : String(aidyn.ringRadius)}
+            data-aidyn-close-combat={aidyn != null && aidyn.closeCombat ? 'true' : 'false'}
+            $shake={false}
+            $flash={false}
         >
             <FleeBtn
                 type="button"
@@ -92,19 +100,23 @@ export default function BattleOverlay(props: Props): JSX.Element {
             {props.battle.telegraph && <Telegraph data-battle-telegraph="true" aria-hidden="true" />}
             {!props.battle.telegraph && <span data-battle-telegraph="false" hidden />}
             {showHearts && <Hearts data-battle-hearts aria-hidden="true">{heartsRow(props.battle.playerHp, props.battle.playerMaxHp)}</Hearts>}
+            {aidyn != null && <HpStrip>
+                <HpSeg data-aidyn-hp-end={aidyn.player.endurance}>END {aidyn.player.endurance}</HpSeg>
+                <HpSeg data-aidyn-hp-sta={aidyn.player.stamina}>STA {aidyn.player.stamina}</HpSeg>
+                <HpSeg data-aidyn-hp-lvl={aidyn.player.bonusHp}>LVL {aidyn.player.bonusHp}</HpSeg>
+            </HpStrip>}
+            {aidyn != null && <TurnOrder data-aidyn-turn-order>{aidyn.order.join(' → ')}</TurnOrder>}
+            {aidyn != null && <Radar data-aidyn-radar aria-hidden="true">
+                <RadarDot $ally $x={50} $y={50} />
+                {aidyn.foes.map(foe => (
+                    <RadarDot key={foe.id} $x={50 + (foe.x - aidyn.player.x) * 6} $y={50 + (foe.z - aidyn.player.z) * 6} />
+                ))}
+            </Radar>}
+            {aidyn != null && aidyn.badges.length > 0 && <Badges data-aidyn-tactical-badges>{aidyn.badges.join(' · ')}</Badges>}
             {props.battle.pops.map(pop => (
                 <DamagePop key={pop.id} data-damage-pop $kind={pop.kind}>{pop.text}</DamagePop>
             ))}
-            {(props.battle.mode === 'locked' || props.battle.mode === 'flurry') && <ActionArc $touch={props.touch}>
-                <SideBtn
-                    type="button"
-                    data-control="battle-dodge"
-                    data-battle-action="dodge"
-                    $touch={props.touch}
-                    $slot="dodge"
-                    onPointerDown={stop}
-                    onClick={() => props.onAction('dodge')}
-                >Dodge</SideBtn>
+            {playerTurn && <ActionArc $touch={props.touch}>
                 <SideBtn
                     type="button"
                     data-control="battle-guard"
@@ -112,18 +124,47 @@ export default function BattleOverlay(props: Props): JSX.Element {
                     $touch={props.touch}
                     $slot="guard"
                     onPointerDown={stop}
-                    onPointerUp={() => undefined}
                     onClick={() => props.onAction('guard')}
                 >Guard</SideBtn>
+                <SideBtn
+                    type="button"
+                    data-control="battle-item"
+                    data-battle-action="item"
+                    $touch={props.touch}
+                    $slot="dodge"
+                    onPointerDown={stop}
+                    onClick={() => props.onAction('item')}
+                >Item</SideBtn>
                 <StrikeBtn
                     type="button"
-                    data-control="battle-strike"
-                    data-battle-action="strike"
+                    data-control="battle-attack"
+                    data-battle-action="attack"
                     $touch={props.touch}
                     onPointerDown={stop}
-                    onClick={() => props.onAction('strike')}
-                >Strike</StrikeBtn>
+                    onClick={() => props.onAction('attack')}
+                >Attack</StrikeBtn>
+                <FleeBtn
+                    type="button"
+                    data-control="battle-flee-action"
+                    data-battle-action="flee"
+                    onPointerDown={stop}
+                    onClick={() => props.onAction('flee')}
+                >Flee</FleeBtn>
             </ActionArc>}
+            {playerTurn && <SpellMenu>
+                {SPELL_IDS.map(id => (
+                    <SpellBtn
+                        key={id}
+                        type="button"
+                        data-control={'spell-' + id}
+                        data-battle-action="spell"
+                        data-aidyn-spell={id}
+                        disabled={aidyn != null && aidyn.player.stamina < AIDYN_SPELLS[id].staminaCost}
+                        onPointerDown={stop}
+                        onClick={() => props.onAction('spell', id)}
+                    >{AIDYN_SPELLS[id].name}</SpellBtn>
+                ))}
+            </SpellMenu>}
             {props.battle.mode === 'victory' && props.battle.victory != null && <VictoryCard
                 data-victory-card
                 data-game-ui
@@ -133,6 +174,12 @@ export default function BattleOverlay(props: Props): JSX.Element {
                 <VictoryTitle>Victory!</VictoryTitle>
                 <VictoryLine>{props.battle.victory.name}</VictoryLine>
                 <VictoryLine>{'+' + props.battle.victory.gems + ' Gems'}</VictoryLine>
+                {props.battle.victory.xp != null && <VictoryLine>{'+' + props.battle.victory.xp + ' XP'}</VictoryLine>}
+                <TrainRow data-aidyn-xp-train>
+                    {['STR', 'DEX', 'END', 'STA', 'INT', 'WIL'].map(key => (
+                        <SpellBtn key={key} type="button" data-control={'train-' + key} onPointerDown={stop} onClick={(event) => { event.stopPropagation(); props.onTrain && props.onTrain(key) }}>{key}</SpellBtn>
+                    ))}
+                </TrainRow>
             </VictoryCard>}
         </BattleRoot>}
         {showStamina && <StaminaRing data-stamina-ring $touch={props.touch} aria-hidden="true">
@@ -431,7 +478,7 @@ const Telegraph = styled.div`
 
 const Hearts = styled.div`
     position: absolute;
-    top: 90px;
+    top: 148px;
     left: 12px;
     color: #fc8181;
     font-size: 14px;
@@ -533,6 +580,101 @@ const StaminaRing = styled.div<{ $touch: boolean }>`
     pointer-events: none;
     ${p => p.$touch ? 'left: 204px; bottom: 160px;' : 'left: 152px; bottom: 66px;'}
     svg { width: 100%; height: 100%; display: block; }
+`
+
+const HpStrip = styled.div`
+    position: absolute;
+    top: 168px;
+    left: 12px;
+    display: flex;
+    gap: 4px;
+    pointer-events: none;
+`
+
+const HpSeg = styled.span`
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(18, 22, 26, 0.55);
+    color: #f7f1e4;
+    font-size: 10px;
+    font-weight: 800;
+`
+
+const TurnOrder = styled.div`
+    position: absolute;
+    top: 188px;
+    left: 12px;
+    max-width: 180px;
+    color: #f7f1e4;
+    font-size: 10px;
+    font-weight: 700;
+    pointer-events: none;
+`
+
+const Radar = styled.div`
+    position: absolute;
+    left: 12px;
+    bottom: 210px;
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    background: rgba(18, 22, 26, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    pointer-events: none;
+`
+
+const RadarDot = styled.span<{ $ally?: boolean, $x: number, $y: number }>`
+    position: absolute;
+    left: ${p => Math.max(8, Math.min(64, p.$x))}%;
+    top: ${p => Math.max(8, Math.min(64, p.$y))}%;
+    width: 8px;
+    height: 8px;
+    margin: -4px 0 0 -4px;
+    border-radius: 50%;
+    background: ${p => p.$ally ? '#48bb78' : '#fc8181'};
+`
+
+const Badges = styled.div`
+    position: absolute;
+    top: 206px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #f6e05e;
+    font-size: 11px;
+    font-weight: 800;
+    pointer-events: none;
+`
+
+const SpellMenu = styled.div`
+    position: absolute;
+    left: 12px;
+    bottom: 292px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-width: 220px;
+    pointer-events: none;
+`
+
+const SpellBtn = styled.button`
+    pointer-events: auto;
+    min-height: 28px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(18, 22, 26, 0.62);
+    color: #f7f1e4;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    &:disabled { opacity: 0.4; }
+`
+
+const TrainRow = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 8px;
 `
 
 const LockChip = styled.button<{ $touch: boolean }>`

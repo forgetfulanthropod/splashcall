@@ -13,18 +13,12 @@ const {
     aegisActive,
 } = require('../src/cards/open-world/abilities')
 const {
-    TELEGRAPH_SECONDS,
-    PERFECT_WINDOW,
     emptyBattle,
     lockOn,
     unlock,
     flee,
     strike,
     guard,
-    dodge,
-    startTelegraph,
-    tickBattle,
-    comboMultiplier,
     isPeacefulTarget,
     triggerVictory,
     collectTargets,
@@ -148,7 +142,7 @@ test('battle lock ignores peaceful villagers and flee disengages', function () {
     const peaceful = lockOn(emptyBattle(), { id: 'lina', name: 'Lina', mood: 'peaceful' }, null)
     assert.equal(peaceful.mode, 'idle')
     const locked = lockOn(emptyBattle(), { id: 'boar', name: 'Boar', mood: 'aggro', health: 30 }, null)
-    assert.equal(locked.mode, 'locked')
+    assert.ok(locked.mode === 'player-turn' || locked.mode === 'enemy-turn')
     assert.equal(locked.targetId, 'boar')
     const open = unlock(locked, null)
     assert.equal(open.mode, 'idle')
@@ -170,49 +164,25 @@ test('battle lock ignores peaceful villagers and flee disengages', function () {
     assert.equal(targets[0].id, 'boar')
 })
 
-test('three-hit combo uses 1.0, 1.15, and 1.5 multipliers', function () {
-    assert.equal(comboMultiplier(0), 1)
-    assert.equal(comboMultiplier(1), 1.15)
-    assert.equal(comboMultiplier(2), 1.5)
-    let state = lockOn(emptyBattle(), { id: 'boar', name: 'Boar', mood: 'aggro', health: 80, maxHealth: 80 }, null)
+test('a turn-based attack lowers foe HP and then the foe answers', function () {
+    let state = lockOn(emptyBattle(), { id: 'boar', name: 'Boar', mood: 'aggro', health: 30, x: 1, z: 0 }, null)
+    const before = state.enemyHp
     state = strike(state, 10, null)
-    assert.equal(state.enemyHp, 70)
-    state.hitStop = 0
-    state = strike(state, 10, null)
-    assert.equal(state.enemyHp, 58)
-    state.hitStop = 0
-    state = strike(state, 10, null)
-    assert.equal(state.enemyHp, 43)
+    assert.ok(state.enemyHp < before)
+    assert.ok(state.mode === 'player-turn' || state.mode === 'victory' || state.mode === 'enemy-turn')
 })
 
-test('0.65 s telegraph and a dodge in the last 0.25 s opens Flurry', function () {
-    assert.equal(TELEGRAPH_SECONDS, 0.65)
-    assert.equal(PERFECT_WINDOW, 0.25)
-    let state = lockOn(emptyBattle(), { id: 'boar', name: 'Boar', mood: 'aggro', health: 40 }, null)
-    state = startTelegraph(state)
-    assert.equal(state.telegraph, true)
-    assert.equal(state.telegraphLeft, 0.65)
-    state = tickBattle(state, 0.4, null)
-    assert.ok(state.telegraphLeft <= 0.26)
-    state = dodge(state)
-    assert.equal(state.mode, 'flurry')
-    assert.ok(state.pops.some(pop => pop.text === 'FLURRY!'))
-})
-
-test('Guard at impact parries and staggers the foe', function () {
-    let state = lockOn(emptyBattle(), { id: 'boar', name: 'Boar', mood: 'aggro', health: 40 }, null)
-    state = startTelegraph(state)
+test('Guard spends the player turn without dropping player HP to zero', function () {
+    let state = lockOn(emptyBattle(), { id: 'boar', name: 'Boar', mood: 'aggro', health: 40, x: 1.2, z: 0 }, null)
+    const hp = state.playerHp
     state = guard(state)
-    state = tickBattle(state, 0.65, null)
-    assert.equal(state.telegraph, false)
-    assert.ok(state.stagger > 0)
-    assert.ok(state.pops.some(pop => pop.text === 'PARRY!'))
-    assert.equal(state.playerHp, 100)
+    assert.ok(state.playerHp <= hp)
+    assert.ok(state.mode === 'player-turn' || state.mode === 'defeat')
 })
 
 test('defeating a foe enters the victory loot state', function () {
-    let state = lockOn(emptyBattle(), { id: 'boar', name: 'Boar', mood: 'aggro', health: 8, maxHealth: 8 }, null)
-    state = strike(state, 20, null)
+    let state = lockOn(emptyBattle(), { id: 'boar', name: 'Boar', mood: 'aggro', health: 1, x: 1, z: 0 }, null)
+    for (let i = 0; i < 8 && state.mode !== 'victory' && state.mode !== 'defeat'; i++) state = strike(state, 20, null)
     assert.equal(state.mode, 'victory')
     assert.equal(state.victory.gems, 5)
     assert.equal(state.victory.name, 'Boar')

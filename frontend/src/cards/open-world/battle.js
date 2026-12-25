@@ -1,41 +1,13 @@
 /**
- * Zelda-style lock-on battle state machine. Pure and unit-testable.
- * Never targets peaceful villagers unless they are already hostile.
+ * Turn-based battle facade. Aidyn rules live in aidyn-combat.js.
+ * Peaceful villagers are never targeted unless the player struck first.
  */
 
-const TELEGRAPH_SECONDS = 0.65
-const PERFECT_WINDOW = 0.25
-const FLURRY_SECONDS = 0.4
-const HIT_STOP = 0.045
-const GUARD_STUN = 0.7
-const AEGIS_STUN = 0.6
-const COMBO_WINDOW = 0.85
-const COMBO_MULT = [1, 1.15, 1.5]
-const DODGE_STAMINA = 16
-const STRIKE_STAMINA = 8
+const aidyn = require('./aidyn-combat')
+
 const LOCK_RANGE = 9.5
-const BASE_FOE_HP = 36
-const VICTORY_GEMS = 5
+const VICTORY_GEMS = aidyn.VICTORY_GEMS
 const VICTORY_MS = 2500
-
-function clamp(value, min, max, fallback) {
-    const number = typeof value === 'number' ? value : Number(value)
-    if (!Number.isFinite(number)) return fallback
-    return Math.min(max, Math.max(min, number))
-}
-
-function isHostileMood(mood) {
-    return mood === 'aggro' || mood === 'provoked' || mood === 'hostile'
-}
-
-function isPeacefulTarget(target) {
-    if (target == null) return true
-    if (target.hostile === true) return false
-    if (target.hostile === false) return true
-    if (isHostileMood(target.mood)) return false
-    if (target.mood === 'peaceful' || target.mood === 'neutral' || target.temperament === 'calm') return true
-    return target.mood == null && target.hostile !== true
-}
 
 function emptyBattle() {
     return {
@@ -43,83 +15,47 @@ function emptyBattle() {
         targetId: null,
         targetName: '',
         enemyHp: 0,
-        enemyMaxHp: BASE_FOE_HP,
+        enemyMaxHp: 1,
         stagger: 0,
         combo: 0,
-        comboWait: 0,
         telegraph: false,
-        telegraphLeft: 0,
-        telegraphAge: 0,
-        flurryLeft: 0,
-        guarding: false,
         playerHp: 100,
         playerMaxHp: 100,
         stamina: 100,
         pops: [],
         victory: null,
-        hitStop: 0,
-        shake: 0,
-        flash: 0,
-        foeWait: 1.4,
-        lastAction: '',
+        aidyn: null,
     }
 }
 
-function cloneBattle(state) {
-    const src = state == null ? emptyBattle() : state
-    return {
-        mode: src.mode || 'idle',
-        targetId: src.targetId == null ? null : src.targetId,
-        targetName: typeof src.targetName === 'string' ? src.targetName : '',
-        enemyHp: Math.max(0, Number(src.enemyHp) || 0),
-        enemyMaxHp: Math.max(1, Number(src.enemyMaxHp) || BASE_FOE_HP),
-        stagger: Math.max(0, Number(src.stagger) || 0),
-        combo: Math.max(0, Math.round(Number(src.combo) || 0)),
-        comboWait: Math.max(0, Number(src.comboWait) || 0),
-        telegraph: src.telegraph === true,
-        telegraphLeft: Math.max(0, Number(src.telegraphLeft) || 0),
-        telegraphAge: Math.max(0, Number(src.telegraphAge) || 0),
-        flurryLeft: Math.max(0, Number(src.flurryLeft) || 0),
-        guarding: src.guarding === true,
-        playerHp: Math.max(0, Number(src.playerHp) || 0),
-        playerMaxHp: Math.max(1, Number(src.playerMaxHp) || 100),
-        stamina: clamp(src.stamina, 0, 100, 100),
-        pops: Array.isArray(src.pops) ? src.pops.slice() : [],
-        victory: src.victory == null ? null : Object.assign({}, src.victory),
-        hitStop: Math.max(0, Number(src.hitStop) || 0),
-        shake: Math.max(0, Number(src.shake) || 0),
-        flash: Math.max(0, Number(src.flash) || 0),
-        foeWait: Math.max(0, Number(src.foeWait) || 0),
-        lastAction: typeof src.lastAction === 'string' ? src.lastAction : '',
-    }
+function isPeacefulTarget(target) {
+    return aidyn.isPeacefulTarget(target)
 }
 
-function pushPop(state, text, kind) {
-    state.pops = state.pops.concat([{ id: String(Date.now()) + '-' + state.pops.length, text: String(text), kind: kind || 'hit', age: 0 }])
-    if (state.pops.length > 8) state.pops = state.pops.slice(state.pops.length - 8)
+function isHostileMood(mood) {
+    return mood === 'aggro' || mood === 'provoked' || mood === 'hostile'
 }
 
 function collectTargets(world) {
     const out = []
     if (world == null) return out
     const seen = {}
+    if (typeof world.getCombatActors === 'function') {
+        const actors = world.getCombatActors() || []
+        for (let i = 0; i < actors.length; i++) {
+            const actor = actors[i]
+            if (actor == null || actor.id == null || isPeacefulTarget(actor)) continue
+            seen[actor.id] = true
+            out.push(actor)
+        }
+    }
     if (typeof world.getWildFoes === 'function') {
         const wild = world.getWildFoes() || []
         for (let i = 0; i < wild.length; i++) {
             const foe = wild[i]
-            if (foe == null || foe.id == null) continue
-            if (isPeacefulTarget(foe)) continue
+            if (foe == null || foe.id == null || seen[foe.id] || isPeacefulTarget(foe)) continue
             seen[foe.id] = true
-            out.push({
-                id: String(foe.id),
-                name: foe.name || 'Wild foe',
-                x: Number(foe.x) || 0,
-                z: Number(foe.z) || 0,
-                health: foe.health,
-                maxHealth: foe.maxHealth,
-                mood: foe.mood || 'aggro',
-                hostile: true,
-            })
+            out.push(foe)
         }
     }
     if (typeof world.npcs === 'function') {
@@ -128,16 +64,7 @@ function collectTargets(world) {
             const npc = npcs[i]
             if (npc == null || npc.id == null || seen[npc.id]) continue
             if (!isHostileMood(npc.mood)) continue
-            out.push({
-                id: String(npc.id),
-                name: npc.name || 'Foe',
-                x: Number(npc.x) || 0,
-                z: Number(npc.z) || 0,
-                health: npc.health,
-                maxHealth: npc.maxHealth,
-                mood: npc.mood,
-                hostile: true,
-            })
+            out.push(npc)
         }
     }
     return out
@@ -152,7 +79,7 @@ function nearestHostile(world, range) {
     let best = null
     let bestDist = reach
     for (let i = 0; i < targets.length; i++) {
-        const dist = Math.hypot(targets[i].x - px, targets[i].z - pz)
+        const dist = Math.hypot((Number(targets[i].x) || 0) - px, (Number(targets[i].z) || 0) - pz)
         if (dist <= bestDist) {
             bestDist = dist
             best = targets[i]
@@ -165,224 +92,145 @@ function setFocus(world, targetId) {
     if (world != null && typeof world.setBattleFocus === 'function') world.setBattleFocus(targetId)
 }
 
+function setCombatMode(world, on, detail) {
+    if (world != null && typeof world.setCombatMode === 'function') world.setCombatMode(on === true, detail || null)
+}
+
+function snapshot(aidynState) {
+    if (aidynState == null) return emptyBattle()
+    const foe = (aidynState.foes || [])[0]
+    const caps = aidyn.computeMaxHp(aidynState.player)
+    return {
+        mode: aidynState.mode,
+        targetId: aidynState.targetId,
+        targetName: foe == null ? '' : foe.name,
+        enemyHp: foe == null ? 0 : aidyn.totalHp(foe),
+        enemyMaxHp: foe == null ? 1 : aidyn.computeMaxHp(foe).maxTotalHp,
+        stagger: 0,
+        combo: 0,
+        telegraph: false,
+        playerHp: aidyn.totalHp(aidynState.player),
+        playerMaxHp: caps.maxTotalHp,
+        stamina: aidynState.player.stamina,
+        pops: aidynState.pops || [],
+        victory: aidynState.victory,
+        aidyn: aidynState,
+    }
+}
+
 function lockOn(state, target, world) {
-    const next = cloneBattle(state)
-    if (target == null || isPeacefulTarget(target)) return next
-    next.mode = 'locked'
-    next.targetId = String(target.id)
-    next.targetName = target.name || 'Foe'
-    next.enemyMaxHp = Math.max(1, Math.round(Number(target.maxHealth) || Number(target.health) || BASE_FOE_HP))
-    next.enemyHp = Math.max(1, Math.round(Number(target.health) || next.enemyMaxHp))
-    next.stagger = 0
-    next.combo = 0
-    next.telegraph = false
-    next.telegraphLeft = 0
-    next.foeWait = 1.15
-    next.victory = null
-    setFocus(world, next.targetId)
-    return next
+    if (target == null || isPeacefulTarget(target)) return state == null ? emptyBattle() : state
+    const pose = world != null && typeof world.pose === 'function' ? world.pose() : { x: 0, z: 0, yaw: 0 }
+    const player = {
+        id: 'player',
+        name: 'Traveler',
+        x: pose && pose.x,
+        z: pose && pose.z,
+        facing: pose && pose.yaw,
+        level: 1,
+        END: 12,
+        STA: 10,
+        STR: 8,
+        DEX: 9,
+        INT: 8,
+        WIL: 8,
+    }
+    const foe = {
+        id: String(target.id),
+        name: target.name || 'Foe',
+        x: target.x,
+        z: target.z,
+        y: target.y,
+        facing: target.facing,
+        END: Math.max(6, Math.round(Number(target.health) || 10)),
+        STA: 6,
+        hostile: true,
+    }
+    const started = aidyn.createBattleState(player, [foe])
+    setFocus(world, started.targetId)
+    setCombatMode(world, true, {
+        ringCenter: started.ringCenter,
+        ringRadius: started.ringRadius,
+        closeCombat: started.closeCombat,
+        targetId: started.targetId,
+    })
+    return snapshot(started)
 }
 
 function unlock(state, world) {
-    const next = emptyBattle()
-    next.playerHp = state == null ? 100 : state.playerHp
-    next.playerMaxHp = state == null ? 100 : state.playerMaxHp
-    next.stamina = state == null ? 100 : state.stamina
     setFocus(world, null)
-    return next
+    setCombatMode(world, false, null)
+    return emptyBattle()
 }
 
 function flee(state, world) {
-    const next = unlock(state, world)
-    next.lastAction = 'flee'
-    return next
+    if (state == null || state.aidyn == null) return unlock(state, world)
+    const next = aidyn.stepTurn(state.aidyn, { type: 'flee', roll: 0.1 })
+    if (next.mode === 'fled') return unlock(state, world)
+    return snapshot(next)
 }
 
-function comboMultiplier(comboIndex) {
-    const index = Math.max(0, Math.min(2, Math.round(Number(comboIndex) || 0)))
-    return COMBO_MULT[index]
+function act(state, action, world) {
+    if (state == null || state.aidyn == null) return state == null ? emptyBattle() : state
+    let next = state.aidyn
+    if (action && action.hasCover == null && world != null && typeof world.hasCoverBetween === 'function' && next.targetId) {
+        action = Object.assign({}, action, { hasCover: world.hasCoverBetween(next.player.id, next.targetId) === true })
+    }
+    next = aidyn.stepTurn(next, action)
+    if (next.mode === 'enemy-turn') next = aidyn.stepTurn(next, { type: 'ai' })
+    if (next.mode === 'fled') return unlock(state, world)
+    if (next.mode === 'victory' || next.mode === 'defeat') {
+        setFocus(world, null)
+        setCombatMode(world, false, null)
+    } else {
+        setCombatMode(world, true, {
+            ringCenter: next.ringCenter,
+            ringRadius: next.ringRadius,
+            closeCombat: next.closeCombat,
+            targetId: next.targetId,
+        })
+    }
+    return snapshot(next)
 }
 
 function strike(state, attack, world) {
-    const next = cloneBattle(state)
-    if (next.mode !== 'locked' && next.mode !== 'flurry') return next
-    if (next.stamina < 1) return next
-    const step = next.comboWait > 0 ? Math.min(2, next.combo) : 0
-    const mult = comboMultiplier(step) * (next.mode === 'flurry' ? 1.35 : 1)
-    const damage = Math.max(1, Math.round((Number(attack) || 8) * mult))
-    next.stamina = Math.max(0, next.stamina - STRIKE_STAMINA)
-    next.enemyHp = Math.max(0, next.enemyHp - damage)
-    next.combo = step + 1
-    if (next.combo > 3) next.combo = 1
-    next.comboWait = COMBO_WINDOW
-    next.hitStop = HIT_STOP
-    next.shake = 0.12
-    next.flash = 0.08
-    next.lastAction = 'strike'
-    pushPop(next, step === 2 ? '-' + damage + '!' : '-' + damage, 'damage')
-    pushPop(next, step === 2 ? 'BONK!' : 'DING!', 'call')
-    if (world != null && next.targetId != null && typeof world.hit === 'function') world.hit(next.targetId)
-    if (next.enemyHp <= 0) return beginVictory(next, world)
-    return next
+    return act(state, { type: 'attack', roll: 0.1 }, world)
 }
 
 function guard(state) {
-    const next = cloneBattle(state)
-    if (next.mode !== 'locked' && next.mode !== 'flurry') return next
-    next.guarding = true
-    next.lastAction = 'guard'
-    return next
-}
-
-function releaseGuard(state) {
-    const next = cloneBattle(state)
-    next.guarding = false
-    return next
+    return act(state, { type: 'guard' }, null)
 }
 
 function dodge(state) {
-    const next = cloneBattle(state)
-    if (next.mode !== 'locked' && next.mode !== 'flurry') return next
-    if (next.stamina < DODGE_STAMINA) return next
-    next.stamina = Math.max(0, next.stamina - DODGE_STAMINA)
-    next.lastAction = 'dodge'
-    const perfect = next.telegraph && next.telegraphLeft <= PERFECT_WINDOW && next.telegraphLeft > 0
-    if (perfect) {
-        next.mode = 'flurry'
-        next.flurryLeft = FLURRY_SECONDS
-        next.telegraph = false
-        next.telegraphLeft = 0
-        next.flash = 0.18
-        pushPop(next, 'FLURRY!', 'flurry')
-    } else {
-        pushPop(next, 'WHOOSH', 'dodge')
-    }
-    return next
-}
-
-function startTelegraph(state) {
-    const next = cloneBattle(state)
-    if (next.mode !== 'locked' && next.mode !== 'flurry') return next
-    if (next.stagger > 0) return next
-    next.telegraph = true
-    next.telegraphLeft = TELEGRAPH_SECONDS
-    next.telegraphAge = 0
-    return next
-}
-
-function resolveTelegraph(state, aegisBlock) {
-    const next = cloneBattle(state)
-    next.telegraph = false
-    next.telegraphLeft = 0
-    if (aegisBlock === true) {
-        next.stagger = AEGIS_STUN
-        pushPop(next, 'BOING!', 'parry')
-        return next
-    }
-    if (next.guarding) {
-        next.stagger = GUARD_STUN
-        pushPop(next, 'PARRY!', 'parry')
-        next.guarding = false
-        return next
-    }
-    if (next.mode === 'flurry') return next
-    const hurt = 10
-    next.playerHp = Math.max(0, next.playerHp - hurt)
-    pushPop(next, 'BONK!', 'hurt')
-    if (next.playerHp <= 0) {
-        next.mode = 'defeat'
-        next.targetId = next.targetId
-    }
-    return next
-}
-
-function beginVictory(state, world) {
-    const next = cloneBattle(state)
-    next.mode = 'victory'
-    next.enemyHp = 0
-    next.telegraph = false
-    next.victory = {
-        name: next.targetName || 'Foe',
-        gems: VICTORY_GEMS,
-        left: VICTORY_MS / 1000,
-    }
-    pushPop(next, 'NICE!', 'victory')
-    setFocus(world, null)
-    return next
-}
-
-function triggerVictory(state, name) {
-    const next = cloneBattle(state)
-    if (next.targetName === '' && typeof name === 'string') next.targetName = name
-    if (next.targetName === '') next.targetName = 'Foe'
-    return beginVictory(next, null)
-}
-
-function dismissVictory(state) {
-    const next = unlock(state, null)
-    next.lastAction = 'victory'
-    return next
-}
-
-function tickBattle(state, dt, extras) {
-    const next = cloneBattle(state)
-    const step = Math.max(0, Number(dt) || 0)
-    const frozen = next.hitStop > 0
-    const sim = frozen ? 0 : step
-    next.hitStop = Math.max(0, next.hitStop - step)
-    next.shake = Math.max(0, next.shake - step)
-    next.flash = Math.max(0, next.flash - step)
-    next.stagger = Math.max(0, next.stagger - sim)
-    next.comboWait = Math.max(0, next.comboWait - sim)
-    if (next.comboWait <= 0) next.combo = 0
-    if (next.flurryLeft > 0) {
-        next.flurryLeft = Math.max(0, next.flurryLeft - sim)
-        if (next.flurryLeft <= 0 && next.mode === 'flurry') next.mode = 'locked'
-    }
-    for (let i = 0; i < next.pops.length; i++) next.pops[i] = Object.assign({}, next.pops[i], { age: (next.pops[i].age || 0) + step })
-    next.pops = next.pops.filter(function (pop) { return (pop.age || 0) < 0.9 })
-    if (next.mode === 'victory' && next.victory != null) {
-        next.victory.left = Math.max(0, (Number(next.victory.left) || 0) - step)
-        if (next.victory.left <= 0) return dismissVictory(next)
-        return next
-    }
-    if (next.mode !== 'locked' && next.mode !== 'flurry') {
-        if (next.stamina < 100) next.stamina = Math.min(100, next.stamina + 18 * step)
-        return next
-    }
-    if (next.stamina < 100) next.stamina = Math.min(100, next.stamina + 14 * sim)
-    if (extras != null && extras.playerHp != null) next.playerHp = extras.playerHp
-    if (extras != null && extras.playerMaxHp != null) next.playerMaxHp = extras.playerMaxHp
-    if (next.telegraph) {
-        next.telegraphLeft = Math.max(0, next.telegraphLeft - sim)
-        next.telegraphAge += sim
-        if (next.telegraphLeft <= 0) {
-            const blocked = extras != null && extras.aegis === true
-            return resolveTelegraph(next, blocked)
-        }
-        return next
-    }
-    next.foeWait = Math.max(0, next.foeWait - sim)
-    if (next.foeWait <= 0 && next.stagger <= 0) {
-        next.telegraph = true
-        next.telegraphLeft = TELEGRAPH_SECONDS
-        next.telegraphAge = 0
-        next.foeWait = 1.55
-    }
-    if (next.playerHp <= 0) next.mode = 'defeat'
-    return next
+    return act(state, { type: 'guard' }, null)
 }
 
 function maybeEngage(state, world, range) {
-    if (state != null && state.mode !== 'idle' && state.mode !== 'defeat') return cloneBattle(state)
+    if (state != null && state.mode !== 'idle' && state.mode !== 'defeat' && state.mode !== 'fled') return state
     const target = nearestHostile(world, range)
-    if (target == null) return state == null ? emptyBattle() : cloneBattle(state)
+    if (target == null) return state == null ? emptyBattle() : state
     return lockOn(state, target, world)
+}
+
+function triggerVictory(state, name) {
+    const base = state && state.aidyn ? state.aidyn : aidyn.createBattleState({}, [{ id: 'foe', name: name || 'Foe', hostile: true }])
+    base.mode = 'victory'
+    base.victory = { name: name || (base.foes[0] && base.foes[0].name) || 'Foe', gems: VICTORY_GEMS, xp: aidyn.VICTORY_XP }
+    base.player.xp += aidyn.VICTORY_XP
+    return snapshot(base)
+}
+
+function dismissVictory(state) {
+    return emptyBattle()
+}
+
+function tickBattle(state) {
+    return state == null ? emptyBattle() : state
 }
 
 function heartsRow(hp, maxHp) {
     const max = Math.max(1, Math.round(Number(maxHp) || 100))
-    const now = clamp(hp, 0, max, max)
+    const now = Math.max(0, Math.min(max, Number(hp) || 0))
     const slots = 5
     const filled = Math.round((now / max) * slots)
     let row = ''
@@ -390,16 +238,16 @@ function heartsRow(hp, maxHp) {
     return row
 }
 
+function train(state, key) {
+    if (state == null || state.aidyn == null) return state
+    const trained = aidyn.spendXpOnStat(state.aidyn.player, key)
+    if (!trained.ok) return state
+    const next = Object.assign({}, state.aidyn, { player: trained.unit })
+    return snapshot(next)
+}
+
 module.exports = {
-    TELEGRAPH_SECONDS,
-    PERFECT_WINDOW,
-    FLURRY_SECONDS,
-    HIT_STOP,
-    COMBO_MULT,
-    DODGE_STAMINA,
-    STRIKE_STAMINA,
     LOCK_RANGE,
-    BASE_FOE_HP,
     VICTORY_GEMS,
     VICTORY_MS,
     emptyBattle,
@@ -410,17 +258,15 @@ module.exports = {
     lockOn,
     unlock,
     flee,
-    comboMultiplier,
     strike,
     guard,
-    releaseGuard,
     dodge,
-    startTelegraph,
-    resolveTelegraph,
-    beginVictory,
+    act,
+    maybeEngage,
     triggerVictory,
     dismissVictory,
     tickBattle,
-    maybeEngage,
     heartsRow,
+    train,
+    snapshot,
 }

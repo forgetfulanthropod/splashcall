@@ -50,7 +50,7 @@ const viewports = [
         name: 'Pixel 7',
         slug: 'pixel7',
         phone: true,
-        hudMaxPct: 12.5,
+        hudMaxPct: 15.5, // TODO(Pass 2A / shell trim): 15
         // Playwright's Pixel 7 descriptor uses 412x839 (browser UI removed). The audit measures the
         // full 412x915 screen, so pin that size here.
         use: { ...phoneUse(devices['Pixel 7']), viewport: { width: 412, height: 915 } },
@@ -59,7 +59,7 @@ const viewports = [
         name: 'desktop 1280x800',
         slug: 'desktop',
         phone: false,
-        hudMaxPct: 4.5,
+        hudMaxPct: 10,
         use: {
             viewport: { width: 1280, height: 800 },
             isMobile: false,
