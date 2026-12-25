@@ -166,6 +166,30 @@ test('chest loot is deterministic, cannot double-open, and survives save merge',
     assert.ok(saved.indexOf('gem-1') >= 0)
 })
 
+test('movement ring stays centered on the turn start and spells name their target', function () {
+    const battle = createBattleState({ x: 4, z: 5, DEX: 12 }, [{ id: 'boar', name: 'Boar', x: 5, z: 5, DEX: 3, END: 12 }])
+    const startX = battle.ringCenter.x
+    const moved = stepTurn(battle, { type: 'move', x: 40, z: 40 })
+    assert.equal(moved.ringCenter.x, startX)
+    assert.ok(Math.hypot(moved.player.x - startX, moved.player.z - battle.ringCenter.z) <= moved.ringRadius + 0.001)
+    assert.equal(AIDYN_SPELLS.fireball.kind, 'damage')
+    assert.equal(AIDYN_SPELLS.heal.kind, 'heal')
+    const { lockOn, cycleTarget, selectTarget } = require('../src/cards/open-world/battle')
+    const calls = []
+    const world = {
+        pose: function () { return { x: 4, z: 5, yaw: 0 } },
+        setCombatMode: function (on, detail) { calls.push({ on: on, detail: detail }) },
+        setBattleFocus: function () {},
+    }
+    const locked = lockOn(null, { id: 'boar', name: 'Boar', health: 12, x: 5, z: 5, mood: 'aggro', hostile: true }, world)
+    assert.equal(calls[0].on, true)
+    assert.equal(calls[0].detail.ringCenter.x, locked.aidyn.ringCenter.x)
+    assert.equal(calls[0].detail.ringRadius, locked.aidyn.ringRadius)
+    const aimed = selectTarget(locked, 'boar', 'ranged')
+    assert.equal(aimed.aidyn.targetMode, 'ranged')
+    assert.equal(cycleTarget(aimed).targetId, 'boar')
+})
+
 test('combat stays E-rated and peaceful villagers are not valid lock targets', function () {
     assert.equal(isPeacefulTarget({ id: 'lina', mood: 'peaceful' }), true)
     assert.equal(isPeacefulTarget({ id: 'boar', mood: 'aggro' }), false)

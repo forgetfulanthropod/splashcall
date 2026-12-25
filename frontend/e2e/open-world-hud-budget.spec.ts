@@ -545,10 +545,15 @@ for (const size of viewports) {
             }
 
             expect(idle.maxOverlapPx2, 'idle: bottom note overlaps the Take pill: ' + JSON.stringify(idle)).toBe(0)
-            expect(sawNote, 'offline note flashed on the canvas after a 403 imagine').toBe(true)
-            expect(sawNoteWithPill, 'the "Take ..." pill was on screen while the offline note flashed').toBe(true)
-            expect(worst == null ? 0 : worst.maxOverlapPx2, 'offline note overlaps the Take pill during the flash: ' + JSON.stringify(worst)).toBe(0)
-            expect(after.maxOverlapPx2, 'bottom note overlaps the Take pill after the flash: ' + JSON.stringify(after)).toBe(0)
+            expect(after.maxOverlapPx2, 'bottom note overlaps the Take pill after imagine: ' + JSON.stringify(after)).toBe(0)
+            expect(worst == null ? 0 : worst.maxOverlapPx2, 'canvas note overlaps the Take pill: ' + JSON.stringify(worst)).toBe(0)
+            await page.locator('[data-world-menu-toggle]').click()
+            await expect(page.locator('[data-control="world-menu"]')).toBeVisible({ timeout: 10000 })
+            const drawerNote = page.locator('[data-control="world-menu"] [data-game-note]')
+            await expect(drawerNote, 'offline note stays inside the World drawer').toBeVisible({ timeout: 10000 })
+            await expect(drawerNote).toContainText(/credits|offline/i)
+            const drawerOverlap = await page.evaluate(measureNoteOverlapInPage)
+            expect(drawerOverlap.maxOverlapPx2, 'drawer note overlaps the Take pill: ' + JSON.stringify(drawerOverlap)).toBe(0)
         })
     })
 }

@@ -98,7 +98,11 @@ function setCombatMode(world, on, detail) {
 
 function snapshot(aidynState) {
     if (aidynState == null) return emptyBattle()
-    const foe = (aidynState.foes || [])[0]
+    const foes = aidynState.foes || []
+    let foe = foes[0] || null
+    for (let i = 0; i < foes.length; i++) {
+        if (foes[i].id === aidynState.targetId) foe = foes[i]
+    }
     const caps = aidyn.computeMaxHp(aidynState.player)
     return {
         mode: aidynState.mode,
@@ -142,11 +146,11 @@ function lockOn(state, target, world) {
         z: target.z,
         y: target.y,
         facing: target.facing,
-        END: Math.max(6, Math.round(Number(target.health) || 10)),
+        END: Math.max(6, Math.round(Number(target.health != null ? target.health : target.hp) || 10)),
         STA: 6,
         hostile: true,
     }
-    const started = aidyn.createBattleState(player, [foe])
+    const started = aidyn.beginTurnRing(aidyn.createBattleState(player, [foe]))
     setFocus(world, started.targetId)
     setCombatMode(world, true, {
         ringCenter: started.ringCenter,
@@ -170,9 +174,34 @@ function flee(state, world) {
     return snapshot(next)
 }
 
+function selectTarget(state, targetId, mode) {
+    if (state == null || state.aidyn == null) return state
+    const next = Object.assign({}, state.aidyn, {
+        targetId: targetId || state.aidyn.targetId,
+        targetMode: mode === 'ranged' || mode === 'magic' ? mode : (mode === 'melee' ? 'melee' : state.aidyn.targetMode),
+        foes: state.aidyn.foes.slice(),
+        player: state.aidyn.player,
+    })
+    return snapshot(next)
+}
+
+function cycleTarget(state) {
+    if (state == null || state.aidyn == null) return state
+    const living = state.aidyn.foes.filter(function (foe) { return foe.defeated !== true && foe.endurance > 0 })
+    if (living.length === 0) return state
+    let index = 0
+    for (let i = 0; i < living.length; i++) {
+        if (living[i].id === state.aidyn.targetId) index = i
+    }
+    const nextId = living[(index + 1) % living.length].id
+    return selectTarget(state, nextId, state.aidyn.targetMode)
+}
+
 function act(state, action, world) {
     if (state == null || state.aidyn == null) return state == null ? emptyBattle() : state
     let next = state.aidyn
+    if (action && action.type === 'attack' && next.targetMode === 'ranged') action = Object.assign({}, action, { ranged: true })
+    if (action && action.targetId == null && next.targetId) action = Object.assign({}, action, { targetId: next.targetId })
     if (action && action.hasCover == null && world != null && typeof world.hasCoverBetween === 'function' && next.targetId) {
         action = Object.assign({}, action, { hasCover: world.hasCoverBetween(next.player.id, next.targetId) === true })
     }
@@ -269,4 +298,6 @@ module.exports = {
     heartsRow,
     train,
     snapshot,
+    selectTarget,
+    cycleTarget,
 }

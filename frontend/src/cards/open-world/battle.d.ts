@@ -10,6 +10,7 @@ export type BattleTarget = {
     y?: number
     facing?: number
     health?: number
+    hp?: number
     mood?: string
     hostile?: boolean
     struck?: boolean
@@ -55,3 +56,5 @@ export function tickBattle(state: BattleState, dt?: number, extras?: unknown): B
 export function heartsRow(hp: number, maxHp: number): string
 export function train(state: BattleState, key: string): BattleState
 export function snapshot(aidynState: AidynBattle | null): BattleState
+export function selectTarget(state: BattleState, targetId: string, mode?: string): BattleState
+export function cycleTarget(state: BattleState): BattleState

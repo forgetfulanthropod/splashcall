@@ -60,6 +60,8 @@ import {
     nearestHostile,
     train as battleTrain,
     triggerVictory,
+    selectTarget,
+    cycleTarget,
 } from './battle'
 import { chestReward } from './aidyn-combat'
 import { chestAlreadyOpen, mergeCollectedWithChests, normalizeOpenedChests } from './save-progress'
@@ -223,7 +225,7 @@ export default function OpenWorld(): JSX.Element {
     abilityRef.current = abilityState
     battleRef.current = battleState
     const castAbilityRef = useRef<(id: AbilityId) => void>(() => undefined)
-    const battleActRef = useRef<(name: 'strike' | 'attack' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock', spell?: string) => void>(() => undefined)
+    const battleActRef = useRef<(name: 'strike' | 'attack' | 'ranged' | 'melee' | 'magic-mode' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock' | 'cycle', spell?: string) => void>(() => undefined)
     const lockToggleRef = useRef<() => void>(() => undefined)
     const [savesOpen, setSavesOpen] = useState(false)
     const [saves, setSaves] = useState<WorldSave[]>([])
@@ -676,23 +678,50 @@ export default function OpenWorld(): JSX.Element {
                 return snapshotAbilities(abilityRef.current)
             },
             battle: () => battleRef.current,
-            engage: (target: string | { id: string, name?: string, health?: number, mood?: string }) => {
+            engage: (target?: string | { id?: string, name?: string, health?: number, hp?: number, mood?: string }) => {
                 const world = worldRef.current
-                let found: { id: string, name?: string, health?: number, mood?: string, x?: number, z?: number, hostile?: boolean } | null = null
-                if (typeof target === 'string') {
+                let found: { id: string, name?: string, health?: number, mood?: string, x?: number, z?: number, hostile?: boolean, struck?: boolean } | null = null
+                const raw = target == null ? null : target
+                const wanted = typeof raw === 'string' ? raw : (raw != null && typeof raw.id === 'string' ? raw.id : '')
+                if (wanted.length > 0) {
                     const list = world == null ? [] : world.npcs()
                     for (let i = 0; i < list.length; i++) {
-                        if (list[i].id === target) found = list[i]
+                        if (list[i].id === wanted) found = list[i]
                     }
-                    if (found == null) found = { id: target, name: target, mood: 'aggro', hostile: true, health: 36 }
-                } else found = target
-                const locked = lockOn(battleRef.current, found, world)
+                    const wild = world as (WorldHandle & { getWildFoes?: () => { id: string, name?: string, health?: number, x?: number, z?: number }[] }) | null
+                    if (found == null && wild != null && typeof wild.getWildFoes === 'function') {
+                        const foes = wild.getWildFoes() || []
+                        for (let i = 0; i < foes.length; i++) {
+                            if (foes[i].id === wanted) found = foes[i]
+                        }
+                    }
+                }
+                if (found == null && raw != null && typeof raw === 'object') {
+                    found = {
+                        id: typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : 'qa-foe',
+                        name: raw.name || 'Foe',
+                        health: raw.health != null ? raw.health : raw.hp,
+                        mood: 'aggro',
+                        hostile: true,
+                    }
+                }
+                if (found == null) found = { id: wanted || 'qa-foe', name: wanted || 'Wild foe', mood: 'aggro', hostile: true, health: 36, struck: true }
+                const locked = lockOn(battleRef.current, Object.assign({}, found, { mood: 'aggro', hostile: true, struck: true }), world)
                 battleRef.current = locked
                 setBattleState(locked)
+                if (locked.aidyn != null) {
+                    const hook = world as (WorldHandle & { setCombatMode?: (on: boolean, detail?: unknown) => void }) | null
+                    hook?.setCombatMode?.(true, {
+                        ringCenter: locked.aidyn.ringCenter,
+                        ringRadius: locked.aidyn.ringRadius,
+                        closeCombat: locked.aidyn.closeCombat,
+                        targetId: locked.aidyn.targetId,
+                    })
+                }
                 return locked
             },
             action: (name: string) => {
-                if (name === 'strike' || name === 'attack' || name === 'spell' || name === 'item' || name === 'guard' || name === 'dodge' || name === 'flee' || name === 'lock') {
+                if (name === 'strike' || name === 'attack' || name === 'ranged' || name === 'melee' || name === 'magic-mode' || name === 'spell' || name === 'item' || name === 'guard' || name === 'dodge' || name === 'flee' || name === 'lock' || name === 'cycle') {
                     battleActRef.current(name)
                 }
                 return battleRef.current
@@ -1633,7 +1662,22 @@ export default function OpenWorld(): JSX.Element {
         setBattleState(locked)
     }
 
-    function runBattleAction(name: 'strike' | 'attack' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock', spell?: string): void {
+    function runBattleAction(name: 'strike' | 'attack' | 'ranged' | 'melee' | 'magic-mode' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock' | 'cycle', spell?: string): void {
+        if (name === 'cycle') {
+            const next = cycleTarget(battleRef.current)
+            battleRef.current = next
+            setBattleState(next)
+            worldRef.current && (worldRef.current as WorldHandle & { setBattleFocus?: (id: string | null) => void }).setBattleFocus?.(next.targetId)
+            return
+        }
+        if (name === 'ranged' || name === 'melee' || name === 'magic-mode') {
+            const mode = name === 'ranged' ? 'ranged' : name === 'magic-mode' ? 'magic' : 'melee'
+            const next = selectTarget(battleRef.current, battleRef.current.targetId || '', mode)
+            battleRef.current = next
+            setBattleState(next)
+            worldRef.current && (worldRef.current as WorldHandle & { setBattleFocus?: (id: string | null) => void }).setBattleFocus?.(next.targetId)
+            return
+        }
         const world = worldRef.current
         if (name === 'lock') {
             toggleLock()
@@ -1652,7 +1696,8 @@ export default function OpenWorld(): JSX.Element {
             return
         }
         if (name === 'spell') {
-            const next = battleAct(battleRef.current, { type: 'spell', spell: spell || 'fireball', roll: 0.1 }, world)
+            const aimed = selectTarget(battleRef.current, battleRef.current.targetId || '', 'magic')
+            const next = battleAct(aimed, { type: 'spell', spell: spell || 'fireball', roll: 0.1 }, world)
             battleRef.current = next
             setBattleState(next)
             return

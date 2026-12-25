@@ -51,6 +51,7 @@ export type AidynBattle = {
     ringCenter: { x: number, z: number }
     ringRadius: number
     closeCombat: boolean
+    targetMode: 'melee' | 'ranged' | 'magic'
     log: string[]
     pops: { id: string, text: string }[]
     badges: string[]
@@ -108,6 +109,7 @@ export function spendXpOnStat(unit: AidynCombatant, key: string): { ok: boolean,
 export function trainCost(base: number, currentRank: number): number
 export function createBattleState(player: Partial<AidynCombatant> | null, foes: Array<Partial<AidynCombatant>>): AidynBattle
 export function stepTurn(state: AidynBattle, action: { type: string, targetId?: string, spell?: string, item?: string, ranged?: boolean, hasCover?: boolean, roll?: number, x?: number, z?: number } | null): AidynBattle
+export function beginTurnRing(state: AidynBattle): AidynBattle
 export function isPeacefulTarget(target: { hostile?: boolean, struck?: boolean, mood?: string } | null): boolean
 export function chestReward(chestId: string): { gems: number, item: string, itemName: string }
 export function totalHp(unit: AidynCombatant): number

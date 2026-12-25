@@ -31,7 +31,7 @@ type Props = {
     abilities: AbilityState
     battle: BattleState
     onCast: (id: AbilityId) => void
-    onAction: (name: 'strike' | 'attack' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock', spell?: string) => void
+    onAction: (name: 'strike' | 'attack' | 'ranged' | 'melee' | 'magic-mode' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock' | 'cycle', spell?: string) => void
     onTrain?: (key: string) => void
     onDismissVictory: () => void
     showLock?: boolean
@@ -71,16 +71,11 @@ export default function BattleOverlay(props: Props): JSX.Element {
             data-battle-target={props.battle.targetId || ''}
             data-aidyn-ring-radius={aidyn == null ? '' : String(aidyn.ringRadius)}
             data-aidyn-close-combat={aidyn != null && aidyn.closeCombat ? 'true' : 'false'}
+            data-aidyn-target-mode={aidyn == null ? 'melee' : aidyn.targetMode}
+            data-aidyn-target-id={props.battle.targetId || ''}
             $shake={false}
             $flash={false}
         >
-            <FleeBtn
-                type="button"
-                data-control="battle-flee"
-                data-battle-action="flee"
-                onPointerDown={stop}
-                onClick={() => props.onAction('flee')}
-            >Flee ↺</FleeBtn>
             <EnemyBar data-game-ui>
                 <LockChevron aria-hidden="true">▼</LockChevron>
                 <EnemyName data-battle-enemy-name>{props.battle.targetName || 'Foe'}</EnemyName>
@@ -113,6 +108,41 @@ export default function BattleOverlay(props: Props): JSX.Element {
                 ))}
             </Radar>}
             {aidyn != null && aidyn.badges.length > 0 && <Badges data-aidyn-tactical-badges>{aidyn.badges.join(' · ')}</Badges>}
+            {playerTurn && aidyn != null && <TargetBar>
+                <TargetChip
+                    type="button"
+                    data-control="target-melee"
+                    data-aidyn-target-mode="melee"
+                    onPointerDown={stop}
+                    onClick={() => props.onAction('melee')}
+                >Melee</TargetChip>
+                <TargetChip
+                    type="button"
+                    data-control="target-ranged"
+                    data-battle-action="ranged"
+                    data-aidyn-target-mode="ranged"
+                    onPointerDown={stop}
+                    onClick={() => props.onAction('ranged')}
+                >Bow</TargetChip>
+                <TargetChip
+                    type="button"
+                    data-control="target-magic"
+                    data-aidyn-target-mode="magic"
+                    onPointerDown={stop}
+                    onClick={() => props.onAction('magic-mode')}
+                >Magic</TargetChip>
+                {aidyn.targetMode === 'ranged' && <span data-aidyn-ranged-range>{Math.round(Math.hypot((aidyn.foes.find(foe => foe.id === aidyn.targetId) || aidyn.player).x - aidyn.player.x, (aidyn.foes.find(foe => foe.id === aidyn.targetId) || aidyn.player).z - aidyn.player.z))} m</span>}
+                {aidyn.targetMode === 'ranged' && aidyn.badges.indexOf('High Ground') >= 0 && <span data-aidyn-high-ground>High Ground</span>}
+                {aidyn.targetMode === 'ranged' && aidyn.badges.indexOf('Cover') >= 0 && <span data-aidyn-cover>Cover</span>}
+                <span data-aidyn-target-id={aidyn.targetId || ''}>{props.battle.targetName || 'Foe'}</span>
+                {aidyn.foes.filter(foe => !foe.defeated).length > 1 && <TargetChip
+                    type="button"
+                    data-control="target-cycle"
+                    data-aidyn-target-pick
+                    onPointerDown={stop}
+                    onClick={() => props.onAction('cycle')}
+                >Next</TargetChip>}
+            </TargetBar>}
             {props.battle.pops.map(pop => (
                 <DamagePop key={pop.id} data-damage-pop $kind={pop.kind}>{pop.text}</DamagePop>
             ))}
@@ -162,7 +192,7 @@ export default function BattleOverlay(props: Props): JSX.Element {
                         disabled={aidyn != null && aidyn.player.stamina < AIDYN_SPELLS[id].staminaCost}
                         onPointerDown={stop}
                         onClick={() => props.onAction('spell', id)}
-                    >{AIDYN_SPELLS[id].name}</SpellBtn>
+                    >{AIDYN_SPELLS[id].name + (id === 'fireball' || id === 'lightning' || id === 'weakness' ? ' · ' + (props.battle.targetName || 'Foe') : ' · Self')}</SpellBtn>
                 ))}
             </SpellMenu>}
             {props.battle.mode === 'victory' && props.battle.victory != null && <VictoryCard
@@ -398,8 +428,8 @@ const BattleRoot = styled.div<{ $shake: boolean, $flash: boolean }>`
 const FleeBtn = styled.button`
     position: absolute;
     top: 96px;
-    left: 50%;
-    transform: translateX(-50%);
+    left: calc(50% + 92px);
+    transform: none;
     pointer-events: auto;
     height: 28px;
     padding: 0 10px;
@@ -540,7 +570,7 @@ const SideBtn = styled.button<{ $touch: boolean, $slot: 'guard' | 'dodge' }>`
     font-weight: 750;
     ${p => p.$touch
         ? (p.$slot === 'guard'
-            ? `right: ${BATTLE_PHONE_STRIKE_RIGHT + BATTLE_STRIKE + 8}px; bottom: calc(${BATTLE_PHONE_STRIKE_BOTTOM + 108}px + env(safe-area-inset-bottom));`
+            ? `right: ${BATTLE_PHONE_STRIKE_RIGHT + BATTLE_STRIKE + 8}px; bottom: calc(${BATTLE_PHONE_STRIKE_BOTTOM + 188}px + env(safe-area-inset-bottom));`
             : `right: ${BATTLE_PHONE_STRIKE_RIGHT}px; bottom: calc(${BATTLE_PHONE_STRIKE_BOTTOM + BATTLE_STRIKE + 56}px + env(safe-area-inset-bottom));`)
         : (p.$slot === 'guard'
             ? 'left: calc(50% - 74px); bottom: 22px;'
@@ -668,6 +698,33 @@ const SpellBtn = styled.button`
     font-size: 11px;
     font-weight: 700;
     &:disabled { opacity: 0.4; }
+`
+
+const TargetBar = styled.div`
+    position: absolute;
+    top: 214px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    pointer-events: none;
+    color: #f7f1e4;
+    font-size: 11px;
+    font-weight: 700;
+`
+
+const TargetChip = styled.button`
+    pointer-events: auto;
+    min-height: 28px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(18, 22, 26, 0.62);
+    color: #f7f1e4;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
 `
 
 const TrainRow = styled.div`

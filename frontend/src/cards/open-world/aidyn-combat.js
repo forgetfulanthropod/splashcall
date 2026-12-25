@@ -459,6 +459,7 @@ function createBattleState(player, foes) {
         ringCenter: { x: hero.x, z: hero.z },
         ringRadius: computeMoveRadius(hero, close),
         closeCombat: close,
+        targetMode: 'melee',
         log: ['Turn-based combat'],
         pops: [],
         badges: [],
@@ -484,10 +485,18 @@ function refreshRing(state) {
     const foe = findFoe(state, state.targetId)
     const close = foe != null && distance(state.player, foe) <= CLOSE_ENTER
     state.closeCombat = close
-    state.ringCenter = { x: state.player.x, z: state.player.z }
-    state.ringRadius = computeMoveRadius(state.activeId === state.player.id ? state.player : (findFoe(state, state.activeId) || state.player), close)
+    if (state.ringCenter == null) state.ringCenter = { x: state.player.x, z: state.player.z }
+    const mover = state.activeId === state.player.id ? state.player : (findFoe(state, state.activeId) || state.player)
+    state.ringRadius = computeMoveRadius(mover, close)
     state.order = computeTurnOrder([state.player].concat(state.foes))
+    if (state.targetMode !== 'ranged' && state.targetMode !== 'magic') state.targetMode = 'melee'
     return state
+}
+
+function beginTurnRing(state) {
+    const actor = state.activeId === state.player.id ? state.player : (findFoe(state, state.activeId) || state.player)
+    state.ringCenter = { x: actor.x, z: actor.z }
+    return refreshRing(state)
 }
 
 function pushPop(state, text) {
@@ -523,6 +532,7 @@ function advanceTurn(state) {
         state.player.guarding = false
         state.mode = 'player-turn'
         tickStatuses(state.player)
+        beginTurnRing(state)
     } else {
         const foe = findFoe(state, nextId)
         if (foe) {
@@ -530,8 +540,9 @@ function advanceTurn(state) {
             tickStatuses(foe)
         }
         state.mode = 'enemy-turn'
+        beginTurnRing(state)
     }
-    return refreshRing(state)
+    return state
 }
 
 function tickStatuses(unit) {
@@ -675,6 +686,7 @@ function cloneBattle(state) {
         ringCenter: { x: src.ringCenter ? src.ringCenter.x : 0, z: src.ringCenter ? src.ringCenter.z : 0 },
         ringRadius: Number(src.ringRadius) || CLOSE_RING,
         closeCombat: src.closeCombat === true,
+        targetMode: src.targetMode === 'ranged' || src.targetMode === 'magic' ? src.targetMode : 'melee',
         log: Array.isArray(src.log) ? src.log.slice() : [],
         pops: Array.isArray(src.pops) ? src.pops.slice() : [],
         badges: Array.isArray(src.badges) ? src.badges.slice() : [],
@@ -721,6 +733,7 @@ module.exports = {
     trainCost,
     createBattleState,
     stepTurn,
+    beginTurnRing,
     isPeacefulTarget,
     chestReward,
     totalHp,
