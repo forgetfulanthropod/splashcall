@@ -93,3 +93,33 @@ export const PHONE_PLACEHOLDER: string
 export const JOYSTICK_SIZE: number
 export const JOYSTICK_LEFT: number
 export const JOYSTICK_BOTTOM: number
+export const CARDS_SAFE_PHONE_RIGHT: number
+export const CARDS_SAFE_PHONE_BOTTOM: number
+export const CARDS_SAFE_DESKTOP_RIGHT: number
+export const CARDS_SAFE_DESKTOP_BOTTOM: number
+export const ABILITY_PHONE_HIT: number
+export const ABILITY_PHONE_VISUAL: number
+export const ABILITY_PHONE_LEFT: number
+export const ABILITY_PHONE_BOTTOM: number
+export const ABILITY_DESKTOP_HIT: number
+export const ABILITY_DESKTOP_VISUAL: number
+export const ABILITY_DESKTOP_LEFT: number
+export const ABILITY_DESKTOP_BOTTOM: number
+export const BATTLE_STRIKE: number
+export const BATTLE_SIDE: number
+export const BATTLE_PHONE_STRIKE_RIGHT: number
+export const BATTLE_PHONE_STRIKE_BOTTOM: number
+export const CHROME_PHONE_HIT: number
+export function joystickRect(): { left: number, bottom: number, width: number, height: number, right: number, top: number }
+export function chromeButtons(touch: boolean, widths?: number[]): { left: number, bottom: number, width: number, height: number, right: number, top: number }[]
+export function abilityBarRects(touch: boolean): { id: string, left: number, bottom: number, width: number, height: number, right: number, top: number }[]
+export function battleActionRects(viewportWidth: number, viewportHeight: number, touch: boolean): { id: string, left: number, bottom: number, width: number, height: number, right: number, top: number }[]
+export function chromeHitRects(touch: boolean): { left: number, bottom: number, width: number, height: number, right: number, top: number }[]
+export function anyOverlap(
+    list: { left: number, bottom: number, right: number, top: number }[],
+    others: { left: number, bottom: number, right: number, top: number }[]
+): boolean
+export function overlaps(
+    a: { left: number, bottom: number, right: number, top: number },
+    b: { left: number, bottom: number, right: number, top: number }
+): boolean

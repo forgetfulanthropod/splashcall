@@ -183,9 +183,17 @@ for (const size of viewports) {
             const overlay = page.locator('[data-battle-overlay]')
             await expect(overlay, 'battle overlay after ' + how).toBeVisible({ timeout: 10000 })
             await expect(page.locator('[data-battle-target], [data-battle-enemy-name]').first(), 'lock-on target / enemy name').toBeVisible({ timeout: 10000 })
-            for (const action of ['strike', 'guard', 'dodge', 'flee']) {
+            for (const action of ['attack', 'item', 'guard', 'flee']) {
                 await expect(page.locator('[data-battle-action="' + action + '"]'), 'battle control ' + action).toHaveCount(1)
             }
+            await expect(page.locator('[data-aidyn-radar]'), 'Aidyn combat radar').toBeVisible()
+            await expect(page.locator('[data-aidyn-hp-end]'), 'END hp segment').toBeVisible()
+            await expect(page.locator('[data-aidyn-hp-sta]'), 'STA hp segment').toBeVisible()
+            await expect(page.locator('[data-aidyn-hp-lvl]'), 'LVL hp segment').toBeVisible()
+            await expect(page.locator('[data-aidyn-spell]'), 'Aidyn spell buttons').toHaveCount(7)
+            await expect(page.locator('[data-battle-overlay][data-aidyn-target-mode]'), 'targeting mode').toHaveCount(1)
+            await expect(page.locator('[data-aidyn-target-id]').first(), 'selected target').toBeVisible()
+            await expect(page.locator('[data-battle-action="ranged"]'), 'ranged bow toggle').toHaveCount(1)
 
             // E-rating: no gore wording in the battle UI and no red-splatter markers.
             const overlayText = (await overlay.innerText().catch(() => '')) || ''
@@ -197,8 +205,8 @@ for (const size of viewports) {
             expect(locked.px2, 'Cards overlap px2 in battle: ' + locked.hits.join(', ')).toBe(0)
 
             await battleAction(page, 'guard')
-            await battleAction(page, 'dodge')
-            await battleAction(page, 'strike')
+            await battleAction(page, 'item')
+            await battleAction(page, 'attack')
             const afterStrike = await cardsOverlap(page)
             expect(afterStrike.px2, 'Cards overlap px2 after Strike: ' + afterStrike.hits.join(', ')).toBe(0)
 
@@ -210,11 +218,12 @@ for (const size of viewports) {
             })
             if (!forced) {
                 for (let i = 0; i < 12 && await page.locator('[data-victory-card], [data-battle-mode="victory"]').count() === 0; i++) {
-                    await battleAction(page, 'strike')
+                    await battleAction(page, 'attack')
                     await page.waitForTimeout(250)
                 }
             }
             await expect(page.locator('[data-victory-card], [data-battle-mode="victory"]').first(), 'victory state').toBeVisible({ timeout: 10000 })
+            await expect(page.locator('[data-aidyn-xp-train]'), 'XP training controls').toBeVisible()
             const victoryText = (await page.locator('[data-victory-card]').allInnerTexts()).join(' ')
             expect(victoryText, 'victory card is E-rated').not.toMatch(GORE)
 

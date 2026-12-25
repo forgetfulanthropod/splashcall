@@ -8,6 +8,7 @@ const { deviceStore } = require('./asset-store')
 
 const MAX_WORLDS = 30
 const MAX_BYTES = 5 * 1024 * 1024
+const memory = Object.create(null)
 
 function cacheKey(seed) {
     return 'ai:v2:' + String(seed >>> 0)
@@ -38,10 +39,11 @@ function withTimeout(promise, ms) {
 }
 
 async function readCachedLayer(seed) {
+    const key = cacheKey(seed)
+    if (memory[key] != null) return memory[key]
     try {
         const store = await withTimeout(deviceStore(), 8000)
         if (store == null) return null
-        const key = cacheKey(seed)
         const row = await store.getKv(key)
         if (row == null || typeof row.value !== 'string') return null
         const hash = row.value
@@ -52,19 +54,21 @@ async function readCachedLayer(seed) {
         const next = index.filter(function (item) { return item.key !== key })
         next.push({ key: key, hash: hash, bytes: asset.size || asset.data.length, at: Date.now() })
         await writeIndex(store, next)
+        memory[key] = parsed
         return parsed
     } catch (err) {
-        return null
+        return memory[key] != null ? memory[key] : null
     }
 }
 
 async function writeCachedLayer(seed, payload) {
+    const key = cacheKey(seed)
+    memory[key] = payload
     try {
         const store = await withTimeout(deviceStore(), 8000)
         if (store == null) return ''
         const text = JSON.stringify(payload)
         const hash = await store.putAsset(text, 'ai-layer')
-        const key = cacheKey(seed)
         await store.putKv(key, hash)
         let index = await readIndex(store)
         index = index.filter(function (item) { return item.key !== key })

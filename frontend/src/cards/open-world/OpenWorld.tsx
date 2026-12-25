@@ -38,7 +38,34 @@ import {
     unequip,
     weaponEquipped,
 } from './game'
-import { jumpPressed } from './input'
+import { abilityFromKey, battleActionFromKey, jumpPressed } from './input'
+import {
+    AbilityId,
+    AbilityState,
+    absorbAegisHit,
+    aegisActive,
+    castAbility,
+    emptyAbilityState,
+    snapshotAbilities,
+    tickAbilities,
+} from './abilities'
+import {
+    BattleState,
+    act as battleAct,
+    dismissVictory,
+    emptyBattle,
+    flee as battleFlee,
+    lockOn,
+    maybeEngage,
+    nearestHostile,
+    train as battleTrain,
+    triggerVictory,
+    selectTarget,
+    cycleTarget,
+} from './battle'
+import { chestReward } from './aidyn-combat'
+import { chestAlreadyOpen, mergeCollectedWithChests, normalizeOpenedChests } from './save-progress'
+import BattleOverlay from './BattleOverlay'
 import {
     BAG_GUTTER,
     DESKTOP_BAG_BOTTOM,
@@ -167,6 +194,7 @@ export default function OpenWorld(): JSX.Element {
     const relationsRef = useRef<RelationMap | null>(null)
     const rewardedHelp = useRef<{ [id: string]: boolean }>({})
     const collectedRef = useRef<string[]>([])
+    const openedChestsRef = useRef<string[]>([])
     const specRef = useRef(session.spec)
     specRef.current = session.spec
     walletRef.current = wallet
@@ -188,6 +216,21 @@ export default function OpenWorld(): JSX.Element {
     const offlineNoticeShown = useRef(false)
     const aiLive = useRef(false)
     const [error, setError] = useState<string | null>(null)
+    const [abilityState, setAbilityState] = useState<AbilityState>(() => emptyAbilityState())
+    const [battleState, setBattleState] = useState<BattleState>(() => emptyBattle())
+    const abilityRef = useRef<AbilityState>(emptyAbilityState())
+    const battleRef = useRef<BattleState>(emptyBattle())
+    const lastHealthRef = useRef(100)
+    const victoryPaid = useRef(false)
+    const lastPoseRef = useRef<{ x: number, z: number } | null>(null)
+    const holdEngageRef = useRef(false)
+    const holdAnchorRef = useRef<{ x: number, z: number } | null>(null)
+    const talkPauseUntilRef = useRef(0)
+    abilityRef.current = abilityState
+    battleRef.current = battleState
+    const castAbilityRef = useRef<(id: AbilityId) => void>(() => undefined)
+    const battleActRef = useRef<(name: 'strike' | 'attack' | 'ranged' | 'melee' | 'magic-mode' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock' | 'cycle', spell?: string) => void>(() => undefined)
+    const lockToggleRef = useRef<() => void>(() => undefined)
     const [savesOpen, setSavesOpen] = useState(false)
     const [saves, setSaves] = useState<WorldSave[]>([])
     const [storeBytes, setStoreBytes] = useState(0)
@@ -225,11 +268,40 @@ export default function OpenWorld(): JSX.Element {
             relations: session.relations,
             owtest: owtestRequested(),
             onEvent: (event: WorldEvent): boolean => {
-                if (event.type === 'gem') {
-                    if (collectedRef.current.indexOf(event.id) >= 0) return false
-                    collectedRef.current = collectedRef.current.concat(event.id)
-                    applyQuest({ type: 'gem', value: event.value })
-                    setToast('+' + event.value + ' ◆')
+                if (event.type === 'gem' || (event as { type: string }).type === 'chest') {
+                    const lootEvent = event as { type: string, id?: string, value?: number }
+                    const lootId = typeof lootEvent.id === 'string' ? lootEvent.id : ''
+                    const lootValue = Number(lootEvent.value) || 0
+                    const chestIds = worldRef.current == null || worldRef.current.chests == null ? [] : worldRef.current.chests().map(chest => chest.id)
+                    const isChest = lootEvent.type === 'chest' || chestIds.indexOf(lootId) >= 0 || lootId.indexOf('chest') >= 0
+                    if (isChest) {
+                        if (chestAlreadyOpen(openedChestsRef.current, collectedRef.current, lootId)) return false
+                        openedChestsRef.current = openedChestsRef.current.concat(lootId)
+                        collectedRef.current = mergeCollectedWithChests(collectedRef.current, openedChestsRef.current)
+                        const loot = chestReward(lootId)
+                        const gems = lootValue > 0 ? lootValue : loot.gems
+                        applyQuest({ type: 'gem', value: gems })
+                        const potion = {
+                            id: loot.item,
+                            name: loot.itemName,
+                            kind: 'item' as const,
+                            stack: 8,
+                            stats: { attack: 0, defense: 0, speed: 0, hp: loot.item === 'healing-potion' ? 16 : 0 },
+                        }
+                        const put = addItem(bagRef.current, potion, 1)
+                        if (put.added > 0) {
+                            bagRef.current = put.bag
+                            setBag(put.bag)
+                        }
+                        setToast('Chest opened · +' + gems + ' ◆ + ' + loot.itemName)
+                        chime()
+                        buzz()
+                        return true
+                    }
+                    if (collectedRef.current.indexOf(lootId) >= 0) return false
+                    collectedRef.current = collectedRef.current.concat(lootId)
+                    applyQuest({ type: 'gem', value: lootValue })
+                    setToast('+' + lootValue + ' ◆')
                     chime()
                     buzz()
                     return true
@@ -248,6 +320,26 @@ export default function OpenWorld(): JSX.Element {
                 }
                 if (event.type === 'hit') {
                     applyQuest({ type: 'hit', npcId: event.npcId })
+                    const worldNow = worldRef.current as WorldHandle & { npcs: WorldHandle['npcs'] }
+                    const list = worldNow == null ? [] : worldNow.npcs()
+                    for (let i = 0; i < list.length; i++) {
+                        if (list[i].id !== event.npcId) continue
+                        if (list[i].mood === 'aggro' || list[i].mood === 'provoked' || list[i].mood === 'peaceful' || list[i].mood === 'neutral') {
+                            const locked = lockOn(battleRef.current, {
+                                id: list[i].id,
+                                name: list[i].name,
+                                x: list[i].x,
+                                z: list[i].z,
+                                health: list[i].health,
+                                mood: 'provoked',
+                                hostile: true,
+                                struck: true,
+                            }, worldRef.current)
+                            battleRef.current = locked
+                            setBattleState(locked)
+                        }
+                        break
+                    }
                     return true
                 }
                 if (event.type === 'down') {
@@ -284,7 +376,19 @@ export default function OpenWorld(): JSX.Element {
             },
             onStatus: (status: WorldStatus) => {
                 if (!alive) return
-                setHealth(status.health)
+                const prevHealth = lastHealthRef.current
+                if (status.health < prevHealth && aegisActive(abilityRef.current)) {
+                    const lost = prevHealth - status.health
+                    worldRef.current?.heal(lost)
+                    const blocked = absorbAegisHit(abilityRef.current)
+                    abilityRef.current = blocked.state
+                    setAbilityState(blocked.state)
+                    lastHealthRef.current = prevHealth
+                    setHealth(prevHealth)
+                } else {
+                    lastHealthRef.current = status.health
+                    setHealth(status.health)
+                }
                 setMaxHealth(status.maxHealth)
                 setField({
                     hostile: status.hostile,
@@ -358,8 +462,37 @@ export default function OpenWorld(): JSX.Element {
         function onKeyDown(event: KeyboardEvent): void {
             const tag = (event.target as HTMLElement | null)?.tagName
             if (tag === 'INPUT' || tag === 'TEXTAREA') return
-            if (event.code === 'Space' || MOVE_CODES.indexOf(event.code) >= 0) event.preventDefault()
-            if (jumpPressed({ code: event.code, repeat: event.repeat, typing: false })) input.jump = true
+            if (event.code === 'Space' || event.code === 'Tab' || MOVE_CODES.indexOf(event.code) >= 0) event.preventDefault()
+            const typing = tag === 'INPUT' || tag === 'TEXTAREA'
+            const inDialogue = dialogueRef.current != null
+            const inBattle = battleRef.current.mode === 'player-turn' || battleRef.current.mode === 'enemy-turn' || battleRef.current.mode === 'locked'
+            const abilityId = abilityFromKey({ code: event.code, repeat: event.repeat, typing: typing, dialogue: inDialogue, tag: tag })
+            if (abilityId != null) {
+                castAbilityRef.current(abilityId)
+                return
+            }
+            const battleKey = battleActionFromKey({ code: event.code, repeat: event.repeat, typing: typing, dialogue: inDialogue, tag: tag }, inBattle)
+            if (battleKey === 'lock') {
+                lockToggleRef.current()
+                return
+            }
+            if (battleKey === 'flee' && inBattle) {
+                battleActRef.current('flee')
+                return
+            }
+            if (battleKey === 'strike') {
+                battleActRef.current('strike')
+                return
+            }
+            if (battleKey === 'guard') {
+                battleActRef.current('guard')
+                return
+            }
+            if (battleKey === 'dodge') {
+                battleActRef.current('dodge')
+                return
+            }
+            if (!inBattle && jumpPressed({ code: event.code, repeat: event.repeat, typing: false })) input.jump = true
             if (dialogueRef.current != null) {
                 if (event.code === 'Escape' && !event.repeat) {
                     event.preventDefault()
@@ -403,6 +536,9 @@ export default function OpenWorld(): JSX.Element {
         }
         function onKeyUp(event: KeyboardEvent): void {
             keys[event.code] = false
+            if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
+                battleActRef.current('guard')
+            }
             sync()
         }
         function clear(): void {
@@ -502,6 +638,154 @@ export default function OpenWorld(): JSX.Element {
         const timer = window.setTimeout(() => setHpHold(false), HP_HOLD_MS)
         return () => window.clearTimeout(timer)
     }, [health, maxHealth, field.hostile])
+
+    useEffect(() => {
+        let last = performance.now()
+        const timer = window.setInterval(() => {
+            const now = performance.now()
+            const dt = Math.min(0.1, Math.max(0.016, (now - last) / 1000))
+            last = now
+            const prevAbilities = abilityRef.current
+            const nextAbilities = tickAbilities(prevAbilities, dt)
+            abilityRef.current = nextAbilities
+            if (abilityViewChanged(prevAbilities, nextAbilities)) setAbilityState(nextAbilities)
+            let nextBattle = battleRef.current
+            const worldNow = worldRef.current as (WorldHandle & {
+                pose?: () => { x: number, z: number }
+                setCombatMode?: (on: boolean, detail?: unknown) => void
+            }) | null
+            const pose = worldNow != null && typeof worldNow.pose === 'function' ? worldNow.pose() : null
+            if (pose != null && lastPoseRef.current != null) {
+                const jumped = Math.hypot(pose.x - lastPoseRef.current.x, pose.z - lastPoseRef.current.z) > 6
+                if (jumped) {
+                    holdEngageRef.current = true
+                    holdAnchorRef.current = { x: pose.x, z: pose.z }
+                } else if (holdEngageRef.current && holdAnchorRef.current != null) {
+                    const walked = Math.hypot(pose.x - holdAnchorRef.current.x, pose.z - holdAnchorRef.current.z)
+                    if (walked > 0.45) holdEngageRef.current = false
+                }
+            }
+            if (pose != null) lastPoseRef.current = { x: pose.x, z: pose.z }
+            if (nextBattle.mode === 'idle' && dialogueRef.current == null && holdEngageRef.current !== true) {
+                nextBattle = maybeEngage(nextBattle, worldRef.current, 7.5)
+            }
+            const talking = dialogueRef.current != null || performance.now() < talkPauseUntilRef.current
+            if (talking) worldNow?.setCombatMode?.(false)
+            else if (nextBattle.aidyn != null && (nextBattle.mode === 'player-turn' || nextBattle.mode === 'enemy-turn' || nextBattle.mode === 'locked')) {
+                worldNow?.setCombatMode?.(true, {
+                    ringCenter: nextBattle.aidyn.ringCenter,
+                    ringRadius: nextBattle.aidyn.ringRadius,
+                    closeCombat: nextBattle.aidyn.closeCombat,
+                    targetId: nextBattle.aidyn.targetId,
+                })
+            }
+            if (nextBattle.mode === 'victory' && nextBattle.victory != null && !victoryPaid.current) {
+                victoryPaid.current = true
+                setWallet(current => ({ gems: current.gems + nextBattle.victory!.gems, lifetime: current.lifetime + nextBattle.victory!.gems }))
+            }
+            if (nextBattle.mode !== 'victory') victoryPaid.current = false
+            const battleChanged = battleRef.current !== nextBattle
+            battleRef.current = nextBattle
+            if (battleChanged) setBattleState(nextBattle)
+        }, 50)
+        return () => window.clearInterval(timer)
+    }, [maxHealth])
+
+    useEffect(() => {
+        const host = window as Window & {
+            __openWorldBattle?: {
+                abilities: () => unknown
+                cast: (id: string) => unknown
+                battle: () => BattleState
+                engage: (target: string | { id: string, name?: string, health?: number, mood?: string }) => BattleState
+                action: (name: string) => BattleState
+                simulateTelegraph: () => BattleState
+                triggerVictory: () => BattleState
+            }
+        }
+        const api = {
+            abilities: () => snapshotAbilities(abilityRef.current),
+            cast: (id: string) => {
+                castAbilityRef.current(id as AbilityId)
+                return snapshotAbilities(abilityRef.current)
+            },
+            battle: () => battleRef.current,
+            engage: (target?: string | { id?: string, name?: string, health?: number, hp?: number, mood?: string }) => {
+                const world = worldRef.current
+                let found: { id: string, name?: string, health?: number, mood?: string, x?: number, z?: number, hostile?: boolean, struck?: boolean } | null = null
+                const raw = target == null ? null : target
+                const wanted = typeof raw === 'string' ? raw : (raw != null && typeof raw.id === 'string' ? raw.id : '')
+                if (wanted.length > 0) {
+                    const list = world == null ? [] : world.npcs()
+                    for (let i = 0; i < list.length; i++) {
+                        if (list[i].id === wanted) found = list[i]
+                    }
+                    const wild = world as (WorldHandle & { getWildFoes?: () => { id: string, name?: string, health?: number, x?: number, z?: number }[] }) | null
+                    if (found == null && wild != null && typeof wild.getWildFoes === 'function') {
+                        const foes = wild.getWildFoes() || []
+                        for (let i = 0; i < foes.length; i++) {
+                            if (foes[i].id === wanted) found = foes[i]
+                        }
+                    }
+                }
+                if (found == null && raw != null && typeof raw === 'object') {
+                    found = {
+                        id: typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : 'qa-foe',
+                        name: raw.name || 'Foe',
+                        health: raw.health != null ? raw.health : raw.hp,
+                        mood: 'aggro',
+                        hostile: true,
+                    }
+                }
+                if (found == null) found = { id: wanted || 'qa-foe', name: wanted || 'Wild foe', mood: 'aggro', hostile: true, health: 36, struck: true }
+                const locked = lockOn(battleRef.current, Object.assign({}, found, { mood: 'aggro', hostile: true, struck: true }), world)
+                battleRef.current = locked
+                setBattleState(locked)
+                if (locked.aidyn != null) {
+                    const hook = world as (WorldHandle & { setCombatMode?: (on: boolean, detail?: unknown) => void }) | null
+                    hook?.setCombatMode?.(true, {
+                        ringCenter: locked.aidyn.ringCenter,
+                        ringRadius: locked.aidyn.ringRadius,
+                        closeCombat: locked.aidyn.closeCombat,
+                        targetId: locked.aidyn.targetId,
+                    })
+                }
+                return locked
+            },
+            action: (name: string) => {
+                if (name === 'strike' || name === 'attack' || name === 'ranged' || name === 'melee' || name === 'magic-mode' || name === 'spell' || name === 'item' || name === 'guard' || name === 'dodge' || name === 'flee' || name === 'lock' || name === 'cycle') {
+                    battleActRef.current(name)
+                }
+                return battleRef.current
+            },
+            simulateTelegraph: () => battleRef.current,
+            triggerVictory: () => {
+                const next = triggerVictory(battleRef.current, battleRef.current.targetName || 'Foe')
+                battleRef.current = next
+                setBattleState(next)
+                return next
+            },
+        }
+        host.__openWorldBattle = api
+        const aidynHost = window as Window & { __openWorldAidyn?: typeof api & { train: (key: string) => BattleState, spell: (id: string) => BattleState } }
+        const aidynApi = Object.assign({}, api, {
+            train: (key: string) => {
+                const next = battleTrain(battleRef.current, key)
+                battleRef.current = next
+                setBattleState(next)
+                return next
+            },
+            spell: (id: string) => {
+                battleActRef.current('spell', id)
+                return battleRef.current
+            },
+        })
+        aidynHost.__openWorldAidyn = aidynApi
+        return () => {
+            if (host.__openWorldBattle === api) delete host.__openWorldBattle
+            if (aidynHost.__openWorldAidyn === aidynApi) delete aidynHost.__openWorldAidyn
+        }
+    }, [])
 
     dialogueRef.current = dialogue
     chooseRef.current = (index: number): void => {
@@ -724,8 +1008,11 @@ export default function OpenWorld(): JSX.Element {
             speakerScreen: () => (worldRef.current == null ? null : worldRef.current.speakerScreen()),
             frameLandmark: (id?: string): boolean => worldRef.current != null && worldRef.current.frameLandmark(id),
             talkTo: (id: string): boolean => {
-                const world = worldRef.current
-                if (world == null || world.frameTalk(id) !== true) return false
+                const world = worldRef.current as (WorldHandle & { setCombatMode?: (on: boolean, detail?: unknown) => void }) | null
+                if (world == null) return false
+                talkPauseUntilRef.current = performance.now() + 800
+                world.setCombatMode?.(false)
+                if (world.frameTalk(id) !== true) return false
                 inputRef.current.interact = true
                 return true
             },
@@ -739,7 +1026,12 @@ export default function OpenWorld(): JSX.Element {
                 }
             },
             choose: (index: number): void => { chooseRef.current(index) },
-            interact: (): void => { inputRef.current.interact = true },
+            interact: (): void => {
+                talkPauseUntilRef.current = performance.now() + 800
+                const world = worldRef.current as (WorldHandle & { setCombatMode?: (on: boolean) => void }) | null
+                world?.setCombatMode?.(false)
+                inputRef.current.interact = true
+            },
             quests: (): (QuestProgress & { title: string })[] => {
                 const defs = specRef.current.quests || []
                 return questRef.current.map(row => {
@@ -826,6 +1118,17 @@ export default function OpenWorld(): JSX.Element {
                 : ''
             cluster.style.left = touch ? '12px' : ''
         }
+        let hitStyle = document.querySelector('style[data-ow-chrome-hit]')
+        if (hitStyle == null) {
+            hitStyle = document.createElement('style')
+            hitStyle.setAttribute('data-ow-chrome-hit', '1')
+            hitStyle.textContent = '@media (max-width: 760px), (pointer: coarse) {'
+                + 'body.open-world-card .chrome-cluster{padding:0;gap:0;}'
+                + 'body.open-world-card .chrome-btn{min-width:44px;min-height:44px;width:44px;height:44px;}'
+                + 'body.open-world-card .chrome-btn img{width:22px;height:22px;}'
+                + '}'
+            document.head.appendChild(hitStyle)
+        }
         return () => {
             document.body.classList.remove('open-world-card')
             const node = document.querySelector<HTMLElement>('.chrome-cluster')
@@ -833,6 +1136,8 @@ export default function OpenWorld(): JSX.Element {
                 node.style.bottom = ''
                 node.style.left = ''
             }
+            const styleNode = document.querySelector('style[data-ow-chrome-hit]')
+            if (styleNode != null && styleNode.parentNode != null) styleNode.parentNode.removeChild(styleNode)
         }
     }, [touch])
 
@@ -873,7 +1178,7 @@ export default function OpenWorld(): JSX.Element {
         const moved = Math.hypot(event.clientX - pressOrigin.current.x, event.clientY - pressOrigin.current.y)
         if (moved < 14 && Date.now() - pressOrigin.current.t < 450) {
             // A tap on a gem in reach used to swing. Take it instead.
-            if (nearbyRef.current.indexOf('Take ') === 0) inputRef.current.interact = true
+            if (nearbyRef.current.indexOf('Take ') === 0 || nearbyRef.current.indexOf('Open ') === 0) inputRef.current.interact = true
             else if (dialogueRef.current == null) inputRef.current.attack = true
         }
         camPointer.current = null
@@ -1093,7 +1398,8 @@ export default function OpenWorld(): JSX.Element {
             ? { wallet: emptyWallet(), collectedGems: [] as string[], relations: null as RelationMap | null, quests: null, bag: null, loadout: null }
             : progress
         walletRef.current = kept.wallet
-        collectedRef.current = kept.collectedGems.slice()
+        openedChestsRef.current = normalizeOpenedChests((kept as { openedChests?: string[] }).openedChests)
+        collectedRef.current = mergeCollectedWithChests(kept.collectedGems, openedChestsRef.current)
         setWallet(kept.wallet)
         const saved = kept.quests
         const savedRows = saved == null ? null : Array.isArray(saved) ? saved : saved.progress
@@ -1230,7 +1536,7 @@ export default function OpenWorld(): JSX.Element {
         // The seeded world is playable before the creator answers. A 403 keeps it.
         const preview = generateWorld(trimmed)
         setPlayingLocal(true)
-        setBanner('Practice world. The creator is offline.')
+        setBanner('Building the world…')
         offlineNoticeShown.current = false
         aiLive.current = false
         talkPrefetch.current = {}
@@ -1307,7 +1613,8 @@ export default function OpenWorld(): JSX.Element {
         try {
             await writeWorldSave(session.spec, player, {
                 wallet: walletRef.current,
-                collectedGems: collectedRef.current.slice(),
+                collectedGems: mergeCollectedWithChests(collectedRef.current, openedChestsRef.current),
+                openedChests: openedChestsRef.current.slice(),
                 relations: worldRef.current == null ? null : worldRef.current.relations(),
                 bag: bagRef.current,
                 loadout: loadoutRef.current,
@@ -1352,12 +1659,116 @@ export default function OpenWorld(): JSX.Element {
 
     function requestAttack(): void {
         if (dialogueRef.current != null) return
+        if (battleRef.current.mode === 'player-turn' || battleRef.current.mode === 'locked') {
+            runBattleAction('attack')
+            return
+        }
         inputRef.current.attack = true
     }
 
+    function castAbilityNow(id: AbilityId): void {
+        if (dialogueRef.current != null) return
+        const world = worldRef.current as (WorldHandle & {
+            applyImpulse?: (x: number, y: number, z: number) => void
+            triggerAbilityFx?: (name: string) => void
+            hitNearby?: (radius: number, damage: number, knockback: number) => void
+            scanPulse?: (radius: number) => unknown
+        }) | null
+        const result = castAbility(abilityRef.current, id, world, { input: inputRef.current, attack: totals.attack })
+        if (!result.ok) return
+        abilityRef.current = result.state
+        setAbilityState(result.state)
+        if (id === 'spin' && (battleRef.current.mode === 'locked' || battleRef.current.mode === 'flurry')) {
+            const spun = battleAct(battleRef.current, { type: 'attack', roll: 0.1 }, world)
+            battleRef.current = spun
+            setBattleState(spun)
+        }
+        chime()
+        buzz()
+    }
+
+    function toggleLock(): void {
+        const world = worldRef.current
+        if (battleRef.current.mode === 'player-turn' || battleRef.current.mode === 'enemy-turn' || battleRef.current.mode === 'locked') {
+            const next = battleFlee(battleRef.current, world)
+            battleRef.current = next
+            setBattleState(next)
+            return
+        }
+        const target = nearestHostile(world, 12)
+        if (target == null) return
+        const locked = lockOn(battleRef.current, target, world)
+        battleRef.current = locked
+        setBattleState(locked)
+    }
+
+    function runBattleAction(name: 'strike' | 'attack' | 'ranged' | 'melee' | 'magic-mode' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock' | 'cycle', spell?: string): void {
+        if (name === 'cycle') {
+            const next = cycleTarget(battleRef.current)
+            battleRef.current = next
+            setBattleState(next)
+            worldRef.current && (worldRef.current as WorldHandle & { setBattleFocus?: (id: string | null) => void }).setBattleFocus?.(next.targetId)
+            return
+        }
+        if (name === 'ranged' || name === 'melee' || name === 'magic-mode') {
+            const mode = name === 'ranged' ? 'ranged' : name === 'magic-mode' ? 'magic' : 'melee'
+            const next = selectTarget(battleRef.current, battleRef.current.targetId || '', mode)
+            battleRef.current = next
+            setBattleState(next)
+            worldRef.current && (worldRef.current as WorldHandle & { setBattleFocus?: (id: string | null) => void }).setBattleFocus?.(next.targetId)
+            return
+        }
+        const world = worldRef.current
+        if (name === 'lock') {
+            toggleLock()
+            return
+        }
+        if (name === 'flee') {
+            const next = battleFlee(battleRef.current, world)
+            battleRef.current = next
+            setBattleState(next)
+            return
+        }
+        if (name === 'guard' || name === 'dodge') {
+            const next = battleAct(battleRef.current, { type: 'guard' }, world)
+            battleRef.current = next
+            setBattleState(next)
+            return
+        }
+        if (name === 'spell') {
+            const aimed = selectTarget(battleRef.current, battleRef.current.targetId || '', 'magic')
+            const next = battleAct(aimed, { type: 'spell', spell: spell || 'fireball', roll: 0.1 }, world)
+            battleRef.current = next
+            setBattleState(next)
+            return
+        }
+        if (name === 'item') {
+            const potion = countPotion()
+            const next = battleAct(battleRef.current, { type: 'item', item: potion }, world)
+            battleRef.current = next
+            setBattleState(next)
+            return
+        }
+        const next = battleAct(battleRef.current, { type: 'attack', roll: 0.1 }, world)
+        battleRef.current = next
+        setBattleState(next)
+    }
+
+    function countPotion(): string {
+        const stacks = bagRef.current.stacks
+        for (let i = 0; i < stacks.length; i++) {
+            if (stacks[i].id === 'healing-potion' || stacks[i].id === 'stamina-tonic') return stacks[i].id
+        }
+        return 'healing-potion'
+    }
+
+    castAbilityRef.current = castAbilityNow
+    battleActRef.current = runBattleAction
+    lockToggleRef.current = toggleLock
+
     nearbyRef.current = field.nearby
     const bagCount = bagTotal(bag)
-    const interactLabel = field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'
+    const interactLabel = field.nearby.indexOf('Open ') === 0 ? 'Open' : field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'
     const showTalkButton = showTalkCue(dialogue != null, interactLabel)
     const showNearby = field.nearby !== '' && showTalkCue(dialogue != null, field.nearby)
     const hpVisible = hpHold || health < maxHealth || field.hostile > 0
@@ -1365,11 +1776,7 @@ export default function OpenWorld(): JSX.Element {
         ? { kind: 'toast' as const, text: toast }
         : notice != null
             ? { kind: 'notice' as const, text: notice }
-            : (banner != null && noteFlash)
-                ? { kind: 'note' as const, text: banner }
-                : error != null
-                    ? { kind: 'error' as const, text: error }
-                    : respawned
+            : respawned
                         ? { kind: 'toast' as const, text: 'You respawned. Everyone calms down.' }
                         : null
     const questCount = questRows.filter(row => row.state === 'active' || row.state === 'ready' || row.state === 'available').length
@@ -1479,7 +1886,7 @@ export default function OpenWorld(): JSX.Element {
                         <OfflineDot />
                         Offline
                     </OfflineLine>}
-                {banner != null && !(whisper != null && whisper.kind === 'note') && <DrawerNote data-game-note>{banner}</DrawerNote>}
+                {(banner != null || error != null) && <DrawerNote data-game-note>{banner != null ? banner : error}</DrawerNote>}
                 {savesOpen && <SaveList
                     saves={saves}
                     bytes={storeBytes}
@@ -1522,12 +1929,10 @@ export default function OpenWorld(): JSX.Element {
                 data-game-ui
                 data-game-toast={whisper.kind === 'toast' && toast != null ? '' : undefined}
                 data-game-notice={whisper.kind === 'notice' ? '' : undefined}
-                data-game-note={whisper.kind === 'note' ? '' : undefined}
-                role={whisper.kind === 'error' ? 'alert' : undefined}
             >{whisper.text}</Whisper>}
             {toast != null && !(whisper != null && whisper.kind === 'toast' && whisper.text === toast) && <HiddenNote data-game-toast>{toast}</HiddenNote>}
             {notice != null && !(whisper != null && whisper.kind === 'notice') && <HiddenNote data-game-notice>{notice}</HiddenNote>}
-            {banner != null && !(whisper != null && whisper.kind === 'note') && !worldOpen && <HiddenNote data-game-note>{banner}</HiddenNote>}
+            {(banner != null || error != null) && !worldOpen && <HiddenNote data-game-note>{banner != null ? banner : error}</HiddenNote>}
             {plates.map(plate => (
                 <NameTag
                     key={plate.id}
@@ -1553,7 +1958,18 @@ export default function OpenWorld(): JSX.Element {
                 <SpeechName>{dialogue.name}</SpeechName>
                 <SpeechLine data-dialogue-line>{dialogue.line}</SpeechLine>
             </Speech>}
-            {showNearby && !worldOpen && <Nearby data-game-ui data-game-nearby>{field.nearby}</Nearby>}
+            {showNearby && !worldOpen && <Nearby
+                type="button"
+                data-game-ui
+                data-game-nearby
+                data-control="nearby"
+                onPointerDown={stopHud}
+                onClick={(event) => {
+                    event.stopPropagation()
+                    inputRef.current.interact = true
+                    setInteractTicks(n => n + 1)
+                }}
+            >{field.nearby}</Nearby>}
             {gliding && <GlideBadge data-glide aria-hidden="true">⌃</GlideBadge>}
         </Hud>
         {!bagOpen && !journalOpen && !worldOpen && dialogue == null && <QuestTracker
@@ -1645,6 +2061,24 @@ export default function OpenWorld(): JSX.Element {
         </DialoguePanel>}
         {!touch && hint && dialogue == null && <Hint data-game-ui data-game-hint>WASD move · Shift run · Space jump · F attack · E interact · I bag</Hint>}
         {touch && <Joystick input={inputRef.current} />}
+        <BattleOverlay
+            touch={touch}
+            abilities={abilityState}
+            battle={battleState}
+            showLock={field.hostile > 0}
+            onCast={castAbilityNow}
+            onAction={runBattleAction}
+            onTrain={(key) => {
+                const next = battleTrain(battleRef.current, key)
+                battleRef.current = next
+                setBattleState(next)
+            }}
+            onDismissVictory={() => {
+                const next = dismissVictory(battleRef.current)
+                battleRef.current = next
+                setBattleState(next)
+            }}
+        />
         <ActionStack $touch={touch} $spread={touch || dockOpen || field.nearby !== ''} data-control="actions" data-game-ui>
             {touch ? <>
                 <RoundButton label="Attack" control="attack" icon="attack" dim={dialogue != null} onPress={requestAttack} />
@@ -1659,6 +2093,18 @@ export default function OpenWorld(): JSX.Element {
             </>}
         </ActionStack>
     </Root>
+}
+
+function abilityViewChanged(prev: AbilityState, next: AbilityState): boolean {
+    if (Math.round(prev.stamina) !== Math.round(next.stamina)) return true
+    if (prev.aegisHits !== next.aegisHits || (prev.aegisLeft > 0) !== (next.aegisLeft > 0)) return true
+    if (prev.pulseText !== next.pulseText || (prev.pulseLeft > 0) !== (next.pulseLeft > 0)) return true
+    if (prev.lastCast !== next.lastCast) return true
+    const ids: AbilityId[] = ['gale', 'spin', 'aegis', 'pulse']
+    for (let i = 0; i < ids.length; i++) {
+        if (Math.ceil(prev.cds[ids[i]]) !== Math.ceil(next.cds[ids[i]])) return true
+    }
+    return false
 }
 
 type DialogueChoice = { label: string, kind: string, ref: string }
@@ -2638,7 +3084,7 @@ const CornerPill = styled.div`
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 0 6px;
+    padding: 0 4px;
     border-radius: 999px;
     background: ${glass};
     border: ${glassBorder};
@@ -2892,8 +3338,8 @@ const CompassStrip = styled.div`
     top: 50%;
     transform: translate(-50%, -50%);
     width: fit-content;
-    min-width: 140px;
-    max-width: 180px;
+    min-width: 96px;
+    max-width: 120px;
     height: 16px;
     pointer-events: none;
     color: #f4efe4;
@@ -2953,22 +3399,24 @@ const Whisper = styled.div`
     pointer-events: none;
 `
 
-const Nearby = styled.div`
+const Nearby = styled.button`
     position: absolute;
     left: 50%;
     bottom: 92px;
     transform: translateX(-50%);
-    max-width: min(240px, calc(100% - 160px));
-    padding: 5px 10px;
+    max-width: min(148px, calc(100% - 196px));
+    padding: 2px 6px;
     border-radius: 999px;
     background: ${glass};
     border: ${glassBorder};
     color: #f7f1e4;
-    font-size: 12px;
+    font: inherit;
+    font-size: 11px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    pointer-events: none;
+    pointer-events: auto;
+    cursor: pointer;
 `
 
 const SavesPanel = styled.div`

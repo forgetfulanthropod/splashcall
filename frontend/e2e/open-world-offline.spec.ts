@@ -203,6 +203,7 @@ for (const size of viewports) {
             }, expected.seed), { timeout: 15_000 }).toBe(expectedKey)
 
             await expect(page.locator('[data-game-note]')).toHaveCount(1)
+            await openWorldMenu(page)
             await expect(page.locator('[data-game-note]')).toContainText('credits')
             await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20_000 })
             const report = await page.evaluate(() => {
