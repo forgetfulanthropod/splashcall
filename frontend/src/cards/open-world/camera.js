@@ -87,6 +87,33 @@ function shouldFadeKind(kind) {
     return kind === 'tree' || kind === 'solid'
 }
 
+function battleFocusPose(player, target, yaw) {
+    const px = player.x
+    const py = player.y
+    const pz = player.z
+    const tx = target.x
+    const ty = target.y
+    const tz = target.z
+    const dx = tx - px
+    const dz = tz - pz
+    const len = Math.hypot(dx, dz) || 1
+    const fx = dx / len
+    const fz = dz / len
+    const rx = fz
+    const rz = -fx
+    return {
+        camX: px - fx * 4.6 + rx * 1.35,
+        camY: py + 1.72,
+        camZ: pz - fz * 4.6 + rz * 1.35,
+        lookX: (px + tx) * 0.5,
+        lookY: (py + ty) * 0.5 + 1.05,
+        lookZ: (pz + tz) * 0.5,
+        yaw: yaw,
+    }
+}
+
+const FADE_RAY_RADIUS = 1.6
+
 module.exports = {
     CAM_MIN,
     CAM_GAP,
@@ -101,4 +128,6 @@ module.exports = {
     segmentHitsSphere,
     fadeOpacity,
     shouldFadeKind,
+    battleFocusPose,
+    FADE_RAY_RADIUS,
 }

@@ -572,7 +572,219 @@ function sanitizeWorld(raw) {
     if (chests != null) world.chests = chests
     const paths = sanitizePaths(source.paths)
     if (paths != null) world.paths = paths
+    const buildings = sanitizeBuildings(source.buildings)
+    if (buildings != null) world.buildings = buildings
+    const forestZones = sanitizeForestZones(source.forestZones)
+    if (forestZones != null) world.forestZones = forestZones
+    const cliffZones = sanitizeCliffZones(source.cliffZones)
+    if (cliffZones != null) world.cliffZones = cliffZones
+    const bridgeSpans = sanitizeBridgeSpans(source.bridgeSpans)
+    if (bridgeSpans != null) world.bridgeSpans = bridgeSpans
+    const updrafts = sanitizeUpdrafts(source.updrafts)
+    if (updrafts != null) world.updrafts = updrafts
+    const wildFoes = sanitizeWildFoes(source.wildFoes)
+    if (wildFoes != null) world.wildFoes = wildFoes
+    const ramps = sanitizeRamps(source.ramps)
+    if (ramps != null) world.ramps = ramps
+    const launches = sanitizeLaunches(source.launches)
+    if (launches != null) world.launches = launches
     return world
+}
+
+const BUILDING_KINDS = ['hall', 'inn', 'smithy', 'cottage', 'windmill', 'stall', 'tower', 'shrine', 'well', 'dock']
+const FOREST_KINDS = ['copse', 'pine-grove', 'oasis', 'orchard', 'wildwood']
+const CLIFF_KINDS = ['plateau', 'mesa', 'escarpment', 'gorge']
+const BRIDGE_KINDS = ['timber', 'stone', 'rope']
+const FOE_KINDS = ['moss-slime', 'ruin-construct', 'training-golem']
+
+function sanitizeBuildings(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const out = []
+    const seen = {}
+    for (let i = 0; i < value.length && out.length < 16; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        const kind = oneOf(BUILDING_KINDS, item.kind, 'cottage')
+        const id = sanitizeSlug(item.id, 24, 'bld-' + i)
+        if (seen[id] === true) continue
+        seen[id] = true
+        out.push({
+            id: id,
+            kind: kind,
+            biome: typeof item.biome === 'string' ? item.biome.slice(0, 16) : 'meadow',
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
+            y: round3(clamp(item.y, -8, 48, 0)),
+            yaw: round3(clamp(item.yaw, -6.3, 6.3, 0)),
+            width: round3(clamp(item.width, 1.4, 12, 4)),
+            depth: round3(clamp(item.depth, 1.4, 12, 4)),
+            height: round3(clamp(item.height, 1.2, 14, 4)),
+            hubId: sanitizeSlug(item.hubId, 24, 'hub-village'),
+        })
+    }
+    return out.length > 0 ? out : null
+}
+
+function sanitizeForestZones(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const out = []
+    for (let i = 0; i < value.length && out.length < 8; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        out.push({
+            id: sanitizeSlug(item.id, 24, 'forest-' + i),
+            kind: oneOf(FOREST_KINDS, item.kind, 'copse'),
+            biome: typeof item.biome === 'string' ? item.biome.slice(0, 16) : 'meadow',
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
+            radius: round3(clamp(item.radius, 4, 28, 12)),
+            density: round3(clamp(item.density, 0.1, 1, 0.7)),
+        })
+    }
+    return out.length > 0 ? out : null
+}
+
+function sanitizeCliffZones(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const out = []
+    for (let i = 0; i < value.length && out.length < 8; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        out.push({
+            id: sanitizeSlug(item.id, 24, 'cliff-' + i),
+            kind: oneOf(CLIFF_KINDS, item.kind, 'plateau'),
+            x: round3(clamp(item.x, -PLAY_RADIUS, PLAY_RADIUS, 0)),
+            z: round3(clamp(item.z, -PLAY_RADIUS, PLAY_RADIUS, 0)),
+            radiusX: round3(clamp(item.radiusX, 2, 80, 10)),
+            radiusZ: round3(clamp(item.radiusZ, 2, 80, 10)),
+            baseY: round3(clamp(item.baseY, -8, 40, 0)),
+            topY: round3(clamp(item.topY, -4, 48, 12)),
+            yaw: round3(clamp(item.yaw, -6.3, 6.3, 0)),
+        })
+    }
+    return out.length > 0 ? out : null
+}
+
+function sanitizeBridgeSpans(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const out = []
+    for (let i = 0; i < value.length && out.length < 6; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        out.push({
+            id: sanitizeSlug(item.id, 24, 'bridge-' + i),
+            kind: oneOf(BRIDGE_KINDS, item.kind, 'timber'),
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
+            y: round3(clamp(item.y, -4, 40, 1)),
+            yaw: round3(clamp(item.yaw, -6.3, 6.3, 0)),
+            length: round3(clamp(item.length, 4, 28, 12)),
+            width: round3(clamp(item.width, 1.4, 8, 3)),
+            startX: round3(clamp(item.startX, -PLAY_EDGE, PLAY_EDGE, 0)),
+            startZ: round3(clamp(item.startZ, -PLAY_EDGE, PLAY_EDGE, 0)),
+            endX: round3(clamp(item.endX, -PLAY_EDGE, PLAY_EDGE, 0)),
+            endZ: round3(clamp(item.endZ, -PLAY_EDGE, PLAY_EDGE, 0)),
+        })
+    }
+    return out.length > 0 ? out : null
+}
+
+function sanitizeUpdrafts(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const out = []
+    for (let i = 0; i < value.length && out.length < 8; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        out.push({
+            id: sanitizeSlug(item.id, 24, 'up-' + i),
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
+            baseY: round3(clamp(item.baseY, -8, 40, 0)),
+            radius: round3(clamp(item.radius, 1.5, 10, 4)),
+            topY: round3(clamp(item.topY, 4, 60, 24)),
+            strength: round3(clamp(item.strength, 2, 20, 10)),
+        })
+    }
+    return out.length > 0 ? out : null
+}
+
+function sanitizeWildFoes(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const out = []
+    const seen = {}
+    for (let i = 0; i < value.length && out.length < 8; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        const id = sanitizeSlug(item.id, 28, 'foe-' + i)
+        if (seen[id] === true) continue
+        seen[id] = true
+        const hp = clampInt(item.hp, 1, 80, 12)
+        out.push({
+            id: id,
+            kind: oneOf(FOE_KINDS, item.kind, 'moss-slime'),
+            name: cleanName(item.name, 'Ruin foe').slice(0, 20),
+            biome: typeof item.biome === 'string' ? item.biome.slice(0, 16) : 'meadow',
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
+            y: round3(clamp(item.y, -8, 48, 0)),
+            homeX: round3(clamp(item.homeX, -PLAY_EDGE, PLAY_EDGE, 0)),
+            homeZ: round3(clamp(item.homeZ, -PLAY_EDGE, PLAY_EDGE, 0)),
+            hp: hp,
+            maxHp: clampInt(item.maxHp, hp, 80, hp),
+            atk: clampInt(item.atk, 1, 12, 3),
+            level: clampInt(item.level, 1, 8, 1),
+            aggroRadius: round3(clamp(item.aggroRadius, 3, 16, 8)),
+            stagger: round3(clamp(item.stagger, 0, 20, 0)),
+            maxStagger: round3(clamp(item.maxStagger, 4, 24, 8)),
+            state: typeof item.state === 'string' ? item.state.slice(0, 16) : 'idle',
+            defeated: item.defeated === true,
+        })
+    }
+    return out.length > 0 ? out : null
+}
+
+function sanitizeRamps(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const out = []
+    for (let i = 0; i < value.length && out.length < 8; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object' || !Array.isArray(item.points)) continue
+        const points = []
+        for (let p = 0; p < item.points.length && points.length < 48; p++) {
+            const pt = item.points[p]
+            if (pt == null || typeof pt !== 'object') continue
+            points.push({
+                x: round3(clamp(pt.x, -PLAY_RADIUS, PLAY_RADIUS, 0)),
+                z: round3(clamp(pt.z, -PLAY_RADIUS, PLAY_RADIUS, 0)),
+            })
+        }
+        if (points.length < 2) continue
+        out.push({
+            id: sanitizeSlug(item.id, 24, 'ramp-' + i),
+            kind: typeof item.kind === 'string' ? item.kind.slice(0, 16) : 'switchback',
+            points: points,
+            width: round3(clamp(item.width, 2, 10, 5)),
+            y0: round3(clamp(item.y0, -4, 40, 8)),
+            y1: round3(clamp(item.y1, -4, 40, 20)),
+        })
+    }
+    return out.length > 0 ? out : null
+}
+
+function sanitizeLaunches(value) {
+    if (!Array.isArray(value) || value.length === 0) return null
+    const out = []
+    for (let i = 0; i < value.length && out.length < 4; i++) {
+        const item = value[i]
+        if (item == null || typeof item !== 'object') continue
+        out.push({
+            id: sanitizeSlug(item.id, 24, 'launch-' + i),
+            x: round3(clamp(item.x, -PLAY_EDGE, PLAY_EDGE, 0)),
+            z: round3(clamp(item.z, -PLAY_EDGE, PLAY_EDGE, 0)),
+            yaw: round3(clamp(item.yaw, -6.3, 6.3, 0)),
+        })
+    }
+    return out.length > 0 ? out : null
 }
 
 function sanitizeChests(value) {
@@ -1480,7 +1692,9 @@ function nearPath(x, z, paths, pad) {
 function inSightCone(x, z) {
     const along = x * (-Math.sin(0.62)) + z * (-Math.cos(0.62))
     const lat = x * Math.cos(0.62) + z * (-Math.sin(0.62))
-    return along > 1.5 && along < 34 && Math.abs(lat) < 5.4
+    if (along < 12 || along > 28) return along > 1.5 && along < 34 && Math.abs(lat) < 5.4
+    const half = Math.tan(16 * Math.PI / 180) * Math.max(along, 12)
+    return Math.abs(lat) < Math.max(4.2, half + 1.2)
 }
 
 function groveCenters(world, rand) {
