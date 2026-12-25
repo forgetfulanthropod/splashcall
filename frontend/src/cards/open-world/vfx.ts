@@ -18,6 +18,32 @@ export type VfxSystem = {
     triggerTelegraphRing: (x: number, y: number, z: number, radius?: number, duration?: number) => void
     triggerDefeatPop: (x: number, y: number, z: number) => void
     spawnGlideRibbons: (x: number, y: number, z: number, dirX: number, dirZ: number) => void
+    triggerChestOpenBurst: (x: number, y: number, z: number) => void
+    setMovementPylons: (opts: {
+        active: boolean
+        x: number
+        z: number
+        radius: number
+        mode: 'free' | 'close'
+        heightAt?: (x: number, z: number) => number
+    }) => void
+    setTacticalCues: (opts: {
+        active?: boolean
+        targetPos?: { x: number, y?: number, z: number } | null
+        targetYaw?: number
+        inMeleeRange?: boolean
+        backstabActive?: boolean
+        highGround?: boolean
+        playerPos?: { x: number, y?: number, z: number } | null
+        heightAt?: (x: number, z: number) => number
+    }) => void
+    triggerFireball: (from: { x: number, y: number, z: number }, to: { x: number, y: number, z: number }) => void
+    triggerLightning: (target: { x: number, y: number, z: number }) => void
+    triggerAirShield: (followTarget: THREE.Object3D | null, x: number, y: number, z: number, duration?: number) => void
+    triggerWeakness: (target: { x: number, y: number, z: number }) => void
+    triggerHaste: (followTarget: THREE.Object3D | null, x: number, y: number, z: number, duration?: number) => void
+    triggerSenseAura: (x: number, y: number, z: number, targets?: SpiritTarget[], maxRadius?: number) => void
+    triggerHeal: (x: number, y: number, z: number) => void
     tick: (dt: number) => void
     dispose: () => void
 }
@@ -47,6 +73,12 @@ const HIT_POOL = 4
 const POP_POOL = 3
 const RING_SEGS = 48
 const BEACON_POOL = 12
+const PYLON_COUNT = 20
+const CHEST_MOTE_COUNT = 16
+const FIRE_MOTE_COUNT = 12
+const HEAL_MOTE_COUNT = 14
+const LIGHTNING_SEGS = 8
+const SENSE_BEACON_POOL = 10
 
 const dummy = new THREE.Object3D()
 const scratchColor = new THREE.Color()
@@ -129,12 +161,13 @@ export function makeStarGeometry(): THREE.BufferGeometry {
 
 function chevronShape(): THREE.Shape {
     const shape = new THREE.Shape()
-    shape.moveTo(0, -0.16)
-    shape.lineTo(0.15, 0.1)
-    shape.lineTo(0.07, 0.1)
-    shape.lineTo(0, -0.02)
-    shape.lineTo(-0.07, 0.1)
-    shape.lineTo(-0.15, 0.1)
+    // Point sits at +Y so the mesh, after rotation.x = PI, reads as a downward ▼ lock.
+    shape.moveTo(0, 0.16)
+    shape.lineTo(0.15, -0.1)
+    shape.lineTo(0.07, -0.1)
+    shape.lineTo(0, 0.02)
+    shape.lineTo(-0.07, -0.1)
+    shape.lineTo(-0.15, -0.1)
     shape.closePath()
     return shape
 }
@@ -306,7 +339,7 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
     root.add(galeRing, galeHelixA, galeHelixB, galeMotes)
 
     const spinFlash = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), fadeMat('#fff5d6', 0.0))
-    const spinArc = new THREE.Mesh(new THREE.TorusGeometry(1, 0.11, 6, 28, Math.PI * 1.65), fadeMat('#f6ad55', 0.0))
+    const spinArc = new THREE.Mesh(new THREE.TorusGeometry(1, 0.034, 5, 36, Math.PI * 1.28), fadeMat('#f6ad55', 0.0))
     spinArc.rotation.x = Math.PI / 2
     const spinSparks = new THREE.InstancedMesh(triangleSparkGeometry(), fadeMat('#fff5d6', 0.9), SPARK_COUNT)
     spinSparks.frustumCulled = false
@@ -439,6 +472,170 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
         root.add(ribbon)
     }
 
+    const chestBurst = makeSlot()
+    const chestMotes = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.045, 0), fadeMat('#f6d56a', 0.92), CHEST_MOTE_COUNT)
+    chestMotes.frustumCulled = false
+    chestMotes.visible = false
+    const chestRing = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.34, 22), fadeMat('#d7b15a', 0.0))
+    chestRing.rotation.x = -Math.PI / 2
+    chestRing.visible = false
+    root.add(chestMotes, chestRing)
+
+    const pylonMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.16, 0), fadeMat('#4fd1c5', 0.92), PYLON_COUNT)
+    pylonMesh.frustumCulled = false
+    pylonMesh.visible = false
+    pylonMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(PYLON_COUNT * 3), 3)
+    const pylonSegs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.025, 0.025), fadeMat('#f6d365', 0.55), PYLON_COUNT)
+    pylonSegs.frustumCulled = false
+    pylonSegs.visible = false
+    root.add(pylonMesh, pylonSegs)
+    let pylonsOn = false
+    let pylonX = 0
+    let pylonZ = 0
+    let pylonRadius = 4
+    let pylonMode: 'free' | 'close' = 'free'
+    let pylonHeightAt: HeightAt | undefined
+    let pylonAge = 0
+
+    const faceShape = new THREE.Shape()
+    faceShape.moveTo(0, 0.34)
+    faceShape.lineTo(0.2, -0.14)
+    faceShape.lineTo(0.08, -0.14)
+    faceShape.lineTo(0, 0.02)
+    faceShape.lineTo(-0.08, -0.14)
+    faceShape.lineTo(-0.2, -0.14)
+    faceShape.closePath()
+    const faceChevron = new THREE.Mesh(new THREE.ShapeGeometry(faceShape), fadeMat('#f6e7b0', 0.78))
+    faceChevron.rotation.x = Math.PI / 2
+    faceChevron.visible = false
+    const backstabArc = new THREE.Mesh(new THREE.RingGeometry(0.78, 1.08, 22, 1, Math.PI * 0.17, Math.PI * 0.66), fadeMat('#c4b5fd', 0.0))
+    backstabArc.rotation.x = -Math.PI / 2
+    backstabArc.visible = false
+    const highGroundRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.78, 24), fadeMat('#f6d365', 0.0))
+    highGroundRing.rotation.x = -Math.PI / 2
+    highGroundRing.visible = false
+    root.add(faceChevron, backstabArc, highGroundRing)
+    let cuesOn = false
+    let cueTarget: { x: number, y?: number, z: number } | null = null
+    let cueYaw = 0
+    let cueBackstab = false
+    let cueHigh = false
+    let cuePlayer: { x: number, y?: number, z: number } | null = null
+    let cueHeightAt: HeightAt | undefined
+    let cueAge = 0
+
+    const fireball = makeSlot()
+    const fireOrb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), fadeMat('#f6ad55', 0.0))
+    const fireCore = new THREE.Mesh(new THREE.SphereGeometry(0.09, 7, 6), fadeMat('#ffe27a', 0.0))
+    const fireMotes = new THREE.InstancedMesh(triangleSparkGeometry(), fadeMat('#f6ad55', 0.9), FIRE_MOTE_COUNT)
+    fireMotes.frustumCulled = false
+    const fireBurst = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), fadeMat('#fff5d6', 0.0))
+    fireOrb.visible = false
+    fireCore.visible = false
+    fireMotes.visible = false
+    fireBurst.visible = false
+    let fireFrom = { x: 0, y: 0, z: 0 }
+    let fireTo = { x: 0, y: 0, z: 0 }
+    root.add(fireOrb, fireCore, fireMotes, fireBurst)
+
+    const lightning = makeSlot()
+    const boltSegs: THREE.Mesh[] = []
+    for (let i = 0; i < LIGHTNING_SEGS; i++) {
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1, 0.045), fadeMat('#e6fffa', 0.0))
+        seg.visible = false
+        boltSegs.push(seg)
+        root.add(seg)
+    }
+    const shockRing = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.46, 20), fadeMat('#7ee0ea', 0.0))
+    shockRing.rotation.x = -Math.PI / 2
+    shockRing.visible = false
+    const boltSparks = new THREE.InstancedMesh(triangleSparkGeometry(), fadeMat('#e6fffa', 0.9), 10)
+    boltSparks.frustumCulled = false
+    boltSparks.visible = false
+    root.add(shockRing, boltSparks)
+
+    const airShield = makeSlot()
+    let airFollow: THREE.Object3D | null = null
+    const airDome = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(1.28, 1),
+        new THREE.MeshBasicMaterial({
+            color: lin('#7ee0d6'),
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+        })
+    )
+    const airWire = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(1.32, 1),
+        new THREE.MeshBasicMaterial({
+            color: lin('#e6fffa'),
+            transparent: true,
+            opacity: 0,
+            wireframe: true,
+            depthWrite: false,
+        })
+    )
+    const airSwirl = new THREE.Mesh(helixRibbonGeometry(1.05, 1.6, 1.6, 0.08, 0), fadeMat('#b8f0ea', 0.0))
+    airDome.visible = false
+    airWire.visible = false
+    airSwirl.visible = false
+    root.add(airDome, airWire, airSwirl)
+
+    const weakness = makeSlot()
+    const weakRings: THREE.Mesh[] = []
+    for (let i = 0; i < 3; i++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.035, 6, 18), fadeMat('#7c6cf0', 0.0))
+        ring.rotation.x = Math.PI / 2
+        ring.visible = false
+        weakRings.push(ring)
+        root.add(ring)
+    }
+    const weakGlyphs = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.08, 0), fadeMat('#a78bfa', 0.9), 6)
+    weakGlyphs.frustumCulled = false
+    weakGlyphs.visible = false
+    root.add(weakGlyphs)
+
+    const haste = makeSlot()
+    let hasteFollow: THREE.Object3D | null = null
+    const hasteRings: THREE.Mesh[] = []
+    for (let i = 0; i < 3; i++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42 + i * 0.08, 0.025, 6, 18), fadeMat(i === 1 ? '#fff5d6' : '#f6d56a', 0.0))
+        ring.rotation.x = Math.PI / 2
+        ring.visible = false
+        hasteRings.push(ring)
+        root.add(ring)
+    }
+    const hasteRibbon = new THREE.Mesh(helixRibbonGeometry(0.48, 1.35, 2.1, 0.07, 0.4), fadeMat('#fff4c4', 0.0))
+    hasteRibbon.visible = false
+    root.add(hasteRibbon)
+
+    const sense = makeSlot()
+    const senseRingGeo = terrainRingGeometry()
+    const senseRing = new THREE.Mesh(senseRingGeo, fadeMat('#d6bcfa', 0.0))
+    senseRing.visible = false
+    let senseMax = 36
+    const senseStars: THREE.Mesh[] = []
+    const senseLife: number[] = []
+    const senseStarGeo = makeStarGeometry()
+    for (let i = 0; i < SENSE_BEACON_POOL; i++) {
+        const star = new THREE.Mesh(senseStarGeo, fadeMat('#f6d56a', 0.0))
+        star.visible = false
+        senseStars.push(star)
+        senseLife.push(0)
+        root.add(star)
+    }
+    root.add(senseRing)
+
+    const heal = makeSlot()
+    const healMotes = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.08, 0), fadeMat('#9ae6b4', 0.92), HEAL_MOTE_COUNT)
+    healMotes.frustumCulled = false
+    healMotes.visible = false
+    healMotes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(HEAL_MOTE_COUNT * 3), 3)
+    const healHelix = new THREE.Mesh(helixRibbonGeometry(0.32, 1.8, 2.2, 0.07, 0), fadeMat('#f6d56a', 0.0))
+    healHelix.visible = false
+    root.add(healMotes, healHelix)
+
     root.traverse((obj) => markMesh(obj))
 
     function groundY(x: number, y: number, z: number): number {
@@ -547,7 +744,7 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
         const sweep = 0.45 + easeOut(t) * spinRadius
         spinArc.scale.setScalar(sweep)
         spinArc.rotation.z = spin.age * 14 * motion
-        setOpacity(spinArc.material as THREE.Material, 0.88 * fade)
+        setOpacity(spinArc.material as THREE.Material, 0.46 * fade)
         spinSparks.visible = true
         spinSparks.position.set(spin.x, spin.y + 0.85, spin.z)
         for (let i = 0; i < SPARK_COUNT; i++) {
@@ -767,6 +964,431 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
         }
     }
 
+    function sampleY(x: number, fallback: number, z: number, sampler?: HeightAt): number {
+        const fn = sampler != null ? sampler : heightAt
+        if (fn == null) return fallback
+        const sampled = fn(x, z)
+        return Number.isFinite(sampled) ? sampled : fallback
+    }
+
+    function hideChestBurst(): void {
+        chestBurst.active = false
+        chestMotes.visible = false
+        chestRing.visible = false
+    }
+
+    function hidePylons(): void {
+        pylonsOn = false
+        pylonMesh.visible = false
+        pylonSegs.visible = false
+    }
+
+    function hideCues(): void {
+        cuesOn = false
+        faceChevron.visible = false
+        backstabArc.visible = false
+        highGroundRing.visible = false
+    }
+
+    function hideFireball(): void {
+        fireball.active = false
+        fireOrb.visible = false
+        fireCore.visible = false
+        fireMotes.visible = false
+        fireBurst.visible = false
+    }
+
+    function hideLightning(): void {
+        lightning.active = false
+        for (let i = 0; i < boltSegs.length; i++) boltSegs[i].visible = false
+        shockRing.visible = false
+        boltSparks.visible = false
+    }
+
+    function hideAirShield(): void {
+        airShield.active = false
+        airFollow = null
+        airDome.visible = false
+        airWire.visible = false
+        airSwirl.visible = false
+    }
+
+    function hideWeakness(): void {
+        weakness.active = false
+        for (let i = 0; i < weakRings.length; i++) weakRings[i].visible = false
+        weakGlyphs.visible = false
+    }
+
+    function hideHaste(): void {
+        haste.active = false
+        hasteFollow = null
+        for (let i = 0; i < hasteRings.length; i++) hasteRings[i].visible = false
+        hasteRibbon.visible = false
+    }
+
+    function hideSense(): void {
+        sense.active = false
+        senseRing.visible = false
+        for (let i = 0; i < senseStars.length; i++) {
+            senseStars[i].visible = false
+            senseLife[i] = 0
+        }
+    }
+
+    function hideHeal(): void {
+        heal.active = false
+        healMotes.visible = false
+        healHelix.visible = false
+    }
+
+    function tickChestBurst(dt: number): void {
+        if (!chestBurst.active) return
+        chestBurst.age += dt
+        const t = chestBurst.age / 0.85
+        if (t >= 1) {
+            hideChestBurst()
+            return
+        }
+        const fade = 1 - t
+        chestMotes.visible = true
+        chestRing.visible = true
+        chestMotes.position.set(chestBurst.x, chestBurst.y, chestBurst.z)
+        for (let i = 0; i < CHEST_MOTE_COUNT; i++) {
+            const ang = i * 0.7
+            const rad = 0.08 + t * (0.18 + (i % 4) * 0.06)
+            dummy.position.set(Math.cos(ang) * rad, t * (1.15 + (i % 5) * 0.12), Math.sin(ang) * rad)
+            dummy.rotation.set(t * 4, ang, 0.3)
+            dummy.scale.setScalar(1 - t * 0.35)
+            dummy.updateMatrix()
+            chestMotes.setMatrixAt(i, dummy.matrix)
+        }
+        chestMotes.instanceMatrix.needsUpdate = true
+        setOpacity(chestMotes.material as THREE.Material, fade * 0.95)
+        chestRing.position.set(chestBurst.x, groundY(chestBurst.x, chestBurst.y, chestBurst.z) + 0.06, chestBurst.z)
+        chestRing.scale.setScalar(0.6 + t * 2.4)
+        setOpacity(chestRing.material as THREE.Material, fade * 0.7)
+    }
+
+    function tickPylons(dt: number): void {
+        if (!pylonsOn) return
+        pylonAge += dt
+        const sampler = pylonHeightAt
+        const teal = lin(pylonMode === 'close' ? '#f6ad55' : '#4fd1c5')
+        const gold = lin(pylonMode === 'close' ? '#fc8181' : '#f6d365')
+        pylonMesh.visible = true
+        pylonSegs.visible = true
+        for (let i = 0; i < PYLON_COUNT; i++) {
+            const ang = (i / PYLON_COUNT) * Math.PI * 2
+            const px = pylonX + Math.cos(ang) * pylonRadius
+            const pz = pylonZ + Math.sin(ang) * pylonRadius
+            const py = sampleY(px, 0, pz, sampler) + 0.35
+            const bob = reduceMotion ? 0 : Math.sin(pylonAge * 2.6 + i * 0.4) * 0.06
+            dummy.position.set(px, py + bob, pz)
+            dummy.rotation.set(0.2, pylonAge * 1.4 + i, 0.15)
+            dummy.scale.setScalar(pylonMode === 'close' ? 0.82 : 1)
+            dummy.updateMatrix()
+            pylonMesh.setMatrixAt(i, dummy.matrix)
+            const tint = i % 2 === 0 ? teal : gold
+            pylonMesh.setColorAt(i, tint)
+            const next = (i + 1) % PYLON_COUNT
+            const nx = pylonX + Math.cos((next / PYLON_COUNT) * Math.PI * 2) * pylonRadius
+            const nz = pylonZ + Math.sin((next / PYLON_COUNT) * Math.PI * 2) * pylonRadius
+            const ny = sampleY(nx, 0, nz, sampler) + 0.35
+            const mx = (px + nx) * 0.5
+            const mz = (pz + nz) * 0.5
+            const my = (py + ny) * 0.5
+            const len = Math.hypot(nx - px, nz - pz)
+            dummy.position.set(mx, my, mz)
+            dummy.rotation.set(0, Math.atan2(-(nz - pz), nx - px), 0)
+            dummy.scale.set(Math.max(0.2, len), 1, 1)
+            dummy.updateMatrix()
+            pylonSegs.setMatrixAt(i, dummy.matrix)
+        }
+        pylonMesh.instanceMatrix.needsUpdate = true
+        if (pylonMesh.instanceColor != null) pylonMesh.instanceColor.needsUpdate = true
+        pylonSegs.instanceMatrix.needsUpdate = true
+        setOpacity(pylonMesh.material as THREE.Material, 0.9)
+        setOpacity(pylonSegs.material as THREE.Material, 0.42)
+    }
+
+    function tickCues(dt: number): void {
+        if (!cuesOn) return
+        cueAge += dt
+        const sampler = cueHeightAt
+        if (cueTarget != null) {
+            const ty = cueTarget.y == null ? sampleY(cueTarget.x, 0, cueTarget.z, sampler) : cueTarget.y
+            const gy = sampleY(cueTarget.x, ty, cueTarget.z, sampler)
+            faceChevron.visible = true
+            const fx = Math.sin(cueYaw)
+            const fz = Math.cos(cueYaw)
+            faceChevron.position.set(cueTarget.x + fx * 0.78, gy + 0.07, cueTarget.z + fz * 0.78)
+            faceChevron.rotation.set(Math.PI / 2, cueYaw, 0)
+            backstabArc.visible = true
+            backstabArc.position.set(cueTarget.x, gy + 0.05, cueTarget.z)
+            backstabArc.rotation.set(-Math.PI / 2, cueYaw + Math.PI, 0)
+            const glow = cueBackstab ? 0.82 : 0.38
+            const pulse = reduceMotion ? glow : glow + Math.sin(cueAge * 5) * 0.08
+            setOpacity(backstabArc.material as THREE.Material, pulse)
+            const arcMat = backstabArc.material as THREE.MeshBasicMaterial
+            arcMat.color.copy(lin(cueBackstab ? '#f6d56a' : '#c4b5fd'))
+        } else {
+            faceChevron.visible = false
+            backstabArc.visible = false
+        }
+        if (cueHigh && cuePlayer != null) {
+            const py = cuePlayer.y == null ? sampleY(cuePlayer.x, 0, cuePlayer.z, sampler) : cuePlayer.y
+            highGroundRing.visible = true
+            highGroundRing.position.set(cuePlayer.x, sampleY(cuePlayer.x, py, cuePlayer.z, sampler) + 0.06, cuePlayer.z)
+            const pulse = reduceMotion ? 0.55 : 0.48 + Math.sin(cueAge * 3.2) * 0.12
+            setOpacity(highGroundRing.material as THREE.Material, pulse)
+        } else {
+            highGroundRing.visible = false
+        }
+    }
+
+    function tickFireball(dt: number): void {
+        if (!fireball.active) return
+        fireball.age += dt
+        const travel = 0.55
+        const t = fireball.age / fireball.life
+        if (t >= 1) {
+            hideFireball()
+            return
+        }
+        const u = clamp01(fireball.age / travel)
+        const arc = Math.sin(u * Math.PI) * 1.15
+        const x = fireFrom.x + (fireTo.x - fireFrom.x) * u
+        const y = fireFrom.y + (fireTo.y - fireFrom.y) * u + arc
+        const z = fireFrom.z + (fireTo.z - fireFrom.z) * u
+        if (u < 1) {
+            fireOrb.visible = true
+            fireCore.visible = true
+            fireMotes.visible = true
+            fireBurst.visible = false
+            fireOrb.position.set(x, y, z)
+            fireCore.position.set(x, y, z)
+            fireOrb.scale.setScalar(1 + Math.sin(fireball.age * 14) * 0.08)
+            setOpacity(fireOrb.material as THREE.Material, 0.92)
+            setOpacity(fireCore.material as THREE.Material, 0.95)
+            fireMotes.position.set(x, y, z)
+            for (let i = 0; i < FIRE_MOTE_COUNT; i++) {
+                const back = i / FIRE_MOTE_COUNT
+                dummy.position.set(
+                    -(fireTo.x - fireFrom.x) * 0.08 * back,
+                    -0.04 * back + Math.sin(fireball.age * 8 + i) * 0.05,
+                    -(fireTo.z - fireFrom.z) * 0.08 * back
+                )
+                dummy.rotation.set(fireball.age * 4, i, 0)
+                dummy.scale.setScalar(1 - back * 0.5)
+                dummy.updateMatrix()
+                fireMotes.setMatrixAt(i, dummy.matrix)
+            }
+            fireMotes.instanceMatrix.needsUpdate = true
+            setOpacity(fireMotes.material as THREE.Material, 0.85)
+        } else {
+            fireOrb.visible = false
+            fireCore.visible = false
+            fireMotes.visible = false
+            const burstT = (fireball.age - travel) / (fireball.life - travel)
+            fireBurst.visible = true
+            fireBurst.position.set(fireTo.x, fireTo.y, fireTo.z)
+            fireBurst.scale.setScalar(0.6 + burstT * 2.4)
+            setOpacity(fireBurst.material as THREE.Material, (1 - burstT) * 0.9)
+        }
+    }
+
+    function tickLightning(dt: number): void {
+        if (!lightning.active) return
+        lightning.age += dt
+        const t = lightning.age / lightning.life
+        if (t >= 1) {
+            hideLightning()
+            return
+        }
+        const fade = t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45
+        const flash = t < 0.12 ? 1 : 0.55 + Math.sin(lightning.age * 40) * 0.25
+        let prevX = lightning.x
+        let prevY = lightning.y + 7.2
+        let prevZ = lightning.z
+        for (let i = 0; i < LIGHTNING_SEGS; i++) {
+            const u = (i + 1) / LIGHTNING_SEGS
+            const nx = lightning.x + Math.sin(i * 2.1 + lightning.age * 18) * 0.22 * (1 - u)
+            const ny = lightning.y + 7.2 * (1 - u)
+            const nz = lightning.z + Math.cos(i * 1.7 + lightning.age * 14) * 0.18 * (1 - u)
+            const mx = (prevX + nx) * 0.5
+            const my = (prevY + ny) * 0.5
+            const mz = (prevZ + nz) * 0.5
+            const dx = nx - prevX
+            const dy = ny - prevY
+            const dz = nz - prevZ
+            const len = Math.max(0.2, Math.hypot(dx, dy, dz))
+            boltSegs[i].visible = true
+            boltSegs[i].position.set(mx, my, mz)
+            boltSegs[i].scale.set(1, len, 1)
+            boltSegs[i].lookAt(nx, ny, nz)
+            boltSegs[i].rotateX(Math.PI / 2)
+            setOpacity(boltSegs[i].material as THREE.Material, fade * flash)
+            prevX = nx
+            prevY = ny
+            prevZ = nz
+        }
+        shockRing.visible = true
+        shockRing.position.set(lightning.x, groundY(lightning.x, lightning.y, lightning.z) + 0.06, lightning.z)
+        shockRing.scale.setScalar(0.6 + t * 2.2)
+        setOpacity(shockRing.material as THREE.Material, fade * 0.7)
+        boltSparks.visible = true
+        boltSparks.position.set(lightning.x, lightning.y + 0.2, lightning.z)
+        for (let i = 0; i < 10; i++) {
+            const ang = i * 0.63 + lightning.age * 8
+            dummy.position.set(Math.cos(ang) * t * 0.7, t * 0.4, Math.sin(ang) * t * 0.7)
+            dummy.rotation.set(t * 5, ang, 0)
+            dummy.scale.setScalar(1)
+            dummy.updateMatrix()
+            boltSparks.setMatrixAt(i, dummy.matrix)
+        }
+        boltSparks.instanceMatrix.needsUpdate = true
+        setOpacity(boltSparks.material as THREE.Material, fade)
+    }
+
+    function tickAirShield(dt: number): void {
+        if (!airShield.active) return
+        airShield.age += dt
+        if (airShield.age >= airShield.life) {
+            hideAirShield()
+            return
+        }
+        placeFollow(airShield, airFollow)
+        const fadeIn = clamp01(airShield.age / 0.16)
+        const fadeOut = airShield.life - airShield.age < 0.3 ? (airShield.life - airShield.age) / 0.3 : 1
+        const fade = fadeIn * fadeOut
+        airDome.visible = true
+        airWire.visible = true
+        airSwirl.visible = true
+        airDome.position.set(airShield.x, airShield.y + 0.95, airShield.z)
+        airWire.position.copy(airDome.position)
+        airSwirl.position.set(airShield.x, airShield.y + 0.2, airShield.z)
+        airWire.rotation.y = airShield.age * 0.55 * motion
+        airSwirl.rotation.y = airShield.age * 1.8 * motion
+        setOpacity(airDome.material as THREE.Material, 0.16 * fade)
+        setOpacity(airWire.material as THREE.Material, 0.7 * fade)
+        setOpacity(airSwirl.material as THREE.Material, 0.55 * fade)
+    }
+
+    function tickWeakness(dt: number): void {
+        if (!weakness.active) return
+        weakness.age += dt
+        const t = weakness.age / weakness.life
+        if (t >= 1) {
+            hideWeakness()
+            return
+        }
+        const fade = t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25
+        for (let i = 0; i < weakRings.length; i++) {
+            const drop = ((t + i * 0.22) % 1)
+            weakRings[i].visible = true
+            weakRings[i].position.set(weakness.x, weakness.y + 1.7 - drop * 1.5, weakness.z)
+            weakRings[i].rotation.z = weakness.age * 1.4 + i
+            weakRings[i].scale.setScalar(0.7 + drop * 0.45)
+            setOpacity(weakRings[i].material as THREE.Material, fade * (0.75 - drop * 0.25))
+        }
+        weakGlyphs.visible = true
+        weakGlyphs.position.set(weakness.x, weakness.y, weakness.z)
+        for (let i = 0; i < 6; i++) {
+            const ang = weakness.age * 1.8 + i * (Math.PI / 3)
+            dummy.position.set(Math.cos(ang) * 0.62, 1.35 - ((t + i * 0.1) % 1) * 1.1, Math.sin(ang) * 0.62)
+            dummy.rotation.set(weakness.age, ang, 0.4)
+            dummy.scale.setScalar(0.85 + Math.sin(weakness.age * 4 + i) * 0.12)
+            dummy.updateMatrix()
+            weakGlyphs.setMatrixAt(i, dummy.matrix)
+        }
+        weakGlyphs.instanceMatrix.needsUpdate = true
+        setOpacity(weakGlyphs.material as THREE.Material, fade * 0.9)
+    }
+
+    function tickHaste(dt: number): void {
+        if (!haste.active) return
+        haste.age += dt
+        if (haste.age >= haste.life) {
+            hideHaste()
+            return
+        }
+        placeFollow(haste, hasteFollow)
+        const fadeIn = clamp01(haste.age / 0.12)
+        const fadeOut = haste.life - haste.age < 0.25 ? (haste.life - haste.age) / 0.25 : 1
+        const fade = fadeIn * fadeOut
+        for (let i = 0; i < hasteRings.length; i++) {
+            hasteRings[i].visible = true
+            hasteRings[i].position.set(haste.x, haste.y + 0.35 + i * 0.28, haste.z)
+            hasteRings[i].rotation.z = haste.age * (3.2 + i) * motion
+            hasteRings[i].scale.setScalar(1 + Math.sin(haste.age * 6 + i) * 0.06)
+            setOpacity(hasteRings[i].material as THREE.Material, 0.7 * fade)
+        }
+        hasteRibbon.visible = true
+        hasteRibbon.position.set(haste.x, haste.y + 0.15, haste.z)
+        hasteRibbon.rotation.y = haste.age * 4.4 * motion
+        setOpacity(hasteRibbon.material as THREE.Material, 0.55 * fade)
+    }
+
+    function tickSense(dt: number): void {
+        if (!sense.active) return
+        sense.age += dt
+        if (sense.age >= sense.life) {
+            hideSense()
+            return
+        }
+        const t = sense.age / sense.life
+        const radius = 1.1 + easeOut(Math.min(1, sense.age / 1.4)) * senseMax
+        const fade = t < 0.75 ? 0.8 : 0.8 * (1 - (t - 0.75) / 0.25)
+        senseRing.visible = true
+        writeTerrainRing(senseRingGeo, sense.x, sense.z, radius, 0.42, sense.y, heightAt)
+        setOpacity(senseRing.material as THREE.Material, fade)
+        for (let i = 0; i < senseStars.length; i++) {
+            if (senseLife[i] <= 0) continue
+            senseLife[i] -= dt
+            if (senseLife[i] <= 0) {
+                senseStars[i].visible = false
+                continue
+            }
+            senseStars[i].visible = true
+            senseStars[i].rotation.y = sense.age * 1.6 + i
+            senseStars[i].position.y += 0
+            const bob = reduceMotion ? 0 : Math.sin(sense.age * 3 + i) * 0.06
+            senseStars[i].position.y = (senseStars[i].userData.baseY as number) + 1.7 + bob
+            setOpacity(senseStars[i].material as THREE.Material, Math.min(1, senseLife[i] / 0.35) * 0.9)
+        }
+    }
+
+    function tickHeal(dt: number): void {
+        if (!heal.active) return
+        heal.age += dt
+        const t = heal.age / heal.life
+        if (t >= 1) {
+            hideHeal()
+            return
+        }
+        const fade = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3
+        healMotes.visible = true
+        healHelix.visible = true
+        healMotes.position.set(heal.x, heal.y, heal.z)
+        healHelix.position.set(heal.x, heal.y, heal.z)
+        healHelix.rotation.y = heal.age * 2.4 * motion
+        healHelix.scale.set(1, Math.max(0.1, easeOut(t)), 1)
+        setOpacity(healHelix.material as THREE.Material, 0.7 * fade)
+        for (let i = 0; i < HEAL_MOTE_COUNT; i++) {
+            const ang = i * 0.55 + heal.age * 2.2 * motion
+            const rad = 0.18 + (i % 4) * 0.07
+            dummy.position.set(Math.cos(ang) * rad, t * (1.4 + (i % 5) * 0.16), Math.sin(ang) * rad)
+            dummy.rotation.set(heal.age * 2, ang, 0.2)
+            dummy.scale.setScalar(1.15 + (i % 3) * 0.18)
+            dummy.updateMatrix()
+            healMotes.setMatrixAt(i, dummy.matrix)
+            healMotes.setColorAt(i, lin(i % 2 === 0 ? '#9ae6b4' : '#f6d56a'))
+        }
+        healMotes.instanceMatrix.needsUpdate = true
+        if (healMotes.instanceColor != null) healMotes.instanceColor.needsUpdate = true
+        setOpacity(healMotes.material as THREE.Material, fade * 0.92)
+    }
+
     const api: VfxSystem = {
         triggerGaleLift(x: number, y: number, z: number): void {
             gale.active = true
@@ -884,6 +1506,132 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
             slot.z = z - nz * 0.4
             glideMeshes[index].rotation.set(0.15, Math.atan2(nx, nz), 0.08)
         },
+        triggerChestOpenBurst(x: number, y: number, z: number): void {
+            chestBurst.active = true
+            chestBurst.age = 0
+            chestBurst.life = 0.85
+            chestBurst.x = x
+            chestBurst.y = y
+            chestBurst.z = z
+        },
+        setMovementPylons(opts: {
+            active: boolean
+            x: number
+            z: number
+            radius: number
+            mode: 'free' | 'close'
+            heightAt?: (x: number, z: number) => number
+        }): void {
+            if (opts == null || opts.active !== true) {
+                hidePylons()
+                return
+            }
+            pylonsOn = true
+            pylonX = opts.x
+            pylonZ = opts.z
+            pylonRadius = opts.radius > 0 ? opts.radius : 4
+            pylonMode = opts.mode === 'close' ? 'close' : 'free'
+            pylonHeightAt = opts.heightAt
+            const segMat = pylonSegs.material as THREE.MeshBasicMaterial
+            segMat.color.copy(lin(pylonMode === 'close' ? '#f6ad55' : '#f6d365'))
+        },
+        setTacticalCues(opts: {
+            active?: boolean
+            targetPos?: { x: number, y?: number, z: number } | null
+            targetYaw?: number
+            inMeleeRange?: boolean
+            backstabActive?: boolean
+            highGround?: boolean
+            playerPos?: { x: number, y?: number, z: number } | null
+            heightAt?: (x: number, z: number) => number
+        }): void {
+            if (opts == null || opts.active === false) {
+                hideCues()
+                return
+            }
+            cuesOn = true
+            cueTarget = opts.targetPos == null ? null : opts.targetPos
+            cueYaw = opts.targetYaw == null ? 0 : opts.targetYaw
+            cueBackstab = opts.backstabActive === true
+            cueHigh = opts.highGround === true
+            cuePlayer = opts.playerPos == null ? null : opts.playerPos
+            cueHeightAt = opts.heightAt
+        },
+        triggerFireball(from: { x: number, y: number, z: number }, to: { x: number, y: number, z: number }): void {
+            fireball.active = true
+            fireball.age = 0
+            fireball.life = 0.9
+            fireFrom = { x: from.x, y: from.y, z: from.z }
+            fireTo = { x: to.x, y: to.y, z: to.z }
+            fireball.x = from.x
+            fireball.y = from.y
+            fireball.z = from.z
+        },
+        triggerLightning(target: { x: number, y: number, z: number }): void {
+            lightning.active = true
+            lightning.age = 0
+            lightning.life = 0.55
+            lightning.x = target.x
+            lightning.y = target.y
+            lightning.z = target.z
+        },
+        triggerAirShield(followTarget: THREE.Object3D | null, x: number, y: number, z: number, duration?: number): void {
+            airShield.active = true
+            airShield.age = 0
+            airShield.life = duration == null || duration <= 0 ? 4 : duration
+            airShield.x = x
+            airShield.y = y
+            airShield.z = z
+            airFollow = followTarget
+        },
+        triggerWeakness(target: { x: number, y: number, z: number }): void {
+            weakness.active = true
+            weakness.age = 0
+            weakness.life = 1.35
+            weakness.x = target.x
+            weakness.y = target.y
+            weakness.z = target.z
+        },
+        triggerHaste(followTarget: THREE.Object3D | null, x: number, y: number, z: number, duration?: number): void {
+            haste.active = true
+            haste.age = 0
+            haste.life = duration == null || duration <= 0 ? 3 : duration
+            haste.x = x
+            haste.y = y
+            haste.z = z
+            hasteFollow = followTarget
+        },
+        triggerSenseAura(x: number, y: number, z: number, targets?: SpiritTarget[], maxRadius?: number): void {
+            sense.active = true
+            sense.age = 0
+            sense.life = 3.2
+            sense.x = x
+            sense.y = y
+            sense.z = z
+            senseMax = maxRadius == null || maxRadius <= 0 ? 36 : maxRadius
+            for (let i = 0; i < senseStars.length; i++) {
+                senseStars[i].visible = false
+                senseLife[i] = 0
+            }
+            if (targets == null) return
+            const count = Math.min(SENSE_BEACON_POOL, targets.length)
+            for (let i = 0; i < count; i++) {
+                const target = targets[i]
+                const ty = target.y == null ? groundY(target.x, y, target.z) : target.y
+                senseStars[i].visible = true
+                senseStars[i].position.set(target.x, ty + 1.7, target.z)
+                senseStars[i].userData.baseY = ty
+                senseLife[i] = 3.2
+            }
+        },
+        triggerHeal(x: number, y: number, z: number): void {
+            heal.active = true
+            heal.age = 0
+            heal.life = 1.15
+            heal.x = x
+            heal.y = y
+            heal.z = z
+        },
         tick(dt: number): void {
             const step = dt < 0 ? 0 : dt > 0.08 ? 0.08 : dt
             tickGale(step)
@@ -895,12 +1643,32 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
             tickTelegraph(step)
             tickPops(step)
             tickGlide(step)
+            tickChestBurst(step)
+            tickPylons(step)
+            tickCues(step)
+            tickFireball(step)
+            tickLightning(step)
+            tickAirShield(step)
+            tickWeakness(step)
+            tickHaste(step)
+            tickSense(step)
+            tickHeal(step)
         },
         dispose(): void {
             hideGale()
             hideSpin()
             hideAegis()
             hidePulse()
+            hideChestBurst()
+            hidePylons()
+            hideCues()
+            hideFireball()
+            hideLightning()
+            hideAirShield()
+            hideWeakness()
+            hideHaste()
+            hideSense()
+            hideHeal()
             dizzy.active = false
             telegraphSlot.active = false
             if (root.parent != null) root.parent.remove(root)
@@ -915,6 +1683,7 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
             })
             starGeo.dispose()
             starMat.dispose()
+            senseStarGeo.dispose()
         },
     }
     return api

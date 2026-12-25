@@ -278,21 +278,21 @@ export function buildBiomePixels(spec: WorldSpec, seed: number): Uint8Array {
                     b = mixByte(b, 107, 0.1)
                 }
             } else if (kind === 'ember') {
-                r = mixByte(rock[0], 68, n * 0.55)
-                g = mixByte(rock[1], 61, n * 0.5)
-                b = mixByte(rock[2], 68, n * 0.55)
-                r = mixByte(r, 52, 0.28)
-                g = mixByte(g, 46, 0.28)
-                b = mixByte(b, 56, 0.28)
+                r = mixByte(rock[0], 76, n * 0.55)
+                g = mixByte(rock[1], 68, n * 0.5)
+                b = mixByte(rock[2], 76, n * 0.55)
+                r = mixByte(r, 58, 0.28)
+                g = mixByte(g, 52, 0.28)
+                b = mixByte(b, 63, 0.28)
                 const crack = Math.abs(Math.sin(x * 0.11 + n * 4.0) * Math.cos(y * 0.1 - n2 * 3.4))
-                if (crack > 0.9) {
-                    r = mixByte(r, 240, 0.62)
-                    g = mixByte(g, 110, 0.48)
-                    b = mixByte(b, 36, 0.28)
-                } else if (n2 > 0.86) {
-                    r = mixByte(r, 240, 0.22)
-                    g = mixByte(g, 138, 0.16)
-                    b = mixByte(b, 48, 0.1)
+                if (crack > 0.88) {
+                    r = mixByte(r, 255, 0.72)
+                    g = mixByte(g, 110, 0.58)
+                    b = mixByte(b, 38, 0.34)
+                } else if (n2 > 0.84) {
+                    r = mixByte(r, 255, 0.28)
+                    g = mixByte(g, 110, 0.2)
+                    b = mixByte(b, 38, 0.12)
                 }
             } else if (kind === 'frost') {
                 r = mixByte(r, 230, 0.28 + n * 0.16)
@@ -329,9 +329,9 @@ export function buildBiomePixels(spec: WorldSpec, seed: number): Uint8Array {
             pixels[i + 1] = mixByte(pixels[i + 1], 203, 0.22)
             pixels[i + 2] = mixByte(pixels[i + 2], 224, 0.28)
         } else if (kind === 'ember') {
-            pixels[i] = mixByte(pixels[i], 240, 0.28)
-            pixels[i + 1] = mixByte(pixels[i + 1], 120, 0.18)
-            pixels[i + 2] = mixByte(pixels[i + 2], 42, 0.1)
+            pixels[i] = mixByte(pixels[i], 255, 0.34)
+            pixels[i + 1] = mixByte(pixels[i + 1], 110, 0.22)
+            pixels[i + 2] = mixByte(pixels[i + 2], 38, 0.12)
         }
     }
     return pixels
