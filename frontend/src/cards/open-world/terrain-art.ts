@@ -81,14 +81,14 @@ export function terrainLookFor(kind: TerrainBiome, spec: WorldSpec): TerrainLook
     }
     if (kind === 'ember') {
         return paintFromPalette({
-            low: spec.palette.low || '#443d44',
-            high: '#52484f',
-            slope: '#443d44',
-            dirt: '#4a4248',
-            rock: spec.palette.rock || '#2e2a33',
+            low: spec.palette.low || '#4c444c',
+            high: '#5c5158',
+            slope: '#4c444c',
+            dirt: '#534a50',
+            rock: spec.palette.rock || '#343038',
             haze: haze || '#ea9b68',
             wet: '#3a3238',
-        }, spec, '#443d44')
+        }, spec, '#4c444c')
     }
     if (kind === 'frost') {
         return paintFromPalette({
@@ -226,15 +226,16 @@ const FRAG_PAINT = [
     '  float plate = owFbm(owXz / 2.4 + 2.2);',
     '  owPaint *= mix(0.96, 1.10, plate);',
     '  float vein = abs(sin(owXz.x * 0.21 + owMacro * 5.0) * cos(owXz.y * 0.17 - owBrush * 4.0));',
-    '  float crack = smoothstep(0.84, 0.97, vein);',
-    '  owPaint = mix(owPaint, vec3(0.941, 0.357, 0.141), crack * 0.62);',
-    '  owPaint = mix(owPaint, vec3(1.0, 0.886, 0.439), crack * crack * 0.42);',
+    '  float crack = smoothstep(0.90, 0.985, vein);',
+    '  owPaint = mix(owPaint, vec3(1.0, 0.431, 0.149), crack * 0.78);',
+    '  owPaint = mix(owPaint, vec3(1.0, 0.886, 0.439), crack * crack * 0.38);',
     '  float pool = smoothstep(0.78, 0.94, owFbm(owXz / 7.4 + 3.6));',
     '  owPaint = mix(owPaint, vec3(0.980, 0.520, 0.180), pool * 0.28);',
     '  float ash = smoothstep(0.58, 0.82, owFbm(owXz / 5.2 - 1.4));',
     '  owPaint = mix(owPaint, uHigh, ash * 0.32);',
     '  float spawnLift = 1.0 - smoothstep(2.4, 9.5, length(owXz));',
-    '  owPaint = mix(owPaint, mix(uLow, uHigh, 0.35), spawnLift * 0.22);',
+    '  owPaint = mix(owPaint, mix(uLow, uHigh, 0.48), spawnLift * 0.18);',
+    '  owPaint *= mix(1.0, 1.12, spawnLift);',
     '}',
     'if (uKind > 2.5 && uKind < 3.5) {',
     '  owPaint = mix(owPaint, uSlope, (1.0 - owMacro) * 0.28);',
@@ -272,7 +273,7 @@ const FRAG_PAINT = [
     '  owBasalt = mix(owBasalt, vec3(0.431, 0.353, 0.333), owNy * 0.35);',
     '  owPaint = mix(owPaint, owBasalt, owStrata * 0.72 + owCliff * 0.28);',
     '  float owMagma = owCrack * owStrata;',
-    '  owPaint = mix(owPaint, vec3(1.0, 0.431, 0.149), owMagma * 0.78);',
+    '  owPaint = mix(owPaint, vec3(1.0, 0.431, 0.149), owMagma * 0.88);',
     '  float owRim = pow(1.0 - owNy, 1.6) * 0.22;',
     '  owPaint += vec3(0.42, 0.22, 0.12) * owRim;',
     '}',
