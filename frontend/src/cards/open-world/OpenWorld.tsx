@@ -222,6 +222,10 @@ export default function OpenWorld(): JSX.Element {
     const battleRef = useRef<BattleState>(emptyBattle())
     const lastHealthRef = useRef(100)
     const victoryPaid = useRef(false)
+    const lastPoseRef = useRef<{ x: number, z: number } | null>(null)
+    const holdEngageRef = useRef(false)
+    const holdAnchorRef = useRef<{ x: number, z: number } | null>(null)
+    const talkPauseUntilRef = useRef(0)
     abilityRef.current = abilityState
     battleRef.current = battleState
     const castAbilityRef = useRef<(id: AbilityId) => void>(() => undefined)
@@ -645,8 +649,34 @@ export default function OpenWorld(): JSX.Element {
             abilityRef.current = nextAbilities
             setAbilityState(nextAbilities)
             let nextBattle = battleRef.current
-            if (nextBattle.mode === 'idle' && dialogueRef.current == null) {
+            const worldNow = worldRef.current as (WorldHandle & {
+                pose?: () => { x: number, z: number }
+                setCombatMode?: (on: boolean, detail?: unknown) => void
+            }) | null
+            const pose = worldNow != null && typeof worldNow.pose === 'function' ? worldNow.pose() : null
+            if (pose != null && lastPoseRef.current != null) {
+                const jumped = Math.hypot(pose.x - lastPoseRef.current.x, pose.z - lastPoseRef.current.z) > 6
+                if (jumped) {
+                    holdEngageRef.current = true
+                    holdAnchorRef.current = { x: pose.x, z: pose.z }
+                } else if (holdEngageRef.current && holdAnchorRef.current != null) {
+                    const walked = Math.hypot(pose.x - holdAnchorRef.current.x, pose.z - holdAnchorRef.current.z)
+                    if (walked > 0.45) holdEngageRef.current = false
+                }
+            }
+            if (pose != null) lastPoseRef.current = { x: pose.x, z: pose.z }
+            if (nextBattle.mode === 'idle' && dialogueRef.current == null && holdEngageRef.current !== true) {
                 nextBattle = maybeEngage(nextBattle, worldRef.current, 7.5)
+            }
+            const talking = dialogueRef.current != null || performance.now() < talkPauseUntilRef.current
+            if (talking) worldNow?.setCombatMode?.(false)
+            else if (nextBattle.aidyn != null && (nextBattle.mode === 'player-turn' || nextBattle.mode === 'enemy-turn' || nextBattle.mode === 'locked')) {
+                worldNow?.setCombatMode?.(true, {
+                    ringCenter: nextBattle.aidyn.ringCenter,
+                    ringRadius: nextBattle.aidyn.ringRadius,
+                    closeCombat: nextBattle.aidyn.closeCombat,
+                    targetId: nextBattle.aidyn.targetId,
+                })
             }
             if (nextBattle.mode === 'victory' && nextBattle.victory != null && !victoryPaid.current) {
                 victoryPaid.current = true
@@ -976,8 +1006,11 @@ export default function OpenWorld(): JSX.Element {
             speakerScreen: () => (worldRef.current == null ? null : worldRef.current.speakerScreen()),
             frameLandmark: (id?: string): boolean => worldRef.current != null && worldRef.current.frameLandmark(id),
             talkTo: (id: string): boolean => {
-                const world = worldRef.current
-                if (world == null || world.frameTalk(id) !== true) return false
+                const world = worldRef.current as (WorldHandle & { setCombatMode?: (on: boolean, detail?: unknown) => void }) | null
+                if (world == null) return false
+                talkPauseUntilRef.current = performance.now() + 800
+                world.setCombatMode?.(false)
+                if (world.frameTalk(id) !== true) return false
                 inputRef.current.interact = true
                 return true
             },
@@ -991,7 +1024,12 @@ export default function OpenWorld(): JSX.Element {
                 }
             },
             choose: (index: number): void => { chooseRef.current(index) },
-            interact: (): void => { inputRef.current.interact = true },
+            interact: (): void => {
+                talkPauseUntilRef.current = performance.now() + 800
+                const world = worldRef.current as (WorldHandle & { setCombatMode?: (on: boolean) => void }) | null
+                world?.setCombatMode?.(false)
+                inputRef.current.interact = true
+            },
             quests: (): (QuestProgress & { title: string })[] => {
                 const defs = specRef.current.quests || []
                 return questRef.current.map(row => {

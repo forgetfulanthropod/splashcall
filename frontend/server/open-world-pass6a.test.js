@@ -162,6 +162,24 @@ test('battle lock ignores peaceful villagers and flee disengages', function () {
     const targets = collectTargets(world)
     assert.equal(targets.length, 1)
     assert.equal(targets[0].id, 'boar')
+    const meadow = {
+        pose: function () { return { x: 0, z: 0 } },
+        getCombatActors: function () {
+            return [
+                { id: 'player', team: 'player', hostile: false, x: 0, z: 0 },
+                { id: 'foe-moss-slime-3', team: 'foe', hostile: true, x: 7, z: -62 },
+            ]
+        },
+        getWildFoes: function () {
+            return [{ id: 'foe-moss-slime-3', state: 'idle', x: 7, z: -62, defeated: false }]
+        },
+        npcs: function () { return [] },
+    }
+    assert.equal(collectTargets(meadow).length, 0)
+    meadow.getWildFoes = function () {
+        return [{ id: 'foe-moss-slime-3', state: 'aggro', x: 7, z: -62, defeated: false }]
+    }
+    assert.equal(collectTargets(meadow).length, 1)
 })
 
 test('a turn-based attack lowers foe HP and then the foe answers', function () {

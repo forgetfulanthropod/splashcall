@@ -36,6 +36,17 @@ function isHostileMood(mood) {
     return mood === 'aggro' || mood === 'provoked' || mood === 'hostile'
 }
 
+function wildFoeReady(world, id) {
+    if (world == null || typeof world.getWildFoes !== 'function') return true
+    const wild = world.getWildFoes() || []
+    for (let i = 0; i < wild.length; i++) {
+        if (wild[i] == null || wild[i].id !== id) continue
+        if (wild[i].defeated === true) return false
+        return wild[i].state === 'aggro' || wild[i].state === 'stagger' || wild[i].struck === true
+    }
+    return true
+}
+
 function collectTargets(world) {
     const out = []
     if (world == null) return out
@@ -44,7 +55,8 @@ function collectTargets(world) {
         const actors = world.getCombatActors() || []
         for (let i = 0; i < actors.length; i++) {
             const actor = actors[i]
-            if (actor == null || actor.id == null || isPeacefulTarget(actor)) continue
+            if (actor == null || actor.id == null || actor.team === 'player' || isPeacefulTarget(actor)) continue
+            if (actor.team === 'foe' && wildFoeReady(world, actor.id) !== true) continue
             seen[actor.id] = true
             out.push(actor)
         }
@@ -53,7 +65,8 @@ function collectTargets(world) {
         const wild = world.getWildFoes() || []
         for (let i = 0; i < wild.length; i++) {
             const foe = wild[i]
-            if (foe == null || foe.id == null || seen[foe.id] || isPeacefulTarget(foe)) continue
+            if (foe == null || foe.id == null || seen[foe.id] || foe.defeated === true) continue
+            if (foe.state !== 'aggro' && foe.state !== 'stagger' && foe.struck !== true) continue
             seen[foe.id] = true
             out.push(foe)
         }
