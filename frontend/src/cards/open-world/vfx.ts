@@ -36,6 +36,8 @@ export type VfxSystem = {
         highGround?: boolean
         playerPos?: { x: number, y?: number, z: number } | null
         heightAt?: (x: number, z: number) => number
+        targetMode?: 'melee' | 'ranged' | 'magic'
+        spellColor?: number
     }) => void
     triggerFireball: (from: { x: number, y: number, z: number }, to: { x: number, y: number, z: number }) => void
     triggerLightning: (target: { x: number, y: number, z: number }) => void
@@ -79,6 +81,7 @@ const FIRE_MOTE_COUNT = 12
 const HEAL_MOTE_COUNT = 14
 const LIGHTNING_SEGS = 8
 const SENSE_BEACON_POOL = 10
+const FENCE_SEGS = 48
 
 const dummy = new THREE.Object3D()
 const scratchColor = new THREE.Color()
@@ -488,7 +491,22 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
     const pylonSegs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.025, 0.025), fadeMat('#f6d365', 0.55), PYLON_COUNT)
     pylonSegs.frustumCulled = false
     pylonSegs.visible = false
-    root.add(pylonMesh, pylonSegs)
+    const fenceGeo = new THREE.BufferGeometry()
+    fenceGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FENCE_SEGS * 3), 3))
+    fenceGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(FENCE_SEGS * 3), 3))
+    const fenceLoop = new THREE.LineLoop(
+        fenceGeo,
+        new THREE.LineBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+        })
+    )
+    fenceLoop.frustumCulled = false
+    fenceLoop.visible = false
+    fenceLoop.castShadow = false
+    root.add(pylonMesh, pylonSegs, fenceLoop)
     let pylonsOn = false
     let pylonX = 0
     let pylonZ = 0
@@ -514,7 +532,45 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
     const highGroundRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.78, 24), fadeMat('#f6d365', 0.0))
     highGroundRing.rotation.x = -Math.PI / 2
     highGroundRing.visible = false
-    root.add(faceChevron, backstabArc, highGroundRing)
+    const aimGeo = new THREE.BufferGeometry()
+    aimGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3))
+    const aimLine = new THREE.Line(
+        aimGeo,
+        new THREE.LineBasicMaterial({
+            color: lin('#f6d365'),
+            transparent: true,
+            opacity: 0.88,
+            depthWrite: false,
+        })
+    )
+    aimLine.frustumCulled = false
+    aimLine.visible = false
+    aimLine.castShadow = false
+    const reticle = new THREE.Group()
+    reticle.name = 'ranged-reticle'
+    const reticleRing = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 24), fadeMat('#f6d365', 0.0))
+    reticleRing.rotation.x = -Math.PI / 2
+    const tickN = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.16), fadeMat('#ffe7a0', 0.0))
+    tickN.rotation.x = -Math.PI / 2
+    tickN.position.z = -0.4
+    const tickS = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.16), fadeMat('#ffe7a0', 0.0))
+    tickS.rotation.x = -Math.PI / 2
+    tickS.position.z = 0.4
+    const tickE = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.04), fadeMat('#ffe7a0', 0.0))
+    tickE.rotation.x = -Math.PI / 2
+    tickE.position.x = 0.4
+    const tickW = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.04), fadeMat('#ffe7a0', 0.0))
+    tickW.rotation.x = -Math.PI / 2
+    tickW.position.x = -0.4
+    reticle.add(reticleRing, tickN, tickS, tickE, tickW)
+    reticle.visible = false
+    const magicOuter = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.9, 28), fadeMat('#7ce8ff', 0.0))
+    magicOuter.rotation.x = -Math.PI / 2
+    magicOuter.visible = false
+    const magicInner = new THREE.Mesh(new THREE.RingGeometry(0.38, 0.5, 8), fadeMat('#7ce8ff', 0.0))
+    magicInner.rotation.x = -Math.PI / 2
+    magicInner.visible = false
+    root.add(faceChevron, backstabArc, highGroundRing, aimLine, reticle, magicOuter, magicInner)
     let cuesOn = false
     let cueTarget: { x: number, y?: number, z: number } | null = null
     let cueYaw = 0
@@ -523,6 +579,8 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
     let cuePlayer: { x: number, y?: number, z: number } | null = null
     let cueHeightAt: HeightAt | undefined
     let cueAge = 0
+    let cueMode: 'melee' | 'ranged' | 'magic' = 'melee'
+    let cueSpellColor = 0x7ce8ff
 
     const fireball = makeSlot()
     const fireOrb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), fadeMat('#f6ad55', 0.0))
@@ -981,13 +1039,30 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
         pylonsOn = false
         pylonMesh.visible = false
         pylonSegs.visible = false
+        fenceLoop.visible = false
+    }
+
+    function hideMeleeCues(): void {
+        faceChevron.visible = false
+        backstabArc.visible = false
+        highGroundRing.visible = false
+    }
+
+    function hideRangedCues(): void {
+        aimLine.visible = false
+        reticle.visible = false
+    }
+
+    function hideMagicCues(): void {
+        magicOuter.visible = false
+        magicInner.visible = false
     }
 
     function hideCues(): void {
         cuesOn = false
-        faceChevron.visible = false
-        backstabArc.visible = false
-        highGroundRing.visible = false
+        hideMeleeCues()
+        hideRangedCues()
+        hideMagicCues()
     }
 
     function hideFireball(): void {
@@ -1109,41 +1184,112 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
         pylonSegs.instanceMatrix.needsUpdate = true
         setOpacity(pylonMesh.material as THREE.Material, 0.9)
         setOpacity(pylonSegs.material as THREE.Material, 0.42)
+        const fencePos = fenceGeo.getAttribute('position') as THREE.BufferAttribute
+        const fenceCol = fenceGeo.getAttribute('color') as THREE.BufferAttribute
+        for (let i = 0; i < FENCE_SEGS; i++) {
+            const ang = (i / FENCE_SEGS) * Math.PI * 2
+            const px = pylonX + Math.cos(ang) * pylonRadius
+            const pz = pylonZ + Math.sin(ang) * pylonRadius
+            fencePos.setXYZ(i, px, sampleY(px, 0, pz, sampler) + 0.04, pz)
+            const tint = i % 2 === 0 ? teal : gold
+            fenceCol.setXYZ(i, tint.r, tint.g, tint.b)
+        }
+        fencePos.needsUpdate = true
+        fenceCol.needsUpdate = true
+        fenceLoop.visible = true
+        const fenceMat = fenceLoop.material as THREE.LineBasicMaterial
+        fenceMat.opacity = 0.78
     }
 
     function tickCues(dt: number): void {
         if (!cuesOn) return
         cueAge += dt
         const sampler = cueHeightAt
-        if (cueTarget != null) {
+        const pulse = reduceMotion ? 0.78 : 0.68 + Math.sin(cueAge * 5.2) * 0.12
+        if (cueMode === 'melee') {
+            hideRangedCues()
+            hideMagicCues()
+            if (cueTarget != null) {
+                const ty = cueTarget.y == null ? sampleY(cueTarget.x, 0, cueTarget.z, sampler) : cueTarget.y
+                const gy = sampleY(cueTarget.x, ty, cueTarget.z, sampler)
+                faceChevron.visible = true
+                const fx = Math.sin(cueYaw)
+                const fz = Math.cos(cueYaw)
+                faceChevron.position.set(cueTarget.x + fx * 0.78, gy + 0.07, cueTarget.z + fz * 0.78)
+                faceChevron.rotation.set(Math.PI / 2, cueYaw, 0)
+                backstabArc.visible = true
+                backstabArc.position.set(cueTarget.x, gy + 0.05, cueTarget.z)
+                backstabArc.rotation.set(-Math.PI / 2, cueYaw + Math.PI, 0)
+                const glow = cueBackstab ? 0.82 : 0.38
+                const meleePulse = reduceMotion ? glow : glow + Math.sin(cueAge * 5) * 0.08
+                setOpacity(backstabArc.material as THREE.Material, meleePulse)
+                const arcMat = backstabArc.material as THREE.MeshBasicMaterial
+                arcMat.color.copy(lin(cueBackstab ? '#f6d56a' : '#c4b5fd'))
+            } else {
+                faceChevron.visible = false
+                backstabArc.visible = false
+            }
+            if (cueHigh && cuePlayer != null) {
+                const py = cuePlayer.y == null ? sampleY(cuePlayer.x, 0, cuePlayer.z, sampler) : cuePlayer.y
+                highGroundRing.visible = true
+                highGroundRing.position.set(cuePlayer.x, sampleY(cuePlayer.x, py, cuePlayer.z, sampler) + 0.06, cuePlayer.z)
+                const highPulse = reduceMotion ? 0.55 : 0.48 + Math.sin(cueAge * 3.2) * 0.12
+                setOpacity(highGroundRing.material as THREE.Material, highPulse)
+            } else {
+                highGroundRing.visible = false
+            }
+            return
+        }
+        hideMeleeCues()
+        if (cueMode === 'ranged') {
+            hideMagicCues()
+            if (cueTarget == null) {
+                hideRangedCues()
+                return
+            }
             const ty = cueTarget.y == null ? sampleY(cueTarget.x, 0, cueTarget.z, sampler) : cueTarget.y
             const gy = sampleY(cueTarget.x, ty, cueTarget.z, sampler)
-            faceChevron.visible = true
-            const fx = Math.sin(cueYaw)
-            const fz = Math.cos(cueYaw)
-            faceChevron.position.set(cueTarget.x + fx * 0.78, gy + 0.07, cueTarget.z + fz * 0.78)
-            faceChevron.rotation.set(Math.PI / 2, cueYaw, 0)
-            backstabArc.visible = true
-            backstabArc.position.set(cueTarget.x, gy + 0.05, cueTarget.z)
-            backstabArc.rotation.set(-Math.PI / 2, cueYaw + Math.PI, 0)
-            const glow = cueBackstab ? 0.82 : 0.38
-            const pulse = reduceMotion ? glow : glow + Math.sin(cueAge * 5) * 0.08
-            setOpacity(backstabArc.material as THREE.Material, pulse)
-            const arcMat = backstabArc.material as THREE.MeshBasicMaterial
-            arcMat.color.copy(lin(cueBackstab ? '#f6d56a' : '#c4b5fd'))
-        } else {
-            faceChevron.visible = false
-            backstabArc.visible = false
+            reticle.visible = true
+            reticle.position.set(cueTarget.x, gy + 0.08, cueTarget.z)
+            reticle.scale.setScalar(1 + (reduceMotion ? 0 : Math.sin(cueAge * 6) * 0.06))
+            setOpacity(reticleRing.material as THREE.Material, pulse)
+            setOpacity(tickN.material as THREE.Material, pulse)
+            setOpacity(tickS.material as THREE.Material, pulse)
+            setOpacity(tickE.material as THREE.Material, pulse)
+            setOpacity(tickW.material as THREE.Material, pulse)
+            if (cuePlayer != null) {
+                const py = cuePlayer.y == null ? sampleY(cuePlayer.x, 0, cuePlayer.z, sampler) : cuePlayer.y
+                const aimPos = aimGeo.getAttribute('position') as THREE.BufferAttribute
+                aimPos.setXYZ(0, cuePlayer.x, py + 1.0, cuePlayer.z)
+                aimPos.setXYZ(1, cueTarget.x, ty + 0.9, cueTarget.z)
+                aimPos.needsUpdate = true
+                aimLine.visible = true
+                ;(aimLine.material as THREE.LineBasicMaterial).opacity = 0.72 + (reduceMotion ? 0 : Math.sin(cueAge * 7) * 0.12)
+            } else {
+                aimLine.visible = false
+            }
+            return
         }
-        if (cueHigh && cuePlayer != null) {
-            const py = cuePlayer.y == null ? sampleY(cuePlayer.x, 0, cuePlayer.z, sampler) : cuePlayer.y
-            highGroundRing.visible = true
-            highGroundRing.position.set(cuePlayer.x, sampleY(cuePlayer.x, py, cuePlayer.z, sampler) + 0.06, cuePlayer.z)
-            const pulse = reduceMotion ? 0.55 : 0.48 + Math.sin(cueAge * 3.2) * 0.12
-            setOpacity(highGroundRing.material as THREE.Material, pulse)
-        } else {
-            highGroundRing.visible = false
+        hideRangedCues()
+        if (cueTarget == null) {
+            hideMagicCues()
+            return
         }
+        const ty = cueTarget.y == null ? sampleY(cueTarget.x, 0, cueTarget.z, sampler) : cueTarget.y
+        const gy = sampleY(cueTarget.x, ty, cueTarget.z, sampler)
+        scratchColor.setHex(cueSpellColor).convertSRGBToLinear()
+        magicOuter.visible = true
+        magicInner.visible = true
+        magicOuter.position.set(cueTarget.x, gy + 0.07, cueTarget.z)
+        magicInner.position.set(cueTarget.x, gy + 0.08, cueTarget.z)
+        magicInner.rotation.z = cueAge * 1.6 * motion
+        magicOuter.scale.setScalar(1 + (reduceMotion ? 0 : Math.sin(cueAge * 4.4) * 0.04))
+        const outerMat = magicOuter.material as THREE.MeshBasicMaterial
+        const innerMat = magicInner.material as THREE.MeshBasicMaterial
+        outerMat.color.copy(scratchColor)
+        innerMat.color.copy(scratchColor)
+        setOpacity(outerMat, 0.78)
+        setOpacity(innerMat, pulse)
     }
 
     function tickFireball(dt: number): void {
@@ -1544,6 +1690,8 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
             highGround?: boolean
             playerPos?: { x: number, y?: number, z: number } | null
             heightAt?: (x: number, z: number) => number
+            targetMode?: 'melee' | 'ranged' | 'magic'
+            spellColor?: number
         }): void {
             if (opts == null || opts.active === false) {
                 hideCues()
@@ -1556,6 +1704,8 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
             cueHigh = opts.highGround === true
             cuePlayer = opts.playerPos == null ? null : opts.playerPos
             cueHeightAt = opts.heightAt
+            cueMode = opts.targetMode === 'ranged' || opts.targetMode === 'magic' ? opts.targetMode : 'melee'
+            cueSpellColor = opts.spellColor == null ? 0x7ce8ff : opts.spellColor
         },
         triggerFireball(from: { x: number, y: number, z: number }, to: { x: number, y: number, z: number }): void {
             fireball.active = true
@@ -1674,11 +1824,13 @@ export function createVfxSystem(scene: THREE.Scene, heightAt?: HeightAt): VfxSys
             if (root.parent != null) root.parent.remove(root)
             root.traverse((obj) => {
                 const mesh = obj as THREE.Mesh
-                if (mesh.isMesh !== true) return
-                if (mesh.geometry != null) mesh.geometry.dispose()
-                const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-                for (let i = 0; i < list.length; i++) {
-                    if (list[i] != null) list[i].dispose()
+                const line = obj as THREE.Line
+                if (mesh.isMesh === true || line.isLine === true) {
+                    if (mesh.geometry != null) mesh.geometry.dispose()
+                    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+                    for (let i = 0; i < list.length; i++) {
+                        if (list[i] != null) list[i].dispose()
+                    }
                 }
             })
             starGeo.dispose()
