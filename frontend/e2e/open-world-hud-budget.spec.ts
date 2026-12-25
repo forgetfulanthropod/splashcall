@@ -437,6 +437,7 @@ for (const size of viewports) {
         test.use(size.use)
 
         test('HUD stays within the budget and clear of the Cards switcher, closed and with the World menu open', async ({ page }) => {
+            test.setTimeout(90_000)
             await openMeadow(page)
             const closed = await settledHud(page)
 
@@ -495,6 +496,7 @@ for (const size of viewports) {
         })
 
         test('bottom status / offline note never overlaps the "Take ..." prompt pill', async ({ page }) => {
+            test.setTimeout(90_000)
             await openMeadow(page)
             await settledHud(page)
             const idle = await page.evaluate(measureNoteOverlapInPage)

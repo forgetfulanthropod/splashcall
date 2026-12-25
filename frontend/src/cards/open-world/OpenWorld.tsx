@@ -645,9 +645,10 @@ export default function OpenWorld(): JSX.Element {
             const now = performance.now()
             const dt = Math.min(0.1, Math.max(0.016, (now - last) / 1000))
             last = now
-            const nextAbilities = tickAbilities(abilityRef.current, dt)
+            const prevAbilities = abilityRef.current
+            const nextAbilities = tickAbilities(prevAbilities, dt)
             abilityRef.current = nextAbilities
-            setAbilityState(nextAbilities)
+            if (abilityViewChanged(prevAbilities, nextAbilities)) setAbilityState(nextAbilities)
             let nextBattle = battleRef.current
             const worldNow = worldRef.current as (WorldHandle & {
                 pose?: () => { x: number, z: number }
@@ -683,8 +684,9 @@ export default function OpenWorld(): JSX.Element {
                 setWallet(current => ({ gems: current.gems + nextBattle.victory!.gems, lifetime: current.lifetime + nextBattle.victory!.gems }))
             }
             if (nextBattle.mode !== 'victory') victoryPaid.current = false
+            const battleChanged = battleRef.current !== nextBattle
             battleRef.current = nextBattle
-            setBattleState(nextBattle)
+            if (battleChanged) setBattleState(nextBattle)
         }, 50)
         return () => window.clearInterval(timer)
     }, [maxHealth])
@@ -1534,7 +1536,7 @@ export default function OpenWorld(): JSX.Element {
         // The seeded world is playable before the creator answers. A 403 keeps it.
         const preview = generateWorld(trimmed)
         setPlayingLocal(true)
-        setBanner('Practice world. The creator is offline.')
+        setBanner('Building the world…')
         offlineNoticeShown.current = false
         aiLive.current = false
         talkPrefetch.current = {}
@@ -2091,6 +2093,18 @@ export default function OpenWorld(): JSX.Element {
             </>}
         </ActionStack>
     </Root>
+}
+
+function abilityViewChanged(prev: AbilityState, next: AbilityState): boolean {
+    if (Math.round(prev.stamina) !== Math.round(next.stamina)) return true
+    if (prev.aegisHits !== next.aegisHits || (prev.aegisLeft > 0) !== (next.aegisLeft > 0)) return true
+    if (prev.pulseText !== next.pulseText || (prev.pulseLeft > 0) !== (next.pulseLeft > 0)) return true
+    if (prev.lastCast !== next.lastCast) return true
+    const ids: AbilityId[] = ['gale', 'spin', 'aegis', 'pulse']
+    for (let i = 0; i < ids.length; i++) {
+        if (Math.ceil(prev.cds[ids[i]]) !== Math.ceil(next.cds[ids[i]])) return true
+    }
+    return false
 }
 
 type DialogueChoice = { label: string, kind: string, ref: string }
