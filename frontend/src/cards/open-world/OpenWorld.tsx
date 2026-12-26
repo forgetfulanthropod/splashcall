@@ -1041,7 +1041,8 @@ export default function OpenWorld(): JSX.Element {
                 talkPauseUntilRef.current = performance.now() + 800
                 const world = worldRef.current as (WorldHandle & { setCombatMode?: (on: boolean) => void }) | null
                 world?.setCombatMode?.(false)
-                requestInteract()
+                // The test hook must honor every call. Button debounce stays on the tap path.
+                inputRef.current.interact = true
             },
             quests: (): (QuestProgress & { title: string })[] => {
                 const defs = specRef.current.quests || []
