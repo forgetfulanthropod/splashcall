@@ -33,6 +33,7 @@ import {
 } from './art'
 import { applyTerrainArt, updateTerrainArt } from './terrain-art'
 import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle } from './architecture'
+import { createVfxSystem, VfxSystem } from './vfx'
 import { FoliageHandle, spawnFoliage } from './foliage'
 import { spawnWildlife, styleGemMesh, WildlifeHandle } from './wildlife'
 import { disposeDust, ensureDust, findTraveler, makeTraveler, poseTraveler, puffDust, tickDust } from './traveler'
@@ -222,6 +223,9 @@ export type WorldHandle = {
     gliding: () => boolean
     chests: () => { id: string, x: number, z: number, y: number, gems: number, loot: string, opened: boolean }[]
     openChest: (id?: string) => boolean
+    frameChest: (id?: string) => boolean
+    talkNpc: (id: string) => boolean
+    setPaused: (paused: boolean) => void
     setCombatMode: (active: boolean, opts?: { ringCenter?: { x: number, z: number }, ringRadius?: number, closeCombat?: boolean, targetId?: string | null }) => void
     getCombatActors: () => { id: string, name: string, kind: string, team: 'player' | 'foe' | 'npc', x: number, y: number, z: number, yaw: number, hp: number, maxHp: number, hostile: boolean, defeated: boolean }[]
     hasCoverBetween: (ax: number, az: number, bx: number, bz: number) => boolean
@@ -315,8 +319,9 @@ export function mountWorld(
     renderer.outputEncoding = THREE.sRGBEncoding
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 0.92
+    const mobileGpu = isMobileGpu()
     renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.type = mobileGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
     const scene = new THREE.Scene()
     const dressFog = spec.dressing != null ? spec.dressing.fog : null
     const look = lightingFor(biomeKind(spec))
@@ -337,7 +342,7 @@ export function mountWorld(
     const sun = new THREE.DirectionalLight(look.sun, look.sunIntensity)
     sun.color.convertSRGBToLinear()
     sun.castShadow = true
-    sun.shadow.mapSize.set(1024, 1024)
+    sun.shadow.mapSize.set(mobileGpu ? 512 : 1024, mobileGpu ? 512 : 1024)
     sun.shadow.bias = -0.00028
     sun.shadow.normalBias = 0.05
     sun.shadow.radius = 2.4
@@ -545,6 +550,12 @@ export function mountWorld(
     }
     const wildlife: WildlifeHandle = spawnWildlife(scene, biomeKind(spec), typeof spec.seed === 'number' ? spec.seed : 1, heightAt)
     ensureDust(scene)
+    let vfx: VfxSystem | null = null
+    let paused = false
+    let cullAtX = 1e9
+    let cullAtZ = 1e9
+    const battleCamPos = new THREE.Vector3()
+    const battleCamLook = new THREE.Vector3()
 
     const foliage = spawnFoliage(scene, spec, placements, heightAt, waterMarks, colliders, biomeKind(spec))
     cullSpawnTrees(foliage)
@@ -662,6 +673,7 @@ export function mountWorld(
             }
         }
         step(dt)
+        if (vfx != null) vfx.tick(dt)
         const sampling = sampleRequest
         const hidden: THREE.Object3D[] = []
         if (sampling != null) {
@@ -700,6 +712,15 @@ export function mountWorld(
         camPitch = clamp(camPitch + input.lookY, 0.18, 1.05)
         input.lookX = 0
         input.lookY = 0
+        if (paused) {
+            input.jump = false
+            input.attack = false
+            input.interact = false
+            tickChestLids(dt)
+            placeCamera(dt)
+            publishStatus()
+            return
+        }
 
         const keyMag = Math.hypot(input.keyForward, input.keyStrafe)
         const joyMag = Math.hypot(input.joyX, input.joyY)
@@ -837,7 +858,11 @@ export function mountWorld(
         wildlife.tick(clock.elapsedTime, reduceMotion)
         tickDust(dt)
         if (moving && grounded && Math.sin(clock.elapsedTime * (running ? 10 : 7)) > 0.92) puffDust(pos.x, pos.y, pos.z)
-        cullCover(pos.x, pos.z)
+        if (Math.hypot(pos.x - cullAtX, pos.z - cullAtZ) > 0.55) {
+            cullCover(pos.x, pos.z)
+            cullAtX = pos.x
+            cullAtZ = pos.z
+        }
         bobPickups(dt)
         collectGemsUnderfoot()
         stepCombat(dt)
@@ -942,8 +967,8 @@ export function mountWorld(
                     { x: focus.x, y: focus.y, z: focus.z },
                     facing
                 )
-                desiredCam.lerp(new THREE.Vector3(pose.camX, pose.camY, pose.camZ), battleBlend)
-                camLook.lerp(new THREE.Vector3(pose.lookX, pose.lookY, pose.lookZ), battleBlend)
+                desiredCam.lerp(battleCamPos.set(pose.camX, pose.camY, pose.camZ), battleBlend)
+                camLook.lerp(battleCamLook.set(pose.lookX, pose.lookY, pose.lookZ), battleBlend)
             }
         }
         resolveOcclusion(camLook)
@@ -2369,9 +2394,11 @@ export function mountWorld(
         return { gem, gemDist, pickup, pickupDist, npc, npcDist }
     }
 
+    const CHEST_REACH = 3.6
+
     function nearestChest(): { chest: Chest | null, dist: number } {
         let chest: Chest | null = null
-        let dist = 2.85
+        let dist = CHEST_REACH
         for (let i = 0; i < chests.length; i++) {
             if (chests[i].opened) continue
             const d = Math.hypot(chests[i].x - pos.x, chests[i].z - pos.z)
@@ -2388,11 +2415,14 @@ export function mountWorld(
         const accepted = options.onEvent == null
             ? true
             : options.onEvent({ type: 'gem', id: chest.id, value: chest.gems }) !== false
-        if (!accepted) return false
         chest.opened = true
         chest.mesh.visible = true
         chest.block.r = 0.28
-        if (options.onEvent != null) options.onEvent({ type: 'chest', id: chest.id, value: chest.gems, loot: chest.loot })
+        chest.lidT = 1
+        const y = heightAt(chest.x, chest.z)
+        if (vfx == null) vfx = createVfxSystem(scene, heightAt)
+        vfx.triggerChestOpenBurst(chest.x, y + 0.35, chest.z)
+        if (accepted && options.onEvent != null) options.onEvent({ type: 'chest', id: chest.id, value: chest.gems, loot: chest.loot })
         return true
     }
 
@@ -2419,7 +2449,10 @@ export function mountWorld(
             return openChest(near.chest)
         }
         for (let i = 0; i < chests.length; i++) {
-            if (chests[i].id === id) return openChest(chests[i])
+            if (chests[i].id !== id) continue
+            const dist = Math.hypot(chests[i].x - pos.x, chests[i].z - pos.z)
+            if (dist > CHEST_REACH + 0.4) return false
+            return openChest(chests[i])
         }
         return false
     }
@@ -2570,7 +2603,7 @@ export function mountWorld(
             && (near.gem == null || box.dist <= near.gemDist)
             && (near.pickup == null || box.dist <= near.pickupDist)
             && (near.npc == null || box.dist <= near.npcDist)
-        if (chestClosest && box.chest != null) {
+        if (chestClosest && box.chest != null && (near.npc == null || box.dist + 0.15 < near.npcDist)) {
             openChest(box.chest)
             return
         }
@@ -3066,6 +3099,7 @@ export function mountWorld(
             cancelAnimationFrame(raf)
             observer.disconnect()
             disposeDust()
+            if (vfx != null) vfx.dispose()
             window.removeEventListener('keydown', onJumpDown)
             window.removeEventListener('keyup', onJumpUp)
             window.removeEventListener('pointerdown', onJumpPointer)
@@ -3402,6 +3436,30 @@ export function mountWorld(
         openChest(id?: string): boolean {
             return openChestById(id)
         },
+        frameChest(id?: string): boolean {
+            let chest: Chest | null = null
+            if (typeof id === 'string' && id.length > 0) {
+                for (let i = 0; i < chests.length; i++) {
+                    if (chests[i].id === id) chest = chests[i]
+                }
+            } else {
+                let best = 1e9
+                for (let i = 0; i < chests.length; i++) {
+                    if (chests[i].opened) continue
+                    const dist = Math.hypot(chests[i].x - pos.x, chests[i].z - pos.z)
+                    if (dist < best) {
+                        best = dist
+                        chest = chests[i]
+                    }
+                }
+            }
+            if (chest == null) return false
+            standBeside(chest.x, chest.z, 1.35)
+            return true
+        },
+        setPaused(next: boolean): void {
+            paused = next === true
+        },
         setCombatMode(active: boolean, opts?: { ringCenter?: { x: number, z: number }, ringRadius?: number, closeCombat?: boolean, targetId?: string | null }): void {
             setCombatMode(active, opts)
         },
@@ -3507,6 +3565,20 @@ export function mountWorld(
                 })
             }
             return out
+        },
+        talkNpc(id: string): boolean {
+            if (typeof id !== 'string' || id.length === 0 || options.onEvent == null) return false
+            for (let i = 0; i < enemies.length; i++) {
+                const npc = enemies[i]
+                if (!npc.alive || npc.dying > 0) continue
+                if (npc.npcId !== id && npc.id !== id) continue
+                const lines = npc.dialogue.length > 0 ? npc.dialogue : ['The day is quiet.']
+                const line = lines[npc.talkAt % lines.length]
+                npc.talkAt += 1
+                options.onEvent({ type: 'talk', npcId: npc.npcId, name: npc.name, line })
+                return true
+            }
+            return false
         },
         frameTalk(id?: string): boolean {
             let npc: Enemy | null = null
@@ -4946,10 +5018,25 @@ function assetUrl(file: string): string {
     return '/open-world/' + file
 }
 
+function isMobileGpu(): boolean {
+    if (typeof window === 'undefined') return false
+    try {
+        if (window.matchMedia != null && window.matchMedia('(pointer: coarse)').matches) return true
+    } catch (_err) {
+        // matchMedia can throw in odd embeds; fall through to width.
+    }
+    return window.innerWidth < 900
+}
+
 function pixelRatioCap(): number {
     const nav = navigator as Navigator & { deviceMemory?: number }
     const mem = nav.deviceMemory
     const cores = navigator.hardwareConcurrency || 8
+    const mobile = isMobileGpu()
+    if (mobile) {
+        if ((mem != null && mem <= 4) || cores <= 4) return 1.25
+        return 1.5
+    }
     if ((mem != null && mem <= 4) || cores <= 4) return 1.25
     return 1.5
 }
