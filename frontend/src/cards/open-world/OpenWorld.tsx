@@ -66,6 +66,14 @@ import {
 import { chestReward } from './aidyn-combat'
 import { chestAlreadyOpen, mergeCollectedWithChests, normalizeOpenedChests } from './save-progress'
 import BattleOverlay from './BattleOverlay'
+import ChestStoryOverlay from './ChestStoryOverlay'
+import { biomeKind } from './art'
+import {
+    advanceChestStory,
+    ChestStoryState,
+    skipChestStory,
+    startChestStory,
+} from './faust-chest-story'
 import {
     BAG_GUTTER,
     DESKTOP_BAG_BOTTOM,
@@ -154,6 +162,7 @@ export default function OpenWorld(): JSX.Element {
         art: null,
         revision: 0,
         collectedGems: [],
+        openedChests: [],
         relations: null,
     }))
     const [health, setHealth] = useState(100)
@@ -226,6 +235,10 @@ export default function OpenWorld(): JSX.Element {
     const holdEngageRef = useRef(false)
     const holdAnchorRef = useRef<{ x: number, z: number } | null>(null)
     const talkPauseUntilRef = useRef(0)
+    const [chestStory, setChestStory] = useState<ChestStoryState | null>(null)
+    const chestStoryRef = useRef<ChestStoryState | null>(null)
+    const interactPressAt = useRef(0)
+    chestStoryRef.current = chestStory
     abilityRef.current = abilityState
     battleRef.current = battleState
     const castAbilityRef = useRef<(id: AbilityId) => void>(() => undefined)
@@ -265,37 +278,26 @@ export default function OpenWorld(): JSX.Element {
             },
             kit: kitRef.current,
             collectedGems: session.collectedGems,
+            openedChests: session.openedChests,
             relations: session.relations,
             owtest: owtestRequested(),
             onEvent: (event: WorldEvent): boolean => {
                 if (event.type === 'gem' || (event as { type: string }).type === 'chest') {
-                    const lootEvent = event as { type: string, id?: string, value?: number }
+                    const lootEvent = event as { type: string, id?: string, value?: number, loot?: string }
                     const lootId = typeof lootEvent.id === 'string' ? lootEvent.id : ''
                     const lootValue = Number(lootEvent.value) || 0
                     const chestIds = worldRef.current == null || worldRef.current.chests == null ? [] : worldRef.current.chests().map(chest => chest.id)
-                    const isChest = lootEvent.type === 'chest' || chestIds.indexOf(lootId) >= 0 || lootId.indexOf('chest') >= 0
+                    const isChest = lootEvent.type === 'chest' || chestIds.indexOf(lootId) >= 0 || lootId.indexOf('chest') >= 0 || /^c\d+$/.test(lootId)
                     if (isChest) {
-                        if (chestAlreadyOpen(openedChestsRef.current, collectedRef.current, lootId)) return false
-                        openedChestsRef.current = openedChestsRef.current.concat(lootId)
-                        collectedRef.current = mergeCollectedWithChests(collectedRef.current, openedChestsRef.current)
-                        const loot = chestReward(lootId)
-                        const gems = lootValue > 0 ? lootValue : loot.gems
-                        applyQuest({ type: 'gem', value: gems })
-                        const potion = {
-                            id: loot.item,
-                            name: loot.itemName,
-                            kind: 'item' as const,
-                            stack: 8,
-                            stats: { attack: 0, defense: 0, speed: 0, hp: loot.item === 'healing-potion' ? 16 : 0 },
+                        if (lootEvent.type === 'chest') {
+                            if (!chestAlreadyOpen(openedChestsRef.current, collectedRef.current, lootId)) {
+                                grantChestLoot(lootId, lootValue)
+                            }
+                            beginChestStory(lootId, lootValue)
+                            return true
                         }
-                        const put = addItem(bagRef.current, potion, 1)
-                        if (put.added > 0) {
-                            bagRef.current = put.bag
-                            setBag(put.bag)
-                        }
-                        setToast('Chest opened · +' + gems + ' ◆ + ' + loot.itemName)
-                        chime()
-                        buzz()
+                        if (chestAlreadyOpen(openedChestsRef.current, collectedRef.current, lootId)) return true
+                        grantChestLoot(lootId, lootValue)
                         return true
                     }
                     if (collectedRef.current.indexOf(lootId) >= 0) return false
@@ -520,13 +522,17 @@ export default function OpenWorld(): JSX.Element {
                 if (event.code === 'KeyE' && !event.repeat) return
             }
             if (event.code === 'KeyF' && !event.repeat) input.attack = true
-            if (event.code === 'KeyE' && !event.repeat) input.interact = true
+            if (event.code === 'KeyE' && !event.repeat) {
+                if (chestStoryRef.current != null) return
+                input.interact = true
+            }
             if ((event.code === 'KeyI' || event.code === 'KeyB') && !event.repeat) setBagOpen(open => !open)
             if ((event.code === 'KeyJ' || event.code === 'KeyQ') && !event.repeat) {
                 setJournalOpen(open => !open)
                 setJournalTab('quests')
             }
             if (event.code === 'Escape' && !event.repeat) {
+                if (chestStoryRef.current != null) return
                 setJournalOpen(false)
                 setBagOpen(false)
             }
@@ -608,8 +614,9 @@ export default function OpenWorld(): JSX.Element {
                     lead = { dist: target.distance, arrow }
                 }
             }
-            setCompass(pips.slice(0, 5))
-            setCompassLead(lead)
+            const nextPips = pips.slice(0, 5)
+            setCompass(prev => compassEqual(prev, nextPips) ? prev : nextPips)
+            setCompassLead(prev => leadEqual(prev, lead) ? prev : lead)
         }, 140)
         return () => window.clearInterval(timer)
     }, [])
@@ -666,7 +673,7 @@ export default function OpenWorld(): JSX.Element {
                 }
             }
             if (pose != null) lastPoseRef.current = { x: pose.x, z: pose.z }
-            if (nextBattle.mode === 'idle' && dialogueRef.current == null && holdEngageRef.current !== true) {
+            if (chestStoryRef.current == null && nextBattle.mode === 'idle' && dialogueRef.current == null && holdEngageRef.current !== true) {
                 nextBattle = maybeEngage(nextBattle, worldRef.current, 7.5)
             }
             const talking = dialogueRef.current != null || performance.now() < talkPauseUntilRef.current
@@ -909,10 +916,11 @@ export default function OpenWorld(): JSX.Element {
         barkHoldUntil.current = 0
         setBark(null)
         const timer = window.setInterval(() => {
-            setPlates(worldRef.current == null ? [] : worldRef.current.nameplates())
+            const nextPlates = worldRef.current == null ? [] : worldRef.current.nameplates()
+            setPlates(prev => platesEqual(prev, nextPlates) ? prev : nextPlates)
             if (barkHoldUntil.current === 0) barkHoldUntil.current = Date.now() + 2500
             const nextBark = dialogueRef.current != null || worldRef.current == null ? null : worldRef.current.bark()
-            setBark(Date.now() < barkHoldUntil.current ? null : nextBark)
+            setBark(prev => barkEqual(prev, Date.now() < barkHoldUntil.current ? null : nextBark) ? prev : (Date.now() < barkHoldUntil.current ? null : nextBark))
         }, 100)
         return () => window.clearInterval(timer)
     }, [ready, session.revision])
@@ -965,6 +973,8 @@ export default function OpenWorld(): JSX.Element {
             frameBody: (id: string): boolean => worldRef.current != null && worldRef.current.frameBody(id),
             pose: () => (worldRef.current == null ? null : worldRef.current.pose()),
             frameGem: (id?: string): boolean => worldRef.current != null && worldRef.current.frameGem(id),
+            frameChest: (id?: string): boolean => worldRef.current != null && worldRef.current.frameChest(id),
+            chests: () => (worldRef.current == null ? [] : worldRef.current.chests()),
             frameReport: () => worldRef.current == null ? null : worldRef.current.frameReport(),
             livingGems: (): { id: string, item: string, alive: boolean, visible: boolean }[] => (
                 worldRef.current == null ? [] : worldRef.current.livingGems()
@@ -1013,6 +1023,7 @@ export default function OpenWorld(): JSX.Element {
                 talkPauseUntilRef.current = performance.now() + 800
                 world.setCombatMode?.(false)
                 if (world.frameTalk(id) !== true) return false
+                if (typeof world.talkNpc === 'function' && world.talkNpc(id) === true) return true
                 inputRef.current.interact = true
                 return true
             },
@@ -1030,7 +1041,7 @@ export default function OpenWorld(): JSX.Element {
                 talkPauseUntilRef.current = performance.now() + 800
                 const world = worldRef.current as (WorldHandle & { setCombatMode?: (on: boolean) => void }) | null
                 world?.setCombatMode?.(false)
-                inputRef.current.interact = true
+                requestInteract()
             },
             quests: (): (QuestProgress & { title: string })[] => {
                 const defs = specRef.current.quests || []
@@ -1144,6 +1155,7 @@ export default function OpenWorld(): JSX.Element {
     function onPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
         if (event.button !== 0) return
         if (isControl(event.target)) return
+        if (chestStoryRef.current != null) return
         if (dialogueRef.current != null) {
             closeForTap.current = true
             dismissTap.current = true
@@ -1178,7 +1190,11 @@ export default function OpenWorld(): JSX.Element {
         const moved = Math.hypot(event.clientX - pressOrigin.current.x, event.clientY - pressOrigin.current.y)
         if (moved < 14 && Date.now() - pressOrigin.current.t < 450) {
             // A tap on a gem in reach used to swing. Take it instead.
-            if (nearbyRef.current.indexOf('Take ') === 0 || nearbyRef.current.indexOf('Open ') === 0) inputRef.current.interact = true
+            if (chestStoryRef.current != null) {
+                camPointer.current = null
+                return
+            }
+            if (nearbyRef.current.indexOf('Take ') === 0 || nearbyRef.current.indexOf('Open ') === 0) requestInteract()
             else if (dialogueRef.current == null) inputRef.current.attack = true
         }
         camPointer.current = null
@@ -1441,7 +1457,8 @@ export default function OpenWorld(): JSX.Element {
             placements,
             art,
             revision: current.revision + 1,
-            collectedGems: kept.collectedGems.slice(),
+            collectedGems: mergeCollectedWithChests(kept.collectedGems, openedChestsRef.current),
+            openedChests: openedChestsRef.current.slice(),
             relations: kept.relations == null ? null : kept.relations,
         }))
     }
@@ -1762,6 +1779,84 @@ export default function OpenWorld(): JSX.Element {
         return 'healing-potion'
     }
 
+    function grantChestLoot(lootId: string, lootValue: number): void {
+        openedChestsRef.current = openedChestsRef.current.concat(lootId)
+        collectedRef.current = mergeCollectedWithChests(collectedRef.current, openedChestsRef.current)
+        const loot = chestReward(lootId)
+        const gems = lootValue > 0 ? lootValue : loot.gems
+        applyQuest({ type: 'gem', value: gems })
+        const potion = {
+            id: loot.item,
+            name: loot.itemName,
+            kind: 'item' as const,
+            stack: 8,
+            stats: { attack: 0, defense: 0, speed: 0, hp: loot.item === 'healing-potion' ? 16 : 0 },
+        }
+        const put = addItem(bagRef.current, potion, 1)
+        if (put.added > 0) {
+            bagRef.current = put.bag
+            setBag(put.bag)
+        }
+        setToast('Chest opened · +' + gems + ' ◆ + ' + loot.itemName)
+        chime()
+        buzz()
+    }
+
+    function beginChestStory(lootId: string, lootValue: number): void {
+        const loot = chestReward(lootId)
+        const gems = lootValue > 0 ? lootValue : loot.gems
+        const spec = specRef.current
+        const seed = typeof spec.seed === 'number' ? spec.seed : 0
+        const story = startChestStory(lootId, biomeKind(spec), seed, {
+            gems,
+            item: loot.item,
+            itemName: loot.itemName,
+        })
+        chestStoryRef.current = story
+        setChestStory(story)
+        worldRef.current?.setPaused(true)
+        setHint(false)
+    }
+
+    function closeChestStory(): void {
+        chestStoryRef.current = null
+        setChestStory(null)
+        worldRef.current?.setPaused(false)
+    }
+
+    function advanceStory(choiceIndex?: number): void {
+        const current = chestStoryRef.current
+        if (current == null) return
+        if (current.kind === 'loot') {
+            closeChestStory()
+            return
+        }
+        const next = advanceChestStory(current, choiceIndex)
+        chestStoryRef.current = next
+        setChestStory(next)
+    }
+
+    function skipStory(): void {
+        const current = chestStoryRef.current
+        if (current == null) return
+        const next = skipChestStory(current)
+        chestStoryRef.current = next
+        setChestStory(next)
+    }
+
+    function requestInteract(): void {
+        const now = Date.now()
+        if (now - interactPressAt.current < 280) return
+        interactPressAt.current = now
+        setInteractTicks(n => n + 1)
+        if (chestStoryRef.current != null) return
+        const nearby = nearbyRef.current
+        if (nearby.indexOf('Open ') === 0 && worldRef.current != null && typeof worldRef.current.openChest === 'function') {
+            if (worldRef.current.openChest()) return
+        }
+        inputRef.current.interact = true
+    }
+
     castAbilityRef.current = castAbilityNow
     battleActRef.current = runBattleAction
     lockToggleRef.current = toggleLock
@@ -1958,16 +2053,25 @@ export default function OpenWorld(): JSX.Element {
                 <SpeechName>{dialogue.name}</SpeechName>
                 <SpeechLine data-dialogue-line>{dialogue.line}</SpeechLine>
             </Speech>}
-            {showNearby && !worldOpen && <Nearby
+            {showNearby && !worldOpen && chestStory == null && <Nearby
                 type="button"
                 data-game-ui
                 data-game-nearby
                 data-control="nearby"
-                onPointerDown={stopHud}
+                $open={field.nearby.indexOf('Open ') === 0}
+                aria-label={field.nearby}
+                onPointerDown={(event) => {
+                    event.stopPropagation()
+                    event.preventDefault()
+                    requestInteract()
+                }}
+                onPointerUp={(event) => {
+                    event.stopPropagation()
+                    requestInteract()
+                }}
                 onClick={(event) => {
                     event.stopPropagation()
-                    inputRef.current.interact = true
-                    setInteractTicks(n => n + 1)
+                    requestInteract()
                 }}
             >{field.nearby}</Nearby>}
             {gliding && <GlideBadge data-glide aria-hidden="true">⌃</GlideBadge>}
@@ -2079,20 +2183,69 @@ export default function OpenWorld(): JSX.Element {
                 setBattleState(next)
             }}
         />
-        <ActionStack $touch={touch} $spread={touch || dockOpen || field.nearby !== ''} data-control="actions" data-game-ui>
+        <ActionStack $touch={touch} $spread={touch || dockOpen || field.nearby !== ''} data-control="actions" data-game-ui style={chestStory != null ? { visibility: 'hidden' } : undefined}>
             {touch ? <>
                 <RoundButton label="Attack" control="attack" icon="attack" dim={dialogue != null} onPress={requestAttack} />
-                <RoundButton label={interactLabel} control="interact" icon="talk" hidden={!showTalkButton} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
+                <RoundButton label={interactLabel} control="interact" icon="talk" hidden={!showTalkButton || chestStory != null} onPress={requestInteract} />
                 <JumpButton input={inputRef.current} />
             </> : <>
                 <DockBtn label="Help" hint="?" control="help" title="WASD · E · F" onPress={() => { setDockOpen(open => !open); setHint(true) }} />
                 <DockBtn label="Attack" hint="F" control="attack" dim={dialogue != null} hidden={!dockOpen} onPress={requestAttack} />
-                <DockBtn label={interactLabel} hint="E" control="interact" hidden={(!showTalkButton && field.nearby === '') || (!dockOpen && field.nearby === '')} onPress={() => { inputRef.current.interact = true; setInteractTicks(n => n + 1) }} />
+                <DockBtn label={interactLabel} hint="E" control="interact" hidden={chestStory != null || (!showTalkButton && field.nearby === '') || (!dockOpen && field.nearby === '')} onPress={requestInteract} />
                 <DockBtn label="Bag" hint="B" control="bag-dock" hidden={!dockOpen} onPress={() => setBagOpen(open => !open)} />
                 <DockBtn label="Quests" hint="Q" control="quests-desktop" hidden={!dockOpen} onPress={() => { setJournalOpen(true); setJournalTab('quests') }} />
             </>}
         </ActionStack>
+        {chestStory != null && <ChestStoryOverlay
+            story={chestStory}
+            touch={touch}
+            onChoice={(index) => advanceStory(index)}
+            onContinue={() => advanceStory()}
+            onSkip={() => skipStory()}
+            onClose={() => closeChestStory()}
+        />}
     </Root>
+}
+
+function platesEqual(
+    prev: { id: string, name: string, tag: string, x: number, y: number }[],
+    next: { id: string, name: string, tag: string, x: number, y: number }[],
+): boolean {
+    if (prev.length !== next.length) return false
+    for (let i = 0; i < prev.length; i++) {
+        if (prev[i].id !== next[i].id || prev[i].tag !== next[i].tag) return false
+        if (Math.round(prev[i].x) !== Math.round(next[i].x) || Math.round(prev[i].y) !== Math.round(next[i].y)) return false
+    }
+    return true
+}
+
+function barkEqual(
+    prev: { id: string, name: string, line: string, x: number, y: number } | null,
+    next: { id: string, name: string, line: string, x: number, y: number } | null,
+): boolean {
+    if (prev == null || next == null) return prev == next
+    return prev.id === next.id && prev.line === next.line
+        && Math.round(prev.x) === Math.round(next.x) && Math.round(prev.y) === Math.round(next.y)
+}
+
+function compassEqual(
+    prev: { glyph: string, left: number, quest: boolean, dist: number }[],
+    next: { glyph: string, left: number, quest: boolean, dist: number }[],
+): boolean {
+    if (prev.length !== next.length) return false
+    for (let i = 0; i < prev.length; i++) {
+        if (prev[i].glyph !== next[i].glyph || prev[i].quest !== next[i].quest) return false
+        if (Math.round(prev[i].left) !== Math.round(next[i].left)) return false
+    }
+    return true
+}
+
+function leadEqual(
+    prev: { dist: number, arrow: string } | null,
+    next: { dist: number, arrow: string } | null,
+): boolean {
+    if (prev == null || next == null) return prev == next
+    return prev.arrow === next.arrow && Math.round(prev.dist) === Math.round(next.dist)
 }
 
 function abilityViewChanged(prev: AbilityState, next: AbilityState): boolean {
@@ -2128,6 +2281,7 @@ type Session = {
     art: WorldArt | null
     revision: number
     collectedGems: string[]
+    openedChests: string[]
     relations: RelationMap | null
 }
 
@@ -2576,6 +2730,14 @@ function RoundButton({
     onPress: () => void
 }): JSX.Element {
     const concealed = hidden === true
+    const lastPress = React.useRef(0)
+    function fire(event: React.SyntheticEvent): void {
+        event.stopPropagation()
+        const now = Date.now()
+        if (now - lastPress.current < 280) return
+        lastPress.current = now
+        onPress()
+    }
     return <Round
         type="button"
         data-game-ui
@@ -2588,10 +2750,11 @@ function RoundButton({
         $dim={dim === true}
         tabIndex={concealed ? -1 : 0}
         onPointerDown={(event) => {
-            event.stopPropagation()
             event.preventDefault()
-            onPress()
+            fire(event)
         }}
+        onPointerUp={fire}
+        onClick={fire}
     >
         {icon === 'attack' ? <SwordIcon /> : icon === 'talk' ? <HandIcon /> : label}
     </Round>
@@ -2615,6 +2778,14 @@ function DockBtn({
     onPress: () => void
 }): JSX.Element {
     const concealed = hidden === true
+    const lastPress = React.useRef(0)
+    function fire(event: React.SyntheticEvent): void {
+        event.stopPropagation()
+        const now = Date.now()
+        if (now - lastPress.current < 280) return
+        lastPress.current = now
+        onPress()
+    }
     return <Dock
         type="button"
         data-control={control}
@@ -2625,10 +2796,11 @@ function DockBtn({
         $dim={dim === true}
         tabIndex={concealed ? -1 : 0}
         onPointerDown={(event) => {
-            event.stopPropagation()
             event.preventDefault()
-            onPress()
+            fire(event)
         }}
+        onPointerUp={fire}
+        onClick={fire}
     >
         <DockKey>{hint}</DockKey>
     </Dock>
@@ -3399,24 +3571,29 @@ const Whisper = styled.div`
     pointer-events: none;
 `
 
-const Nearby = styled.button`
+const Nearby = styled.button<{ $open?: boolean }>`
     position: absolute;
+    z-index: 9;
     left: 50%;
     bottom: 92px;
     transform: translateX(-50%);
-    max-width: min(148px, calc(100% - 196px));
-    padding: 2px 6px;
+    max-width: min(${p => p.$open ? '220px' : '180px'}, calc(100% - ${BAG_GUTTER}px - 24px));
+    min-height: ${p => p.$open ? TOUCH_MIN + 'px' : '28px'};
+    min-width: ${p => p.$open ? '132px' : '0'};
+    padding: ${p => p.$open ? '10px 16px' : '6px 12px'};
     border-radius: 999px;
     background: ${glass};
     border: ${glassBorder};
     color: #f7f1e4;
     font: inherit;
-    font-size: 11px;
+    font-size: ${p => p.$open ? '14px' : '12px'};
+    font-weight: ${p => p.$open ? 750 : 600};
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     pointer-events: auto;
     cursor: pointer;
+    touch-action: manipulation;
 `
 
 const SavesPanel = styled.div`
