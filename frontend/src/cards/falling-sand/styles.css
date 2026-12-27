@@ -134,8 +134,26 @@
 
 @media (max-width: 600px) {
   .falling-sand-wrapper .elementMenuButton {
-    min-height: 44px;
+    min-height: 30px;
+    height: 30px;
     font-size: 11px;
+    padding: 2px 1px;
+  }
+
+  .falling-sand-wrapper #menuWrapper {
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding-bottom: 78px;
+  }
+
+  .falling-sand-wrapper #elementTable {
+    width: 100%;
+  }
+
+  /* Pen / spigot controls wrap under the grid on phones and would sit on
+     Settings and Games once the menu drops into the chrome band. */
+  .falling-sand-wrapper .optionsCol {
+    display: none;
   }
 
   .falling-sand-wrapper .optionsCol select,

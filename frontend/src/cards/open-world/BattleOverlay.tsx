@@ -100,7 +100,7 @@ export default function BattleOverlay(props: Props): JSX.Element {
                 <HpSeg data-aidyn-hp-sta={aidyn.player.stamina}>STA {aidyn.player.stamina}</HpSeg>
                 <HpSeg data-aidyn-hp-lvl={aidyn.player.bonusHp}>LVL {aidyn.player.bonusHp}</HpSeg>
             </HpStrip>}
-            {aidyn != null && <TurnOrder data-aidyn-turn-order>{aidyn.order.join(' → ')}</TurnOrder>}
+            {aidyn != null && <TurnOrder data-aidyn-turn-order>{(props.battle.turnOrder && props.battle.turnOrder.length > 0 ? props.battle.turnOrder : aidyn.order.map(id => id === 'player' || id === aidyn.player.id ? 'You' : ((aidyn.foes.find(foe => foe.id === id) || { name: 'Foe' }).name))).join(' → ')}</TurnOrder>}
             {aidyn != null && <Radar data-aidyn-radar aria-hidden="true">
                 <RadarDot $ally $x={50} $y={50} />
                 {aidyn.foes.map(foe => (
@@ -143,7 +143,7 @@ export default function BattleOverlay(props: Props): JSX.Element {
                     onClick={() => props.onAction('cycle')}
                 >Next</TargetChip>}
             </TargetBar>}
-            {props.battle.pops.map(pop => (
+            {props.battle.mode !== 'victory' && props.battle.pops.map(pop => (
                 <DamagePop key={pop.id} data-damage-pop $kind={pop.kind}>{pop.text}</DamagePop>
             ))}
             {playerTurn && <ActionArc $touch={props.touch}>
@@ -199,7 +199,6 @@ export default function BattleOverlay(props: Props): JSX.Element {
                 data-victory-card
                 data-game-ui
                 onPointerDown={stop}
-                onClick={props.onDismissVictory}
             >
                 <VictoryTitle>Victory!</VictoryTitle>
                 <VictoryLine>{props.battle.victory.name}</VictoryLine>
@@ -210,6 +209,13 @@ export default function BattleOverlay(props: Props): JSX.Element {
                         <SpellBtn key={key} type="button" data-control={'train-' + key} onPointerDown={stop} onClick={(event) => { event.stopPropagation(); props.onTrain && props.onTrain(key) }}>{key}</SpellBtn>
                     ))}
                 </TrainRow>
+                <ContinueBtn
+                    type="button"
+                    data-control="victory-continue"
+                    data-victory-continue
+                    onPointerDown={stop}
+                    onClick={(event) => { event.stopPropagation(); props.onDismissVictory() }}
+                >Continue</ContinueBtn>
             </VictoryCard>}
         </BattleRoot>}
         {showStamina && <StaminaRing data-stamina-ring $touch={props.touch} aria-hidden="true">
@@ -520,13 +526,14 @@ const Hearts = styled.div`
 const DamagePop = styled.div<{ $kind: string }>`
     position: absolute;
     left: 50%;
-    top: 42%;
+    top: 28%;
     transform: translateX(-50%);
     color: ${p => p.$kind === 'flurry' ? '#f6e05e' : '#fff5d6'};
     font-size: 16px;
     font-weight: 800;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
     pointer-events: none;
+    z-index: 1;
 `
 
 const ActionArc = styled.div<{ $touch: boolean }>`
@@ -577,19 +584,37 @@ const SideBtn = styled.button<{ $touch: boolean, $slot: 'guard' | 'dodge' }>`
             : 'left: calc(50% - 128px); bottom: 22px;')}
 `
 
-const VictoryCard = styled.button`
+const VictoryCard = styled.div`
     position: absolute;
     left: 50%;
     top: 38%;
     transform: translate(-50%, -50%);
     pointer-events: auto;
-    min-width: 160px;
-    padding: 12px 16px;
+    min-width: 180px;
+    padding: 12px 16px 14px;
     border-radius: 16px;
     border: 1px solid rgba(246, 224, 94, 0.55);
-    background: rgba(18, 22, 26, 0.78);
+    background: rgba(18, 22, 26, 0.92);
     color: #fff5d6;
     font: inherit;
+    z-index: 4;
+`
+
+const ContinueBtn = styled.button`
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(246, 224, 94, 0.7);
+    background: rgba(246, 224, 94, 0.18);
+    color: #fff5d6;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 800;
+    pointer-events: auto;
 `
 
 const VictoryTitle = styled.div`

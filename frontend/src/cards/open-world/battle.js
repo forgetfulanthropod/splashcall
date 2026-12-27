@@ -25,6 +25,7 @@ function emptyBattle() {
         pops: [],
         victory: null,
         aidyn: null,
+        turnOrder: [],
     }
 }
 
@@ -109,6 +110,19 @@ function setCombatMode(world, on, detail) {
     if (world != null && typeof world.setCombatMode === 'function') world.setCombatMode(on === true, detail || null)
 }
 
+function displayTurnName(aidynState, id) {
+    if (id === 'player' || (aidynState.player != null && id === aidynState.player.id)) return 'You'
+    const foes = aidynState.foes || []
+    for (let i = 0; i < foes.length; i++) {
+        if (foes[i].id === id) return titleName(foes[i].name || 'Foe')
+    }
+    return titleName(String(id || 'Foe').replace(/^foe-/, '').replace(/-\d+$/, '').replace(/-/g, ' '))
+}
+
+function titleName(name) {
+    return String(name || 'Foe').replace(/\b([a-z])/g, function (ch) { return ch.toUpperCase() })
+}
+
 function snapshot(aidynState) {
     if (aidynState == null) return emptyBattle()
     const foes = aidynState.foes || []
@@ -129,9 +143,10 @@ function snapshot(aidynState) {
         playerHp: aidyn.totalHp(aidynState.player),
         playerMaxHp: caps.maxTotalHp,
         stamina: aidynState.player.stamina,
-        pops: aidynState.pops || [],
+        pops: aidynState.mode === 'victory' ? [] : (aidynState.pops || []),
         victory: aidynState.victory,
         aidyn: aidynState,
+        turnOrder: (aidynState.order || []).map(function (id) { return displayTurnName(aidynState, id) }),
     }
 }
 
@@ -161,16 +176,12 @@ function lockOn(state, target, world) {
         facing: target.facing,
         END: Math.max(6, Math.round(Number(target.health != null ? target.health : target.hp) || 10)),
         STA: 6,
+        DEX: 7,
         hostile: true,
     }
     const started = aidyn.beginTurnRing(aidyn.createBattleState(player, [foe]))
     setFocus(world, started.targetId)
-    setCombatMode(world, true, {
-        ringCenter: started.ringCenter,
-        ringRadius: started.ringRadius,
-        closeCombat: started.closeCombat,
-        targetId: started.targetId,
-    })
+    setCombatMode(world, true, combatDetail(started))
     return snapshot(started)
 }
 
@@ -210,27 +221,55 @@ function cycleTarget(state) {
     return selectTarget(state, nextId, state.aidyn.targetMode)
 }
 
+function combatDetail(aidynState) {
+    return {
+        ringCenter: aidynState.ringCenter,
+        ringRadius: aidynState.ringRadius,
+        closeCombat: aidynState.closeCombat,
+        targetId: aidynState.targetId,
+        mode: aidynState.mode,
+        targetMode: aidynState.targetMode,
+        player: { x: aidynState.player.x, y: aidynState.player.y, z: aidynState.player.z, facing: aidynState.player.facing },
+        foes: (aidynState.foes || []).map(function (foe) {
+            return { id: foe.id, name: foe.name, x: foe.x, y: foe.y, z: foe.z, facing: foe.facing, defeated: foe.defeated === true }
+        }),
+    }
+}
+
+function settleWorldFight(world, aidynState) {
+    if (world == null || aidynState == null) return
+    if (typeof world.syncCombatFoes === 'function') world.syncCombatFoes(aidynState.foes || [])
+    if (aidynState.mode === 'victory' && typeof world.settleCombatVictory === 'function') {
+        const ids = (aidynState.foes || []).map(function (foe) { return foe.id })
+        world.settleCombatVictory(ids)
+    }
+}
+
 function act(state, action, world) {
     if (state == null || state.aidyn == null) return state == null ? emptyBattle() : state
+    if (state.mode === 'victory' || state.mode === 'defeat' || state.aidyn.mode === 'victory' || state.aidyn.mode === 'defeat') {
+        return state
+    }
+    if (state.aidyn.mode === 'player-turn' && action && action.type === 'ai') return state
     let next = state.aidyn
     if (action && action.type === 'attack' && next.targetMode === 'ranged') action = Object.assign({}, action, { ranged: true })
     if (action && action.targetId == null && next.targetId) action = Object.assign({}, action, { targetId: next.targetId })
     if (action && action.hasCover == null && world != null && typeof world.hasCoverBetween === 'function' && next.targetId) {
         action = Object.assign({}, action, { hasCover: world.hasCoverBetween(next.player.id, next.targetId) === true })
     }
+    const spellId = action && action.type === 'spell' ? action.spell : null
     next = aidyn.stepTurn(next, action)
     if (next.mode === 'enemy-turn') next = aidyn.stepTurn(next, { type: 'ai' })
+    if (spellId && world != null && typeof world.triggerAidynSpellFx === 'function') {
+        world.triggerAidynSpellFx(spellId, next.targetId)
+    }
     if (next.mode === 'fled') return unlock(state, world)
+    settleWorldFight(world, next)
     if (next.mode === 'victory' || next.mode === 'defeat') {
-        setFocus(world, null)
-        setCombatMode(world, false, null)
+        setFocus(world, next.targetId)
+        setCombatMode(world, true, combatDetail(next))
     } else {
-        setCombatMode(world, true, {
-            ringCenter: next.ringCenter,
-            ringRadius: next.ringRadius,
-            closeCombat: next.closeCombat,
-            targetId: next.targetId,
-        })
+        setCombatMode(world, true, combatDetail(next))
     }
     return snapshot(next)
 }
@@ -259,10 +298,23 @@ function triggerVictory(state, name) {
     base.mode = 'victory'
     base.victory = { name: name || (base.foes[0] && base.foes[0].name) || 'Foe', gems: VICTORY_GEMS, xp: aidyn.VICTORY_XP }
     base.player.xp += aidyn.VICTORY_XP
+    base.pops = []
+    if (Array.isArray(base.foes)) {
+        base.foes = base.foes.map(function (foe) {
+            const next = Object.assign({}, foe)
+            next.defeated = true
+            next.endurance = 0
+            return next
+        })
+    }
     return snapshot(base)
 }
 
-function dismissVictory(state) {
+function dismissVictory(state, world) {
+    if (world != null) {
+        setFocus(world, null)
+        setCombatMode(world, false, null)
+    }
     return emptyBattle()
 }
 

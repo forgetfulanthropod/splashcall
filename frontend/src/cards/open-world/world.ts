@@ -14,6 +14,7 @@ import {
     makeWeapon,
     placeWeaponInHand,
     setFlash,
+    setMeleeRangeFlash,
     standOnGround,
     dressAdventurer,
 } from './actors'
@@ -226,7 +227,10 @@ export type WorldHandle = {
     frameChest: (id?: string) => boolean
     talkNpc: (id: string) => boolean
     setPaused: (paused: boolean) => void
-    setCombatMode: (active: boolean, opts?: { ringCenter?: { x: number, z: number }, ringRadius?: number, closeCombat?: boolean, targetId?: string | null }) => void
+    setCombatMode: (active: boolean, opts?: CombatModeDetail | null) => void
+    syncCombatFoes: (foes: { id: string, x?: number, z?: number, y?: number, defeated?: boolean }[]) => void
+    settleCombatVictory: (ids: string[]) => void
+    triggerAidynSpellFx: (spell: string, targetId?: string | null) => void
     getCombatActors: () => { id: string, name: string, kind: string, team: 'player' | 'foe' | 'npc', x: number, y: number, z: number, yaw: number, hp: number, maxHp: number, hostile: boolean, defeated: boolean }[]
     hasCoverBetween: (ax: number, az: number, bx: number, bz: number) => boolean
     getBuildings: () => NonNullable<WorldSpec['buildings']>
@@ -248,6 +252,17 @@ export type WorldHandle = {
     }
     triggerAbilityFx: (abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') => void
     interactWildFoe: (id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) => { hits: { id: string, name: string, damage: number, x: number, y: number, z: number, defeated: boolean, stagger: number }[] }
+}
+
+type CombatModeDetail = {
+    ringCenter?: { x: number, z: number }
+    ringRadius?: number
+    closeCombat?: boolean
+    targetId?: string | null
+    mode?: string
+    targetMode?: 'melee' | 'ranged' | 'magic'
+    player?: { x: number, y?: number, z: number, facing?: number }
+    foes?: { id: string, name?: string, x?: number, y?: number, z?: number, facing?: number, defeated?: boolean }[]
 }
 
 type Circle = { x: number, z: number, r: number }
@@ -406,9 +421,12 @@ export function mountWorld(
     let combatMode = false
     let combatClose = false
     let combatTargetId: string | null = null
+    let combatTurn = ''
+    let combatTargetMode: 'melee' | 'ranged' | 'magic' = 'melee'
     let combatRing: { x: number, z: number, radius: number } | null = null
     let combatRingRoot: THREE.Group | null = null
     let combatFlash: THREE.Mesh | null = null
+    let meleeFlashRoot: THREE.Object3D | null = null
     const combatStarted: { [id: string]: boolean } = {}
     const wildFoes = cloneFoes(Array.isArray(spec.wildFoes) ? spec.wildFoes : [])
     const foeRoots: { [id: string]: THREE.Group } = {}
@@ -550,7 +568,7 @@ export function mountWorld(
     }
     const wildlife: WildlifeHandle = spawnWildlife(scene, biomeKind(spec), typeof spec.seed === 'number' ? spec.seed : 1, heightAt)
     ensureDust(scene)
-    let vfx: VfxSystem | null = null
+    let vfx: VfxSystem | null = createVfxSystem(scene, heightAt)
     let paused = false
     let cullAtX = 1e9
     let cullAtZ = 1e9
@@ -622,6 +640,9 @@ export function mountWorld(
             host.__openWorld.chests = listChests
             host.__openWorld.openChest = openChestById
             host.__openWorld.setCombatMode = setCombatMode
+            host.__openWorld.syncCombatFoes = syncCombatFoes
+            host.__openWorld.settleCombatVictory = settleCombatVictory
+            host.__openWorld.triggerAidynSpellFx = triggerAidynSpellFx
             host.__openWorld.getCombatActors = getCombatActors
             host.__openWorld.hasCoverBetween = hasCoverBetween
             host.__openWorld.getBuildings = function () { return Array.isArray(spec.buildings) ? spec.buildings : [] }
@@ -1426,7 +1447,10 @@ export function mountWorld(
             input.interact = false
             tryInteract()
         }
-        if (input.attack && attackWait <= 0 && health > 0) {
+        if (combatMode) {
+            input.attack = false
+            swingArmed = false
+        } else if (input.attack && attackWait <= 0 && health > 0) {
             input.attack = false
             attackWait = rangedWeapon ? (spec.weapon.type === 'blaster' ? 0.34 : 0.55) : (spec.weapon.type === 'staff' ? 0.62 : 0.46)
             swing = 1
@@ -1437,7 +1461,7 @@ export function mountWorld(
         } else if (input.attack) {
             input.attack = false
         }
-        if (swingArmed && swing < 0.72) {
+        if (!combatMode && swingArmed && swing < 0.72) {
             swingArmed = false
             melee()
             hitNearbyWild(STRIKE_REACH + 0.4, strikeDamage(kit.attack, 0), 0.7)
@@ -1569,7 +1593,7 @@ export function mountWorld(
                     enemy.stars.scale.setScalar(1)
                 }
                 enemy.bar.visible = false
-                if (enemy.dying <= 0) standBackUp(enemy)
+                if (enemy.dying <= 0 && !combatMode) standBackUp(enemy)
                 return
             }
             enemy.respawn -= dt
@@ -1767,7 +1791,7 @@ export function mountWorld(
                     }
                 }
             } else if (!hit) {
-                if (Math.hypot(pos.x - bolt.x, pos.z - bolt.z) <= 0.55) {
+                if (!combatMode && Math.hypot(pos.x - bolt.x, pos.z - bolt.z) <= 0.55) {
                     damagePlayer(bolt.damage, bolt.x, bolt.z)
                     hit = true
                 }
@@ -2793,8 +2817,7 @@ export function mountWorld(
         foeRespawn[hit.id] = 18
         const gemsWon = Math.max(3, Math.min(8, Math.round(Number(hit.gems) || 3)))
         if (options.onEvent != null) options.onEvent({ type: 'gem', id: 'foe-' + hit.id + '-' + Math.round(clock.elapsedTime * 10), value: gemsWon })
-        const root = foeRoots[hit.id]
-        if (root != null) root.visible = false
+        markWildFoeDown(hit.id)
     }
 
     function hitNearbyWild(radius: number, damage: number, knockback?: number): { hits: { id: string, name: string, damage: number, x: number, y: number, z: number, defeated: boolean, stagger: number }[] } {
@@ -2846,10 +2869,12 @@ export function mountWorld(
         pos.z = combatRing.z + dz / dist * combatRing.radius
     }
 
-    function setCombatMode(active: boolean, opts?: { ringCenter?: { x: number, z: number }, ringRadius?: number, closeCombat?: boolean, targetId?: string | null }): void {
+    function setCombatMode(active: boolean, opts?: CombatModeDetail | null): void {
         combatMode = active === true
         combatClose = opts != null && opts.closeCombat === true
         combatTargetId = opts != null && opts.targetId != null ? opts.targetId : null
+        combatTurn = opts != null && typeof opts.mode === 'string' ? opts.mode : (combatMode ? combatTurn : '')
+        combatTargetMode = opts != null && (opts.targetMode === 'ranged' || opts.targetMode === 'magic') ? opts.targetMode : 'melee'
         if (opts != null && opts.ringCenter != null && Number.isFinite(opts.ringRadius)) {
             combatRing = { x: opts.ringCenter.x, z: opts.ringCenter.z, radius: Math.max(1.2, Number(opts.ringRadius)) }
         } else if (!combatMode) {
@@ -2859,55 +2884,130 @@ export function mountWorld(
             combatRing = null
             combatTargetId = null
             combatClose = false
+            combatTurn = ''
+            combatTargetMode = 'melee'
         }
-        ensureCombatRing()
+        if (opts != null && Array.isArray(opts.foes)) syncCombatFoes(opts.foes)
+        canvas.dataset.aidynPylons = combatMode && combatRing != null ? '1' : '0'
         tickCombatRing()
     }
 
-    function ensureCombatRing(): void {
-        if (combatRingRoot != null) return
-        combatRingRoot = new THREE.Group()
-        const color = combatClose ? '#e0a24a' : '#3ec6b0'
-        for (let i = 0; i < 16; i++) {
-            const pylon = new THREE.Mesh(
-                new THREE.OctahedronGeometry(0.28, 0),
-                new THREE.MeshStandardMaterial({ color: color, emissive: color, emissiveIntensity: 0.45, roughness: 0.35 })
-            )
-            combatRingRoot.add(pylon)
+    function foeRootOf(id: string | null): THREE.Object3D | null {
+        if (id == null) return null
+        if (foeRoots[id] != null) return foeRoots[id]
+        for (let i = 0; i < enemies.length; i++) {
+            if (enemies[i].id === id || enemies[i].npcId === id) return enemies[i].root
         }
-        scene.add(combatRingRoot)
-        combatFlash = new THREE.Mesh(
-            new THREE.SphereGeometry(0.55, 10, 8),
-            new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.0, depthWrite: false })
-        )
-        scene.add(combatFlash)
+        return null
     }
 
     function tickCombatRing(): void {
-        if (combatRingRoot == null) return
-        combatRingRoot.visible = combatMode && combatRing != null
+        if (vfx == null) vfx = createVfxSystem(scene, heightAt)
+        if (combatRingRoot != null) combatRingRoot.visible = false
         if (combatFlash != null) combatFlash.visible = false
-        if (!combatMode || combatRing == null) return
-        const tint = combatClose ? '#e0a24a' : '#3ec6b0'
-        for (let i = 0; i < combatRingRoot.children.length; i++) {
-            const ang = (i / combatRingRoot.children.length) * Math.PI * 2
-            const x = combatRing.x + Math.cos(ang) * combatRing.radius
-            const z = combatRing.z + Math.sin(ang) * combatRing.radius
-            const pylon = combatRingRoot.children[i] as THREE.Mesh
-            pylon.position.set(x, heightAt(x, z) + 0.42, z)
-            pylon.rotation.y = ang
-            const mat = pylon.material as THREE.MeshStandardMaterial
-            mat.color.set(tint)
-            mat.emissive.set(tint)
+        if (meleeFlashRoot != null) {
+            setMeleeRangeFlash(meleeFlashRoot, false)
+            meleeFlashRoot = null
         }
-        if (combatFlash == null || combatTargetId == null) return
-        const target = combatTargetPose(combatTargetId)
-        if (target == null) return
-        const melee = Math.hypot(target.x - pos.x, target.z - pos.z) <= 2.4
-        combatFlash.visible = melee
-        combatFlash.position.set(target.x, target.y + 1.15, target.z)
-        const flashMat = combatFlash.material as THREE.MeshBasicMaterial
-        flashMat.opacity = melee ? 0.55 : 0
+        if (!combatMode || combatRing == null) {
+            vfx.setMovementPylons({ active: false, x: 0, z: 0, radius: 1, mode: 'free', heightAt: heightAt })
+            vfx.setTacticalCues({ active: false })
+            canvas.dataset.aidynPylons = '0'
+            return
+        }
+        vfx.setMovementPylons({
+            active: combatTurn !== 'victory' && combatTurn !== 'defeat',
+            x: combatRing.x,
+            z: combatRing.z,
+            radius: combatRing.radius,
+            mode: combatClose ? 'close' : 'free',
+            heightAt: heightAt,
+        })
+        canvas.dataset.aidynPylons = combatTurn === 'victory' || combatTurn === 'defeat' ? '0' : '1'
+        const target = combatTargetId == null ? null : combatTargetPose(combatTargetId)
+        const inMelee = target != null && Math.hypot(target.x - pos.x, target.z - pos.z) <= 2.8
+        vfx.setTacticalCues({
+            active: combatTurn === 'player-turn' || combatTurn === 'locked' || combatTurn === '',
+            targetPos: target,
+            targetYaw: 0,
+            inMeleeRange: inMelee,
+            backstabActive: false,
+            highGround: target != null && pos.y - target.y >= 0.75,
+            playerPos: { x: pos.x, y: pos.y, z: pos.z },
+            heightAt: heightAt,
+            targetMode: combatTargetMode,
+        })
+        const root = foeRootOf(combatTargetId)
+        if (root != null) {
+            setMeleeRangeFlash(root, inMelee && combatTurn !== 'victory', clock.elapsedTime)
+            meleeFlashRoot = root
+        }
+    }
+
+    function syncCombatFoes(foes: { id: string, x?: number, z?: number, y?: number, defeated?: boolean }[]): void {
+        if (!Array.isArray(foes)) return
+        for (let i = 0; i < foes.length; i++) {
+            const src = foes[i]
+            if (src == null || src.id == null) continue
+            for (let f = 0; f < wildFoes.length; f++) {
+                if (wildFoes[f].id !== src.id) continue
+                if (Number.isFinite(src.x)) wildFoes[f].x = Number(src.x)
+                if (Number.isFinite(src.z)) wildFoes[f].z = Number(src.z)
+                wildFoes[f].y = heightAt(wildFoes[f].x, wildFoes[f].z)
+                if (src.defeated === true) markWildFoeDown(wildFoes[f].id)
+            }
+        }
+    }
+
+    function markWildFoeDown(id: string): void {
+        for (let i = 0; i < wildFoes.length; i++) {
+            if (wildFoes[i].id !== id) continue
+            wildFoes[i].hp = 0
+            wildFoes[i].defeated = true
+            wildFoes[i].state = 'defeated'
+            foeRespawn[id] = Math.max(foeRespawn[id] || 0, 18)
+            const root = foeRoots[id]
+            if (root != null) {
+                root.visible = true
+                root.rotation.set(Math.PI / 2, root.rotation.y, 0.35)
+                root.position.set(wildFoes[i].x, heightAt(wildFoes[i].x, wildFoes[i].z) + 0.18, wildFoes[i].z)
+            }
+            if (vfx == null) vfx = createVfxSystem(scene, heightAt)
+            vfx.triggerDizzyStars(root, wildFoes[i].x, wildFoes[i].y, wildFoes[i].z, 8)
+            vfx.triggerDefeatPop(wildFoes[i].x, wildFoes[i].y + 0.4, wildFoes[i].z)
+            return
+        }
+        for (let i = 0; i < enemies.length; i++) {
+            if (enemies[i].id !== id && enemies[i].npcId !== id) continue
+            enemies[i].alive = false
+            enemies[i].health = 0
+            enemies[i].dying = Math.max(enemies[i].dying, 18)
+            enemies[i].windup = 0
+            if (enemies[i].stars != null) enemies[i].stars.visible = true
+            return
+        }
+    }
+
+    function settleCombatVictory(ids: string[]): void {
+        const list = Array.isArray(ids) ? ids : []
+        for (let i = 0; i < list.length; i++) markWildFoeDown(list[i])
+        combatTurn = 'victory'
+        tickCombatRing()
+    }
+
+    function triggerAidynSpellFx(spell: string, targetId?: string | null): void {
+        if (vfx == null) vfx = createVfxSystem(scene, heightAt)
+        const target = combatTargetPose(targetId || combatTargetId || '') || { x: pos.x, y: pos.y, z: pos.z }
+        const from = { x: pos.x, y: pos.y + 1.1, z: pos.z }
+        const to = { x: target.x, y: target.y + 0.9, z: target.z }
+        if (spell === 'fireball') vfx.triggerFireball(from, to)
+        else if (spell === 'lightning') vfx.triggerLightning(to)
+        else if (spell === 'air-shield') vfx.triggerAirShield(playerRoot, pos.x, pos.y, pos.z, 4)
+        else if (spell === 'weakness') vfx.triggerWeakness(to)
+        else if (spell === 'haste') vfx.triggerHaste(playerRoot, pos.x, pos.y, pos.z, 3)
+        else if (spell === 'sense-aura') vfx.triggerSenseAura(pos.x, pos.y, pos.z, wildFoes.filter(foe => !foe.defeated).map(foe => ({ x: foe.x, y: foe.y, z: foe.z, kind: 'foe' })), 36)
+        else if (spell === 'heal') vfx.triggerHeal(pos.x, pos.y, pos.z)
+        canvas.dataset.aidynSpell = spell
     }
 
     function combatTargetPose(id: string): { x: number, y: number, z: number } | null {
@@ -2998,10 +3098,19 @@ export function mountWorld(
             const foe = wildFoes[i]
             if (foe.defeated) {
                 foeRespawn[foe.id] = (foeRespawn[foe.id] == null ? 18 : foeRespawn[foe.id]) - dt
+                const down = foeRoots[foe.id]
+                if (down != null) {
+                    down.visible = true
+                    down.rotation.set(Math.PI / 2, down.rotation.y, 0.35)
+                    down.position.set(foe.x, heightAt(foe.x, foe.z) + 0.18, foe.z)
+                }
                 if (foeRespawn[foe.id] <= 0) {
                     wildFoes[i] = respawnFoe(foe, heightAt)
                     const revived = foeRoots[foe.id]
-                    if (revived != null) revived.visible = true
+                    if (revived != null) {
+                        revived.visible = true
+                        revived.rotation.set(0, 0, 0)
+                    }
                 }
                 continue
             }
@@ -3460,8 +3569,17 @@ export function mountWorld(
         setPaused(next: boolean): void {
             paused = next === true
         },
-        setCombatMode(active: boolean, opts?: { ringCenter?: { x: number, z: number }, ringRadius?: number, closeCombat?: boolean, targetId?: string | null }): void {
+        setCombatMode(active: boolean, opts?: CombatModeDetail | null): void {
             setCombatMode(active, opts)
+        },
+        syncCombatFoes(foes: { id: string, x?: number, z?: number, y?: number, defeated?: boolean }[]): void {
+            syncCombatFoes(foes)
+        },
+        settleCombatVictory(ids: string[]): void {
+            settleCombatVictory(ids)
+        },
+        triggerAidynSpellFx(spell: string, targetId?: string | null): void {
+            triggerAidynSpellFx(spell, targetId)
         },
         getCombatActors(): { id: string, name: string, kind: string, team: 'player' | 'foe' | 'npc', x: number, y: number, z: number, yaw: number, hp: number, maxHp: number, hostile: boolean, defeated: boolean }[] {
             return getCombatActors()

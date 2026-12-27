@@ -201,3 +201,69 @@ test('combat stays E-rated and peaceful villagers are not valid lock targets', f
     assert.equal(/blood|gore|dismember/i.test(text), false)
     assert.ok(text.indexOf('BONK') >= 0 || text.indexOf('KNOCKED') >= 0 || hit.mode === 'victory' || hit.foes[0].endurance < 4)
 })
+
+test('enemy AI deals 0 damage during player-turn and after victory', function () {
+    const battleApi = require('../src/cards/open-world/battle')
+    let battle = createBattleState({ DEX: 14, END: 12, STA: 10 }, [{ id: 'foe-ruin-construct-1', name: 'Ruin construct', DEX: 4, END: 18, STA: 6, x: 1.2, z: 0 }])
+    assert.equal(battle.mode, 'player-turn')
+    const hp = battle.player.endurance + battle.player.stamina + battle.player.bonusHp
+    const cheated = stepTurn(battle, { type: 'ai' })
+    assert.equal(cheated.mode, 'player-turn')
+    assert.equal(cheated.player.endurance + cheated.player.stamina + cheated.player.bonusHp, hp)
+    const snap = battleApi.snapshot(battle)
+    const blocked = battleApi.act(snap, { type: 'ai' }, null)
+    assert.equal(blocked.playerHp, snap.playerHp)
+    const won = battleApi.triggerVictory(snap, 'Ruin construct')
+    assert.equal(won.mode, 'victory')
+    const afterVictory = battleApi.act(won, { type: 'ai' }, null)
+    assert.equal(afterVictory.mode, 'victory')
+    assert.equal(afterVictory.playerHp, won.playerHp)
+    const closed = battleApi.dismissVictory(won)
+    assert.equal(closed.mode, 'idle')
+    const idleAi = stepTurn(won.aidyn, { type: 'ai' })
+    assert.equal(idleAi.mode, 'victory')
+    assert.equal(idleAi.player.endurance, won.aidyn.player.endurance)
+})
+
+test('turn-order strip uses You and foe display names, never raw foe ids', function () {
+    const battleApi = require('../src/cards/open-world/battle')
+    const locked = battleApi.lockOn(battleApi.emptyBattle(), {
+        id: 'foe-ruin-construct-1',
+        name: 'Ruin construct',
+        hp: 18,
+        x: 2,
+        z: 0,
+        mood: 'aggro',
+        hostile: true,
+    }, { pose: function () { return { x: 0, z: 0, yaw: 0 } } })
+    const labels = locked.turnOrder || []
+    assert.ok(labels.indexOf('You') >= 0)
+    assert.ok(labels.indexOf('Ruin Construct') >= 0)
+    assert.equal(labels.join(' ').indexOf('foe-'), -1)
+    assert.equal(locked.aidyn.order.indexOf('foe-ruin-construct-1') >= 0, true)
+})
+
+test('world.ts wires Aidyn vfx pylons, tactical cues, melee flash, and all 7 spell triggers', function () {
+    const fs = require('fs')
+    const path = require('path')
+    const world = fs.readFileSync(path.join(__dirname, '../src/cards/open-world/world.ts'), 'utf8')
+    for (const token of [
+        'setMovementPylons',
+        'setTacticalCues',
+        'setMeleeRangeFlash',
+        'triggerFireball',
+        'triggerLightning',
+        'triggerAirShield',
+        'triggerWeakness',
+        'triggerHaste',
+        'triggerSenseAura',
+        'triggerHeal',
+        'createVfxSystem',
+    ]) {
+        assert.ok(world.indexOf(token) >= 0, 'world.ts missing ' + token)
+    }
+    const overlay = fs.readFileSync(path.join(__dirname, '../src/cards/open-world/BattleOverlay.tsx'), 'utf8')
+    assert.ok(overlay.indexOf('data-victory-continue') >= 0)
+    assert.ok(overlay.indexOf('Continue') >= 0)
+    assert.ok(overlay.indexOf("mode !== 'victory'") >= 0)
+})

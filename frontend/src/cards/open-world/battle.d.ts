@@ -31,6 +31,7 @@ export type BattleState = {
     pops: { id: string, text: string, kind?: string, age?: number }[]
     victory: { name: string, gems: number, xp?: number, left?: number } | null
     aidyn: AidynBattle | null
+    turnOrder?: string[]
 }
 
 export const LOCK_RANGE: number
@@ -51,7 +52,7 @@ export function dodge(state: BattleState): BattleState
 export function act(state: BattleState, action: { type: string, spell?: string, item?: string, ranged?: boolean, targetId?: string, roll?: number }, world?: unknown): BattleState
 export function maybeEngage(state: BattleState, world: unknown, range?: number): BattleState
 export function triggerVictory(state: BattleState, name?: string): BattleState
-export function dismissVictory(state: BattleState): BattleState
+export function dismissVictory(state: BattleState, world?: unknown): BattleState
 export function tickBattle(state: BattleState, dt?: number, extras?: unknown): BattleState
 export function heartsRow(hp: number, maxHp: number): string
 export function train(state: BattleState, key: string): BattleState
