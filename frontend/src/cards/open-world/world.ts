@@ -568,7 +568,11 @@ export function mountWorld(
     }
     const wildlife: WildlifeHandle = spawnWildlife(scene, biomeKind(spec), typeof spec.seed === 'number' ? spec.seed : 1, heightAt)
     ensureDust(scene)
-    let vfx: VfxSystem | null = createVfxSystem(scene, heightAt)
+    let vfx: VfxSystem | null = null
+    function ensureVfx(): VfxSystem {
+        if (vfx == null) vfx = createVfxSystem(scene, heightAt)
+        return vfx
+    }
     let paused = false
     let cullAtX = 1e9
     let cullAtZ = 1e9
@@ -2444,8 +2448,7 @@ export function mountWorld(
         chest.block.r = 0.28
         chest.lidT = 1
         const y = heightAt(chest.x, chest.z)
-        if (vfx == null) vfx = createVfxSystem(scene, heightAt)
-        vfx.triggerChestOpenBurst(chest.x, y + 0.35, chest.z)
+        ensureVfx().triggerChestOpenBurst(chest.x, y + 0.35, chest.z)
         if (accepted && options.onEvent != null) options.onEvent({ type: 'chest', id: chest.id, value: chest.gems, loot: chest.loot })
         return true
     }
@@ -2902,7 +2905,6 @@ export function mountWorld(
     }
 
     function tickCombatRing(): void {
-        if (vfx == null) vfx = createVfxSystem(scene, heightAt)
         if (combatRingRoot != null) combatRingRoot.visible = false
         if (combatFlash != null) combatFlash.visible = false
         if (meleeFlashRoot != null) {
@@ -2910,12 +2912,15 @@ export function mountWorld(
             meleeFlashRoot = null
         }
         if (!combatMode || combatRing == null) {
-            vfx.setMovementPylons({ active: false, x: 0, z: 0, radius: 1, mode: 'free', heightAt: heightAt })
-            vfx.setTacticalCues({ active: false })
+            if (vfx != null) {
+                vfx.setMovementPylons({ active: false, x: 0, z: 0, radius: 1, mode: 'free', heightAt: heightAt })
+                vfx.setTacticalCues({ active: false })
+            }
             canvas.dataset.aidynPylons = '0'
             return
         }
-        vfx.setMovementPylons({
+        const fx = ensureVfx()
+        fx.setMovementPylons({
             active: combatTurn !== 'victory' && combatTurn !== 'defeat',
             x: combatRing.x,
             z: combatRing.z,
@@ -2926,7 +2931,7 @@ export function mountWorld(
         canvas.dataset.aidynPylons = combatTurn === 'victory' || combatTurn === 'defeat' ? '0' : '1'
         const target = combatTargetId == null ? null : combatTargetPose(combatTargetId)
         const inMelee = target != null && Math.hypot(target.x - pos.x, target.z - pos.z) <= 2.8
-        vfx.setTacticalCues({
+        fx.setTacticalCues({
             active: combatTurn === 'player-turn' || combatTurn === 'locked' || combatTurn === '',
             targetPos: target,
             targetYaw: 0,
@@ -2972,9 +2977,9 @@ export function mountWorld(
                 root.rotation.set(Math.PI / 2, root.rotation.y, 0.35)
                 root.position.set(wildFoes[i].x, heightAt(wildFoes[i].x, wildFoes[i].z) + 0.18, wildFoes[i].z)
             }
-            if (vfx == null) vfx = createVfxSystem(scene, heightAt)
-            vfx.triggerDizzyStars(root, wildFoes[i].x, wildFoes[i].y, wildFoes[i].z, 8)
-            vfx.triggerDefeatPop(wildFoes[i].x, wildFoes[i].y + 0.4, wildFoes[i].z)
+            const fx = ensureVfx()
+            fx.triggerDizzyStars(root, wildFoes[i].x, wildFoes[i].y, wildFoes[i].z, 8)
+            fx.triggerDefeatPop(wildFoes[i].x, wildFoes[i].y + 0.4, wildFoes[i].z)
             return
         }
         for (let i = 0; i < enemies.length; i++) {
@@ -2996,17 +3001,17 @@ export function mountWorld(
     }
 
     function triggerAidynSpellFx(spell: string, targetId?: string | null): void {
-        if (vfx == null) vfx = createVfxSystem(scene, heightAt)
+        const fx = ensureVfx()
         const target = combatTargetPose(targetId || combatTargetId || '') || { x: pos.x, y: pos.y, z: pos.z }
         const from = { x: pos.x, y: pos.y + 1.1, z: pos.z }
         const to = { x: target.x, y: target.y + 0.9, z: target.z }
-        if (spell === 'fireball') vfx.triggerFireball(from, to)
-        else if (spell === 'lightning') vfx.triggerLightning(to)
-        else if (spell === 'air-shield') vfx.triggerAirShield(playerRoot, pos.x, pos.y, pos.z, 4)
-        else if (spell === 'weakness') vfx.triggerWeakness(to)
-        else if (spell === 'haste') vfx.triggerHaste(playerRoot, pos.x, pos.y, pos.z, 3)
-        else if (spell === 'sense-aura') vfx.triggerSenseAura(pos.x, pos.y, pos.z, wildFoes.filter(foe => !foe.defeated).map(foe => ({ x: foe.x, y: foe.y, z: foe.z, kind: 'foe' })), 36)
-        else if (spell === 'heal') vfx.triggerHeal(pos.x, pos.y, pos.z)
+        if (spell === 'fireball') fx.triggerFireball(from, to)
+        else if (spell === 'lightning') fx.triggerLightning(to)
+        else if (spell === 'air-shield') fx.triggerAirShield(playerRoot, pos.x, pos.y, pos.z, 4)
+        else if (spell === 'weakness') fx.triggerWeakness(to)
+        else if (spell === 'haste') fx.triggerHaste(playerRoot, pos.x, pos.y, pos.z, 3)
+        else if (spell === 'sense-aura') fx.triggerSenseAura(pos.x, pos.y, pos.z, wildFoes.filter(foe => !foe.defeated).map(foe => ({ x: foe.x, y: foe.y, z: foe.z, kind: 'foe' })), 36)
+        else if (spell === 'heal') fx.triggerHeal(pos.x, pos.y, pos.z)
         canvas.dataset.aidynSpell = spell
     }
 
