@@ -125,11 +125,33 @@ function installCanvas(): void {
         } as DOMRect
     }
 
-    HTMLCanvasElement.prototype.setPointerCapture = function (this: HTMLCanvasElement, pointerId: number): void {
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+        if (this.hasAttribute('data-maze-wrap')) {
+            const width = mockState.screenInfo.width
+            const height = mockState.screenInfo.height
+            return {
+                x: 0,
+                y: 0,
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+                width,
+                height,
+                toJSON(): DOMRect { return this },
+            } as DOMRect
+        }
+        return {
+            x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0,
+            toJSON(): DOMRect { return this },
+        } as DOMRect
+    }
+
+    HTMLElement.prototype.setPointerCapture = function (this: HTMLElement, pointerId: number): void {
         captureCalls.push(pointerId)
     }
-    HTMLCanvasElement.prototype.releasePointerCapture = function (): void { /* released on pointerup */ }
-    HTMLCanvasElement.prototype.hasPointerCapture = function (): boolean { return false }
+    HTMLElement.prototype.releasePointerCapture = function (): void { /* released on pointerup */ }
+    HTMLElement.prototype.hasPointerCapture = function (): boolean { return false }
 }
 
 // jsdom 16 has mouse and touch events, and no PointerEvent.
@@ -143,14 +165,16 @@ class PointerEventPolyfill extends MouseEvent {
     }
 }
 
+function mazeWrap(root: HTMLElement): HTMLElement {
+    const wrap = root.querySelector('[data-maze-wrap]')
+    if (wrap == null) throw new Error('maze wrap missing')
+    return wrap as HTMLElement
+}
+
 function targetAt(root: HTMLElement, x: number, y: number): Element {
-    const canvases = Array.prototype.slice.call(root.querySelectorAll('canvas')).reverse() as HTMLCanvasElement[]
-    for (let i = 0; i < canvases.length; i++) {
-        const canvas = canvases[i]
-        if (getComputedStyle(canvas).pointerEvents === 'none') continue
-        const rect = canvas.getBoundingClientRect()
-        if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return canvas
-    }
+    const wrap = mazeWrap(root)
+    const rect = wrap.getBoundingClientRect()
+    if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return wrap
     return root
 }
 
@@ -297,9 +321,9 @@ describe('Maze drag', () => {
         const root = view.container
         const local = playerClient(root)
         const from = mirroredAvatarClient(root, local)
-        const input = root.querySelectorAll('canvas')[0] as HTMLCanvasElement
         const maze = root.querySelectorAll('canvas')[1] as HTMLCanvasElement
-        const inputRect = input.getBoundingClientRect()
+        const wrap = mazeWrap(root)
+        const wrapRect = wrap.getBoundingClientRect()
         const mazeRect = maze.getBoundingClientRect()
 
         // The old input canvas was about 800x500, from screen y 150 to 650.
@@ -315,14 +339,14 @@ describe('Maze drag', () => {
         act(() => { jest.advanceTimersByTime(1000) })
         dispatchPointer(hit, 'pointerup', from.x + dx, from.y, 'mouse')
         const moved = playerBitmap(root)
-        const scaleX = input.width / inputRect.width
+        const scaleX = maze.width / mazeRect.width
         expect(Math.abs((moved.x - local.bitmapX) - dx * scaleX)).toBeLessThan(2)
         expect(Math.abs(moved.y - local.bitmapY)).toBeLessThan(2)
 
-        expect(inputRect.top).toBe(mazeRect.top)
-        expect(inputRect.left).toBe(mazeRect.left)
-        expect(inputRect.width).toBe(mazeRect.width)
-        expect(inputRect.height).toBe(mazeRect.height)
+        expect(wrapRect.height).toBe(mockState.screenInfo.height)
+        expect(wrapRect.width).toBe(mockState.screenInfo.width)
+        expect(mazeRect.top).toBeGreaterThanOrEqual(wrapRect.top)
+        expect(mazeRect.bottom).toBeLessThanOrEqual(wrapRect.bottom)
     })
 
     it('moves the player when a finger drags the piece', async () => {
@@ -350,5 +374,27 @@ describe('Maze drag', () => {
         drag(hit, from, to, 'pointer')
         expect(captureCalls).toContain(1)
         expect(distanceMoved(root, start)).toBeGreaterThan(8)
+    })
+
+    it('moves the player when a phone thumb drags from the gray band below the board', async () => {
+        mockState.screenInfo = { width: 412, height: 915 }
+        const view = render(<Maze />)
+        await finishMaze()
+        const root = view.container
+        const start = playerClient(root)
+        const maze = root.querySelectorAll('canvas')[1] as HTMLCanvasElement
+        const board = maze.getBoundingClientRect()
+        expect(start.y).toBeGreaterThan(board.top)
+        expect(board.bottom).toBeLessThan(750)
+
+        const from750 = { x: 206, y: 750 }
+        expect(targetAt(root, from750.x, from750.y)).toBe(mazeWrap(root))
+        drag(targetAt(root, from750.x, from750.y), from750, { x: 160, y: 690 }, 'touch')
+        expect(distanceMoved(root, start)).toBeGreaterThan(8)
+
+        const afterFirst = playerClient(root)
+        const from850 = { x: 206, y: 850 }
+        drag(targetAt(root, from850.x, from850.y), from850, { x: 170, y: 800 }, 'pointer')
+        expect(distanceMoved(root, afterFirst)).toBeGreaterThan(8)
     })
 })

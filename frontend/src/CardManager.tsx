@@ -58,7 +58,7 @@ export default function CardManager(): JSX.Element {
     return <Suspense fallback={<Loader />}>
         {shown && screenInfo != null
             ?
-            <ErrorBoundary key={activeCard != null ? activeCard.id : id} message="Card has crashed. Change cards below ↓">
+            <ErrorBoundary key={activeCard != null ? activeCard.id : id} message="Card has crashed. Tap Games to pick another.">
                 {activeCard != null ? <CreatedCardView key={activeCard.id} card={activeCard} /> : <Card />}
             </ErrorBoundary>
             :

@@ -152,7 +152,7 @@ export default function Maze(): JSX.Element {
         scene.setDifficulty(difficulty)
     }, [scene, settings])
 
-    return <div style={{ background: '#666', textAlign: 'center' }}>
+    return <div style={{ background: '#666', textAlign: 'center', height: '100%', touchAction: 'none' }}>
         {
             showWinPopUp &&
             <WinPopUp>
@@ -174,7 +174,7 @@ export default function Maze(): JSX.Element {
         }
         {
             showMaze &&
-            <div style={{ maxWidth: '95%', margin: 'auto', position: 'relative' }} ref={onRef}>
+            <div style={{ width: '100%', height: '100%', position: 'relative', touchAction: 'none' }} ref={onRef} data-maze-wrap="">
                 {[1, 2, 3, 4, 5].map(i => <canvas key={i} style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', maxWidth: '100%' }} />)}
             </div>
         }
@@ -186,20 +186,28 @@ interface MazeDragPoint {
     y: number
 }
 
-function bindMazeInput(el: HTMLCanvasElement, handlers: {
+function isChromeControl(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false
+    return target.closest('button, a, [role="button"], #DrawerButton, #MuteButton, #Reload, #VolumeControl, .chrome-btn, .settings, [data-chrome="cards-label"]') != null
+}
+
+function bindMazeInput(el: HTMLElement, board: HTMLCanvasElement, handlers: {
     touchCallback: (touches: MazeDragPoint[]) => void
     dragCallback: (touches: MazeDragPoint[]) => void
     touchEndCallback: () => void
 }): void {
     let activePointer: number | null = null
 
+    // Map through the square maze board, not the full-screen input. On a tall
+    // phone the board sits in the middle, and a thumb drag often starts in the
+    // gray band below it. Using the board rect keeps that drag in maze units.
     function point(clientX: number, clientY: number): MazeDragPoint {
-        const rect = el.getBoundingClientRect()
+        const rect = board.getBoundingClientRect()
         const width = rect.right - rect.left || 1
         const height = rect.bottom - rect.top || 1
         return {
-            x: (clientX - rect.left) / width * el.width,
-            y: (clientY - rect.top) / height * el.height,
+            x: (clientX - rect.left) / width * board.width,
+            y: (clientY - rect.top) / height * board.height,
         }
     }
 
@@ -228,6 +236,7 @@ function bindMazeInput(el: HTMLCanvasElement, handlers: {
 
     function onPointerDown(event: PointerEvent): void {
         if (event.button !== 0) return
+        if (isChromeControl(event.target)) return
         activePointer = event.pointerId
         if (event.cancelable) event.preventDefault()
         try { el.setPointerCapture(event.pointerId) } catch (err) { void err }
@@ -250,6 +259,7 @@ function bindMazeInput(el: HTMLCanvasElement, handlers: {
     // A real pointerdown already started the gesture, so these must not run again.
     function onMouseDown(event: MouseEvent): void {
         if (activePointer != null || event.button !== 0) return
+        if (isChromeControl(event.target)) return
         begin(event)
     }
     function onMouseMove(event: MouseEvent): void {
@@ -261,10 +271,13 @@ function bindMazeInput(el: HTMLCanvasElement, handlers: {
         end()
     }
     function onTouchStart(event: TouchEvent): void {
+        if (isChromeControl(event.target)) return
+        if (event.cancelable) event.preventDefault()
         if (activePointer != null) return
         begin(event)
     }
     function onTouchMove(event: TouchEvent): void {
+        if (event.cancelable) event.preventDefault()
         if (activePointer != null) return
         move(event)
     }
@@ -280,8 +293,8 @@ function bindMazeInput(el: HTMLCanvasElement, handlers: {
     el.addEventListener('mousedown', onMouseDown)
     el.addEventListener('mousemove', onMouseMove)
     el.addEventListener('mouseup', onMouseUp)
-    el.addEventListener('touchstart', onTouchStart)
-    el.addEventListener('touchmove', onTouchMove)
+    el.addEventListener('touchstart', onTouchStart, { passive: false })
+    el.addEventListener('touchmove', onTouchMove, { passive: false })
     el.addEventListener('touchend', onTouchEnd)
     el.addEventListener('touchcancel', onTouchEnd)
 }
@@ -291,7 +304,11 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
     const WIDTH = 1200
     const HEIGHT = 1200
 
+    wrapEl.style.width = `${screenInfo.width}px`
     wrapEl.style.height = `${screenInfo.height}px`
+    wrapEl.style.touchAction = 'none'
+    wrapEl.style.pointerEvents = 'auto'
+    wrapEl.setAttribute('data-maze-input', '1')
 
     let CELL_SIZE, CELL_SPACING, CELL_WIDTH, CELL_HEIGHT
     assignCellData(30)
@@ -317,13 +334,13 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
     let otherCoords
 
     const touchCanvas: HTMLCanvasElement = wrapEl.children[0]
-    // Same bitmap and CSS size as the maze. A screen-shaped input canvas is
-    // shorter than the square maze on a landscape desktop, so the player
-    // (bottom corner) sits outside the hit target and a mouse drag never starts.
+    // The square board stays centered. The full-height wrap is the hit target,
+    // so a thumb in the gray band below the board still starts a drag.
     touchCanvas.width = WIDTH
     touchCanvas.height = HEIGHT
     touchCanvas.style.width = Math.min(screenInfo.width, screenInfo.height) + 'px'
     touchCanvas.style.touchAction = 'none'
+    touchCanvas.style.pointerEvents = 'none'
 
     const mazeCanvas: HTMLCanvasElement = wrapEl.children[1]
     mazeCanvas.width = WIDTH
@@ -494,7 +511,7 @@ function createScene(wrapEl, screenInfo): MazeSceneApi {
         let avatarOffset = null
         const DRAG_UNIT = CELL_SPACING - 2
 
-        bindMazeInput(touchCanvas, {
+        bindMazeInput(wrapEl, mazeCanvas, {
             touchCallback(touches) {
                 onPath = true
                 drawZoomArea()

@@ -10,7 +10,7 @@ const Root = styled.div<{ isDrawerOpen: boolean }>`
     ${noSelect}
     max-height: ${p => p.isDrawerOpen ? '800px' : '0px'};
     padding: ${p => p.isDrawerOpen ? '12px 12px 48px 12px' : '0px'};
-    pointer-events: initial;
+    pointer-events: ${p => p.isDrawerOpen ? 'auto' : 'none'};
     border-radius: 20px 0 20px 20px;
     display: inline-block;
     background: #DFE5EC;
@@ -40,7 +40,13 @@ export default function DrawerContents({ isDrawerOpen, type }: { isDrawerOpen: b
     }
 
     return <Root {...{ isDrawerOpen }}>
-        {type === 'cards' && isDrawerOpen && <CardSwitcher />}
+        {type === 'cards' && isDrawerOpen && <>
+            <div data-chrome="cards-drawer-header" style={{ textAlign: 'left', color: '#334', padding: '0 4px 8px' }}>
+                <div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>Switch games & tools</div>
+                <div style={{ fontSize: 12, lineHeight: 1.3, marginTop: 2, color: '#556' }}>Tap a card to play it together.</div>
+            </div>
+            <CardSwitcher />
+        </>}
         {type === 'settings' &&
             <>
                 {isDrawerOpen && settings?.drawer != null && Object.entries(settings.drawer).map(([k, s]) =>
