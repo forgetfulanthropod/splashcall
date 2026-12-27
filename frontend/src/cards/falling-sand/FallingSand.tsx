@@ -5,8 +5,18 @@ import { SceneApi } from '../../textureUtils'
 import runSandGame from './falling-sand'
 import './styles.css'
 
-export function computeSandLayout(screenHeight: number): { top: number, bottom: number, menu: number, play: number } {
+export function computeSandLayout(screenHeight: number, screenWidth?: number): { top: number, bottom: number, menu: number, play: number } {
+    const phone = screenWidth != null ? screenWidth <= 600 : screenHeight >= 700 && screenHeight < 1000
     const short = screenHeight < 560
+    if (phone && !short) {
+        // Pixel-class phones: drop the gray menu into the old black band, keep the
+        // 7-row grid above Settings, and give leftover height to the sand canvas.
+        const top = 64
+        const bottom = 72
+        const menu = 292
+        const play = Math.max(96, screenHeight - top - bottom - menu)
+        return { top, bottom, menu, play }
+    }
     const top = short ? 64 : 76
     const bottom = short ? 120 : 136
     let menu = Math.min(205, Math.max(120, Math.floor(screenHeight * 0.34)))
@@ -29,11 +39,11 @@ export default function FallingSand(): JSX.Element {
     const spigotControls = useRef()
 
     const { setSettings, aspect: { screenInfo } } = useAppContext()
-    const layout = screenInfo == null ? null : computeSandLayout(screenInfo.height)
+    const layout = screenInfo == null ? null : computeSandLayout(screenInfo.height, screenInfo.width)
 
     const createScene = useCallback((gameWrapper, info) => {
         const refsObj = { mainCanvas, menuWrapper, elementTable, pensize, gameCanvas, userstrokeCanvas, offscreenParticleCanvas, spigotControls }
-        const frame = computeSandLayout(info.height)
+        const frame = computeSandLayout(info.height, info.width)
         return runSandGame({ ...getRefCurrents(refsObj), gameWrapper, layout: frame }, info) as SceneApi
     }, [])
     const [gameWrapperRef, scene] = useScene(createScene)

@@ -514,7 +514,7 @@ function checkEnd(state) {
         state.mode = 'victory'
         state.player.xp += VICTORY_XP
         state.victory = { name: state.foes[0] ? state.foes[0].name : 'Foe', gems: VICTORY_GEMS, xp: VICTORY_XP }
-        pushPop(state, 'NICE!')
+        state.pops = []
         return state
     }
     return state
@@ -559,6 +559,8 @@ function stepTurn(state, action) {
     const next = cloneBattle(state)
     if (next.mode !== 'player-turn' && next.mode !== 'enemy-turn') return next
     const act = action == null ? { type: 'guard' } : action
+    if (act.type === 'ai' && next.mode !== 'enemy-turn') return next
+    if (next.mode === 'player-turn' && act.type === 'ai') return next
     if (next.mode === 'enemy-turn' && act.type !== 'ai') {
         return runEnemyTurn(next)
     }
@@ -643,6 +645,7 @@ function stepTurn(state, action) {
 
 function runEnemyTurn(state) {
     const next = cloneBattle(state)
+    if (next.mode !== 'enemy-turn') return next
     const foe = findFoe(next, next.activeId)
     if (foe == null || foe.defeated) return advanceTurn(next)
     const dist = distance(foe, next.player)

@@ -678,12 +678,16 @@ export default function OpenWorld(): JSX.Element {
             }
             const talking = dialogueRef.current != null || performance.now() < talkPauseUntilRef.current
             if (talking) worldNow?.setCombatMode?.(false)
-            else if (nextBattle.aidyn != null && (nextBattle.mode === 'player-turn' || nextBattle.mode === 'enemy-turn' || nextBattle.mode === 'locked')) {
+            else if (nextBattle.aidyn != null && (nextBattle.mode === 'player-turn' || nextBattle.mode === 'enemy-turn' || nextBattle.mode === 'locked' || nextBattle.mode === 'victory' || nextBattle.mode === 'defeat')) {
                 worldNow?.setCombatMode?.(true, {
                     ringCenter: nextBattle.aidyn.ringCenter,
                     ringRadius: nextBattle.aidyn.ringRadius,
                     closeCombat: nextBattle.aidyn.closeCombat,
                     targetId: nextBattle.aidyn.targetId,
+                    mode: nextBattle.mode,
+                    targetMode: nextBattle.aidyn.targetMode,
+                    player: { x: nextBattle.aidyn.player.x, y: nextBattle.aidyn.player.y, z: nextBattle.aidyn.player.z, facing: nextBattle.aidyn.player.facing },
+                    foes: nextBattle.aidyn.foes,
                 })
             }
             if (nextBattle.mode === 'victory' && nextBattle.victory != null && !victoryPaid.current) {
@@ -770,6 +774,20 @@ export default function OpenWorld(): JSX.Element {
                 const next = triggerVictory(battleRef.current, battleRef.current.targetName || 'Foe')
                 battleRef.current = next
                 setBattleState(next)
+                const world = worldRef.current as (WorldHandle & {
+                    setCombatMode?: (on: boolean, detail?: unknown) => void
+                    settleCombatVictory?: (ids: string[]) => void
+                }) | null
+                if (next.aidyn != null) {
+                    world?.settleCombatVictory?.((next.aidyn.foes || []).map(foe => foe.id))
+                    world?.setCombatMode?.(true, {
+                        ringCenter: next.aidyn.ringCenter,
+                        ringRadius: next.aidyn.ringRadius,
+                        closeCombat: next.aidyn.closeCombat,
+                        targetId: next.aidyn.targetId,
+                        mode: 'victory',
+                    })
+                }
                 return next
             },
         }
@@ -1681,6 +1699,9 @@ export default function OpenWorld(): JSX.Element {
             runBattleAction('attack')
             return
         }
+        if (battleRef.current.mode === 'enemy-turn' || battleRef.current.mode === 'victory' || battleRef.current.mode === 'defeat') {
+            return
+        }
         inputRef.current.attack = true
     }
 
@@ -2179,9 +2200,12 @@ export default function OpenWorld(): JSX.Element {
                 setBattleState(next)
             }}
             onDismissVictory={() => {
-                const next = dismissVictory(battleRef.current)
+                const next = dismissVictory(battleRef.current, worldRef.current)
                 battleRef.current = next
                 setBattleState(next)
+                holdEngageRef.current = true
+                const pose = worldRef.current != null && typeof worldRef.current.pose === 'function' ? worldRef.current.pose() : null
+                if (pose != null) holdAnchorRef.current = { x: pose.x, z: pose.z }
             }}
         />
         <ActionStack $touch={touch} $spread={touch || dockOpen || field.nearby !== ''} data-control="actions" data-game-ui style={chestStory != null ? { visibility: 'hidden' } : undefined}>
