@@ -144,8 +144,9 @@ const BottomLeftButtonWrap = styled.div<{ isDrawerOpen: boolean }>`
   display: flex;
   align-items: flex-end;
   gap: 8px;
+  pointer-events: none;
   & > * {
-    pointer-events: initial;
+    pointer-events: auto;
   }
   @media (max-width: 760px), (pointer: coarse) {
     align-items: center;
@@ -174,11 +175,13 @@ const CardsLabel = styled.span`
   pointer-events: none;
   white-space: nowrap;
   @media (pointer: coarse) {
-    top: auto;
-    bottom: calc(100% + 6px);
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
+    /* Keep the helper left of the switcher. The phone Settings gear sits
+       above the Cards button (top: -52px), so a pill stacked there is covered. */
+    top: 50%;
+    right: calc(100% + 6px);
+    left: auto;
+    bottom: auto;
+    transform: translateY(-50%);
   }
 `
 
@@ -249,12 +252,12 @@ export default function Controls(): JSX.Element {
     {/* maybe bind drag here to cover button and contents.. */}
     {/* TODO: fix: changing onClick to onPointerUp causes random texture switching */}
     <DrawerWrap>
-    {!isDrawerOpen && <CardsLabel data-chrome="cards-label">Cards</CardsLabel>}
+    {!isDrawerOpen && <CardsLabel data-chrome="cards-label">Games</CardsLabel>}
     <DrawerButton
       id="DrawerButton"
       role="button"
       aria-label="Cards"
-      title="Cards"
+      title="Switch games and tools"
       onClick={() => {
         setIsDrawerOpen(isOpen => !isOpen || contentType !== 'cards')
         setContentType('cards')

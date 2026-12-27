@@ -26,6 +26,12 @@ html, body, #root, .app {
   height: 100%;
 }
 
+[data-maze-wrap],
+[data-maze-input] {
+  touch-action: none;
+  pointer-events: auto;
+}
+
 html {
   overflow: hidden;
 }

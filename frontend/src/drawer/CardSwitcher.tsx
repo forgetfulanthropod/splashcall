@@ -112,8 +112,20 @@ const CardTitle = styled.span`
     min-height: 2.3em;
     font-size: 10px;
     line-height: 1.15;
+    font-weight: 700;
     text-align: center;
-    color: #445;
+    color: #334;
+`
+
+const CardSubtitle = styled.span`
+    display: block;
+    margin-top: 1px;
+    max-width: 72px;
+    min-height: 2.2em;
+    font-size: 9px;
+    line-height: 1.15;
+    text-align: center;
+    color: #667;
 `
 
 
@@ -166,18 +178,36 @@ export default function TextureSwitcher(): JSX.Element {
         Tentacles: 'Jellyfish',
         FallingSand: 'Falling Sand',
         Doodle: 'Doodle',
-        FluidSimulation: 'Fluid',
+        FluidSimulation: 'Fluid Paint',
         Snowflake: 'Snowflake',
         Maze: 'Maze',
         PhotoStack: 'Photo Stack',
-        VoiceVisualizer: 'Voice',
-        FlatWaves: 'Waves',
+        VoiceVisualizer: 'Voice Waves',
+        FlatWaves: 'Ocean Waves',
         Chess: 'Chess',
         Checkers: 'Checkers',
         BouncyBalls: 'Bouncy Balls',
         OpenWorld: 'Open World',
         CardCreator: 'Card Creator',
         VoiceLooper: 'Voice Looper',
+    }
+
+    const cardSubtitles: Record<CardId, string> = {
+        Tentacles: 'Swim and bump',
+        FallingSand: 'Pour and pile',
+        Doodle: 'Draw together',
+        FluidSimulation: 'Swirl colors',
+        Snowflake: 'Draw a flake',
+        Maze: 'Drag to escape',
+        PhotoStack: 'Flip pictures',
+        VoiceVisualizer: 'See your voice',
+        FlatWaves: 'Watch the tide',
+        Chess: 'Play a match',
+        Checkers: 'Jump and crown',
+        BouncyBalls: 'Tap to bounce',
+        OpenWorld: 'Walk and explore',
+        CardCreator: 'Invent a toy',
+        VoiceLooper: 'Record and layer',
     }
 
     type Category = 'texture' | 'creator' | 'game' | 'mine'
@@ -224,8 +254,8 @@ export default function TextureSwitcher(): JSX.Element {
                         type="button"
                         id={id}
                         key={id}
-                        aria-label={cardTitles[id]}
-                        title={cardTitles[id]}
+                        aria-label={cardTitles[id] + ': ' + cardSubtitles[id]}
+                        title={cardTitles[id] + ' — ' + cardSubtitles[id]}
                         onClick={() => {
                             setActiveCreated(null)
                             const stored = allSettings[id]
@@ -235,6 +265,7 @@ export default function TextureSwitcher(): JSX.Element {
                     >
                         <img width={60} height={120} src={path} alt="" />
                         <CardTitle>{cardTitles[id]}</CardTitle>
+                        <CardSubtitle>{cardSubtitles[id]}</CardSubtitle>
                     </CardTile>
                 )
             }
