@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader'
+import { BufferGeometryUtils } from 'three/examples/jsm/utils/BufferGeometryUtils'
 import { SkeletonUtils } from 'three/examples/jsm/utils/SkeletonUtils'
 import {
     accessoryBone,
@@ -33,7 +34,17 @@ import {
     WorldArtHandle,
 } from './art'
 import { applyTerrainArt, updateTerrainArt } from './terrain-art'
-import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle } from './architecture'
+import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle, WorldPortalDef } from './architecture'
+import {
+    ContactShadowField,
+    createContactShadowField,
+    createLocalSpeech,
+    createRemoteAvatarSystem,
+    LocalSpeechHandle,
+    RemoteAvatarSystem,
+    RemotePlayerInput,
+} from './remote-avatars'
+import { createWdlRenderer, WdlRenderer, WdlV1 } from './wdl-render'
 import { createVfxSystem, VfxSystem } from './vfx'
 import { FoliageHandle, spawnFoliage } from './foliage'
 import { spawnWildlife, styleGemMesh, WildlifeHandle } from './wildlife'
@@ -55,7 +66,6 @@ import { fallenDrawOffset, gemSeatY, settleFallenY, slopeTilt, starSeatY } from 
 import { bindTerrainLayout, pathWeight, pondRimY, pondWaterY, slopeDegrees, slopeGradient, terrainHeight } from './terrain'
 import { inSpawnSightCone, updraftLift } from './elevation'
 import { cloneFoes, hitNearbyFoes, interactFoe, respawnFoe, scanNearby } from './foes'
-import { foundationCorners } from './villages'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
 import {
     ASSET_INFO,
@@ -252,7 +262,18 @@ export type WorldHandle = {
     }
     triggerAbilityFx: (abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') => void
     interactWildFoe: (id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) => { hits: { id: string, name: string, damage: number, x: number, y: number, z: number, defeated: boolean, stagger: number }[] }
+    upsertRemotePlayer: (player: RemotePlayerInput) => void
+    removeRemotePlayer: (id: string) => void
+    clearRemotePlayers: () => void
+    setLocalSpeech: (text: string | null) => void
+    triggerLocalEmote: (kind: 'wave' | 'dance' | 'cheer') => void
+    applyWdl: (wdl: WdlV1 | null) => void
+    setWorldPortals: (portals: WorldPortalDef[]) => void
 }
+
+export type { RemotePlayerInput } from './remote-avatars'
+export type { WorldPortalDef } from './architecture'
+export type { WdlV1 } from './wdl-render'
 
 type CombatModeDetail = {
     ringCenter?: { x: number, z: number }
@@ -335,7 +356,7 @@ export function mountWorld(
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 0.92
     const mobileGpu = isMobileGpu()
-    renderer.shadowMap.enabled = true
+    renderer.shadowMap.enabled = !mobileGpu
     renderer.shadowMap.type = mobileGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
     const scene = new THREE.Scene()
     const dressFog = spec.dressing != null ? spec.dressing.fog : null
@@ -375,6 +396,11 @@ export function mountWorld(
     const ground = makeGround(spec, texturePixels, waterMarks)
     scene.add(ground)
     const art = createWorldArt(scene, spec, waterMarks, heightAt)
+    if (mobileGpu) {
+        if (art.particles != null) art.particles.points.visible = false
+        const clouds = scene.getObjectByName('cumulus-clouds')
+        if (clouds != null) clouds.visible = false
+    }
     const sky = art.sky
     const sunDir = new THREE.Vector3(0.38, 0.78, 0.32).normalize()
 
@@ -512,6 +538,17 @@ export function mountWorld(
     let escortId: string | null = null
     const projectiles: Bolt[] = []
     const pickups: Pickup[] = []
+    const pickupInst = new THREE.InstancedMesh(
+        new THREE.IcosahedronGeometry(0.2, 0),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.08, emissive: '#ffffff', emissiveIntensity: 0.18 }),
+        24
+    )
+    pickupInst.count = 0
+    pickupInst.frustumCulled = false
+    pickupInst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(24 * 3), 3)
+    pickupInst.name = 'pickups'
+    scene.add(pickupInst)
+    const pickupDummy = new THREE.Object3D()
     const pickupList = Array.isArray(spec.pickups) ? spec.pickups : []
     for (let i = 0; i < pickupList.length; i++) {
         spawnPickup(pickupList[i].item, pickupList[i].x, pickupList[i].z)
@@ -536,6 +573,28 @@ export function mountWorld(
     // second gem is not drawn on top of each crystal.
     gemMesh.visible = false
     scene.add(gemMesh)
+    const gemProto = styleGemMesh(3)
+    const gemCrystalSrc = gemProto.getObjectByName('gem-crystal')
+    const gemRingSrc = gemProto.getObjectByName('gem-ring')
+    const gemCrystalMesh = gemCrystalSrc != null ? gemCrystalSrc.children[0] as THREE.Mesh : null
+    const gemCrystalInst = new THREE.InstancedMesh(
+        gemCrystalMesh != null ? gemCrystalMesh.geometry : new THREE.OctahedronGeometry(0.24, 0),
+        gemCrystalMesh != null ? gemCrystalMesh.material as THREE.Material : new THREE.MeshStandardMaterial({ color: '#5ad4de' }),
+        32
+    )
+    gemCrystalInst.count = 0
+    gemCrystalInst.frustumCulled = false
+    gemCrystalInst.name = 'gem-crystals'
+    scene.add(gemCrystalInst)
+    const gemRingInst = new THREE.InstancedMesh(
+        gemRingSrc != null ? (gemRingSrc as THREE.Mesh).geometry : new THREE.CylinderGeometry(0.4, 0.45, 0.1, 10),
+        gemRingSrc != null ? (gemRingSrc as THREE.Mesh).material as THREE.Material : new THREE.MeshStandardMaterial({ color: '#8c897e' }),
+        32
+    )
+    gemRingInst.count = 0
+    gemRingInst.frustumCulled = false
+    gemRingInst.name = 'gem-rings'
+    scene.add(gemRingInst)
     const gemDummy = new THREE.Object3D()
     const gemList = Array.isArray(spec.gems) ? spec.gems : []
     const collectedGems = Array.isArray(options.collectedGems) ? options.collectedGems : []
@@ -555,6 +614,58 @@ export function mountWorld(
     }
     spawnPass5aWorld(scene, spec, heightAt, colliders, wildFoes, foeRoots)
     const architecture: ArchitectureHandle = spawnArchitecture(scene, spec, waterMarks, heightAt, biomeKind(spec))
+    const remotes: RemoteAvatarSystem = createRemoteAvatarSystem(scene, heightAt, biomeKind(spec))
+    const localSpeech: LocalSpeechHandle = createLocalSpeech(scene)
+    let localEmote: 'wave' | 'dance' | 'cheer' | null = null
+    let localEmoteUntil = 0
+    const contactShadows: ContactShadowField = createContactShadowField(280)
+    scene.add(contactShadows.mesh)
+    const wdlRender: WdlRenderer = createWdlRenderer({
+        scene,
+        heightAt,
+        applyAtmosphere(atmosphere): void {
+            if (atmosphere == null) return
+            const fog = scene.fog as THREE.Fog
+            if (typeof atmosphere.fog === 'string' && fog != null) {
+                fog.color.set(atmosphere.fog).convertSRGBToLinear()
+                scene.background = fog.color
+            } else if (atmosphere.fog != null && typeof atmosphere.fog === 'object' && fog != null) {
+                if (typeof atmosphere.fog.color === 'string') fog.color.set(atmosphere.fog.color).convertSRGBToLinear()
+                if (typeof atmosphere.fog.near === 'number') fog.near = atmosphere.fog.near
+                if (typeof atmosphere.fog.far === 'number') fog.far = atmosphere.fog.far
+                scene.background = fog.color
+            }
+            if (typeof atmosphere.sun === 'string') sun.color.set(atmosphere.sun).convertSRGBToLinear()
+            else if (atmosphere.sun != null && typeof atmosphere.sun === 'object') {
+                if (typeof atmosphere.sun.color === 'string') sun.color.set(atmosphere.sun.color).convertSRGBToLinear()
+                if (typeof atmosphere.sun.intensity === 'number') sun.intensity = atmosphere.sun.intensity
+            }
+            if (typeof atmosphere.sky === 'string') {
+                art.setSky({ top: atmosphere.sky, horizon: spec.sky.horizon, ground: spec.sky.ground }, 0.6, false)
+            }
+            if (atmosphere.mood === 'dusk' || atmosphere.timeOfDay === 'dusk' || atmosphere.timeOfDay === 'golden') {
+                sun.color.set('#ffb873').convertSRGBToLinear()
+            }
+        },
+        applyTerrainTint(terrain): void {
+            if (terrain == null) return
+            const mat = ground.material as THREE.MeshStandardMaterial
+            if (typeof terrain.biome === 'string' && terrain.biome.length > 0) {
+                updateTerrainArt(mat, spec, waterMarks, biomeKind(spec))
+            }
+            if (typeof terrain.waterLevel === 'number' && Number.isFinite(terrain.waterLevel)) {
+                for (let i = 0; i < architecture.waters.length; i++) {
+                    architecture.waters[i].mesh.position.y += Math.max(-0.4, Math.min(0.4, terrain.waterLevel * 0.05))
+                }
+            }
+        },
+        setPortals(portals): void {
+            architecture.setPortals(portals)
+        },
+        placeSpawnPad(x, z): void {
+            architecture.placeSpawnPad(x, z)
+        },
+    })
     for (let i = 0; i < architecture.waters.length; i++) art.waters.push(architecture.waters[i])
     seatPondWaters(architecture, landmarkList, spec.hills)
     spawnPondBasins(scene, landmarkList, heightAt, spec)
@@ -567,6 +678,17 @@ export function mountWorld(
         spawnDressingArchitecture(scene, dressingProps, heightAt)
     }
     const wildlife: WildlifeHandle = spawnWildlife(scene, biomeKind(spec), typeof spec.seed === 'number' ? spec.seed : 1, heightAt)
+    if (mobileGpu) {
+        const flies = wildlife.root.getObjectByName('wildlife-fireflies')
+        if (flies != null) flies.visible = false
+        const edge = scene.getObjectByName('path-edge-dress')
+        if (edge != null) edge.visible = false
+        const rocks = scene.getObjectByName('ridge-rocks')
+        if (rocks != null) rocks.visible = false
+        const blooms = scene.getObjectByName('ridge-blooms')
+        if (blooms != null) blooms.visible = false
+        art.moon.visible = false
+    }
     ensureDust(scene)
     let vfx: VfxSystem | null = null
     function ensureVfx(): VfxSystem {
@@ -587,6 +709,37 @@ export function mountWorld(
     foliage.fadeGroups.forEach((group, id) => fadeGroups.set(id, group))
     foliage.fadeGroupOf.forEach((id, key) => fadeGroupOf.set(key, id))
     for (let i = 0; i < foliage.windMats.length; i++) art.windMats.push(foliage.windMats[i])
+    remotes.bindShadows(contactShadows, 200)
+    seatStaticContactShadows()
+
+    function seatStaticContactShadows(): void {
+        let slot = 0
+        for (let i = 0; i < foliage.canopies.length && slot < 160; i++) {
+            const tree = foliage.canopies[i]
+            contactShadows.set(slot, tree.x, heightAt(tree.x, tree.z), tree.z, Math.max(0.7, tree.radius * 1.15))
+            slot += 1
+        }
+        const buildings = Array.isArray(spec.buildings) ? spec.buildings : []
+        for (let i = 0; i < buildings.length && slot < 180; i++) {
+            const bld = buildings[i]
+            contactShadows.set(slot, bld.x, heightAt(bld.x, bld.z), bld.z, Math.max(1.1, Math.max(bld.width, bld.depth) * 0.55))
+            slot += 1
+        }
+        for (let i = 0; i < landmarkList.length && slot < 196; i++) {
+            const mark = landmarkList[i]
+            contactShadows.set(slot, mark.x, heightAt(mark.x, mark.z), mark.z, Math.max(0.8, mark.r * 0.45))
+            slot += 1
+        }
+        contactShadows.commit()
+    }
+
+    function updateContactShadows(): void {
+        contactShadows.set(196, pos.x, pos.y, pos.z, 0.58)
+        for (let i = 0; i < enemies.length && i < 3; i++) {
+            contactShadows.set(197 + i, enemies[i].x, heightAt(enemies[i].x, enemies[i].z), enemies[i].z, 0.55)
+        }
+        contactShadows.commit()
+    }
 
     const built = makeTraveler({ role: 'player', biome: biomeKind(spec), tint: spec.player.tint, accessory: spec.player.accessory })
     localRoot.add(built.root)
@@ -696,6 +849,17 @@ export function mountWorld(
                 }
                 return { hits: result.hit == null ? [] : [result.hit] }
             }
+            host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) { remotes.upsert(player) }
+            host.__openWorld.removeRemotePlayer = function (id: string) { remotes.remove(id) }
+            host.__openWorld.clearRemotePlayers = function () { remotes.clear() }
+            host.__openWorld.remotePlayers = function () { return remotes.list() }
+            host.__openWorld.setLocalSpeech = function (text: string | null) { localSpeech.set(text) }
+            host.__openWorld.triggerLocalEmote = function (kind: 'wave' | 'dance' | 'cheer') {
+                localEmote = kind
+                localEmoteUntil = clock.elapsedTime + 2.6
+            }
+            host.__openWorld.applyWdl = function (wdl: WdlV1 | null) { wdlRender.apply(wdl) }
+            host.__openWorld.setWorldPortals = function (portals: WorldPortalDef[]) { architecture.setPortals(portals) }
         }
         step(dt)
         if (vfx != null) vfx.tick(dt)
@@ -878,9 +1042,16 @@ export function mountWorld(
             }
         }
         localMixer?.update(dt)
-        if (playerRoot != null) poseTraveler(playerRoot, jumpPhase === 'none' ? anim : 'jump', clock.elapsedTime, speed, swing)
+        const posing = localEmote != null && clock.elapsedTime < localEmoteUntil
+            ? localEmote
+            : (jumpPhase === 'none' ? anim : 'jump')
+        if (playerRoot != null) poseTraveler(playerRoot, posing, clock.elapsedTime, speed, swing)
         architecture.tick(clock.elapsedTime, reduceMotion, pos.x, pos.z)
         wildlife.tick(clock.elapsedTime, reduceMotion)
+        remotes.tick(dt, clock.elapsedTime, reduceMotion)
+        localSpeech.tick(clock.elapsedTime, pos.x, pos.y, pos.z, reduceMotion)
+        wdlRender.tick(clock.elapsedTime, reduceMotion)
+        updateContactShadows()
         tickDust(dt)
         if (moving && grounded && Math.sin(clock.elapsedTime * (running ? 10 : 7)) > 0.92) puffDust(pos.x, pos.y, pos.z)
         if (Math.hypot(pos.x - cullAtX, pos.z - cullAtZ) > 0.55) {
@@ -909,6 +1080,7 @@ export function mountWorld(
         sun.target.updateMatrixWorld()
         sunDir.copy(sun.position).sub(sun.target.position).normalize()
         art.tick({ time: clock.elapsedTime, reduceMotion, sunDir, camera })
+        if (mobileGpu) art.moon.visible = false
         updateRemote(dt)
     }
 
@@ -2030,13 +2202,17 @@ export function mountWorld(
                 scene.add(root)
                 const stars = new THREE.Group()
                 stars.visible = false
+                const starParts: THREE.BufferGeometry[] = []
                 for (let s = 0; s < 5; s++) {
-                    const star = new THREE.Mesh(starGeo, starMat)
+                    const piece = starGeo.clone()
                     const ang = s / 5 * Math.PI * 2
-                    star.position.set(Math.cos(ang) * 0.28, 0.04 * (s % 2), Math.sin(ang) * 0.28)
-                    star.scale.setScalar(0.78)
-                    stars.add(star)
+                    piece.scale(0.78, 0.78, 0.78)
+                    piece.translate(Math.cos(ang) * 0.28, 0.04 * (s % 2), Math.sin(ang) * 0.28)
+                    starParts.push(piece)
                 }
+                const starMerged = BufferGeometryUtils.mergeBufferGeometries(starParts, false)
+                for (let s = 0; s < starParts.length; s++) starParts[s].dispose()
+                if (starMerged != null) stars.add(new THREE.Mesh(starMerged, starMat))
                 scene.add(stars)
                 const bar = makeHealthBar()
                 scene.add(bar.group)
@@ -2165,7 +2341,7 @@ export function mountWorld(
                 id: 'p' + i,
                 item: pickups[i].item,
                 alive: pickups[i].alive,
-                visible: pickups[i].mesh.visible,
+                visible: pickups[i].alive,
             })
         }
         return out
@@ -2220,7 +2396,7 @@ export function mountWorld(
         mesh.visible = !collected
         mesh.position.set(gem.x, gemSeatY(heightAt(gem.x, gem.z)), gem.z)
         alignGemRing(mesh, gem.x, gem.z)
-        scene.add(mesh)
+        mesh.visible = false
         const value = gem.value >= 5 ? 5 : gem.value >= 3 ? 3 : 1
         gems.push({
             id: gem.id,
@@ -2301,6 +2477,7 @@ export function mountWorld(
         )
         glow.rotation.x = -Math.PI / 2
         glow.position.y = 0.4
+        glow.visible = opened
         group.add(body)
         group.add(lidPivot)
         group.add(glow)
@@ -2326,6 +2503,19 @@ export function mountWorld(
         })
     }
 
+    function writePickupDraw(index: number): void {
+        const pickup = pickups[index]
+        if (pickup == null) return
+        pickupDummy.position.copy(pickup.mesh.position)
+        pickupDummy.rotation.copy(pickup.mesh.rotation)
+        pickupDummy.scale.setScalar(pickup.alive ? 1 : 0)
+        pickupDummy.updateMatrix()
+        pickupInst.setMatrixAt(index, pickupDummy.matrix)
+        const tint = new THREE.Color(slotColor(pickup.item)).convertSRGBToLinear()
+        pickupInst.setColorAt(index, tint)
+        pickupInst.count = Math.max(pickupInst.count, index + 1)
+    }
+
     function spawnPickup(itemId: string, x: number, z: number): void {
         const tint = slotColor(itemId)
         const mesh = new THREE.Mesh(
@@ -2340,8 +2530,9 @@ export function mountWorld(
         )
         mesh.castShadow = false
         mesh.position.set(x, heightAt(x, z) + 0.42, z)
-        scene.add(mesh)
+        mesh.visible = false
         pickups.push({ item: itemId, x, z, phase: pickups.length * 0.7, alive: true, mesh })
+        writePickupDraw(pickups.length - 1)
     }
 
     function bobPickups(dt: number): void {
@@ -2352,7 +2543,11 @@ export function mountWorld(
             const y = heightAt(pickup.x, pickup.z) + 0.42 + bob
             pickup.mesh.position.set(pickup.x, y, pickup.z)
             if (!reduceMotion) pickup.mesh.rotation.y += dt * 1.4
+            writePickupDraw(i)
         }
+        pickupInst.instanceMatrix.needsUpdate = true
+        if (pickupInst.instanceColor != null) pickupInst.instanceColor.needsUpdate = true
+        pickupInst.count = pickups.length
         for (let i = 0; i < gems.length; i++) {
             const gem = gems[i]
             if (!gem.alive) continue
@@ -2374,7 +2569,28 @@ export function mountWorld(
                 const mat = (glint as THREE.Mesh).material as THREE.MeshBasicMaterial
                 if (mat != null) mat.opacity = 0.35 + pulse * 0.5
             }
+            writeGemDraw(i, gem, bob)
         }
+        gemCrystalInst.instanceMatrix.needsUpdate = true
+        gemRingInst.instanceMatrix.needsUpdate = true
+        gemCrystalInst.count = gems.length
+        gemRingInst.count = gems.length
+    }
+
+    function writeGemDraw(index: number, gem: Gem, bob: number): void {
+        const scale = gem.alive ? gemRadius(gem.value) / 0.24 : 0
+        const crystal = gem.mesh.getObjectByName('gem-crystal')
+        gemDummy.position.set(gem.x, gem.mesh.position.y + (crystal != null ? crystal.position.y : bob) - 0.26, gem.z)
+        gemDummy.rotation.set(0, crystal != null ? crystal.rotation.y : 0, crystal != null ? crystal.rotation.z : 0.35)
+        gemDummy.scale.setScalar(scale)
+        gemDummy.updateMatrix()
+        gemCrystalInst.setMatrixAt(index, gemDummy.matrix)
+        const ring = gem.mesh.getObjectByName('gem-ring')
+        gemDummy.position.set(gem.x, gem.mesh.position.y - 0.52, gem.z)
+        gemDummy.rotation.set(ring != null ? ring.rotation.x : Math.PI / 2, 0, ring != null ? ring.rotation.z : 0)
+        gemDummy.scale.setScalar(scale)
+        gemDummy.updateMatrix()
+        gemRingInst.setMatrixAt(index, gemDummy.matrix)
     }
 
     function nearest(): {
@@ -2492,6 +2708,7 @@ export function mountWorld(
             chest.lid.rotation.x = -1.15 * chest.lidT
             const glow = chest.glow.material as THREE.MeshBasicMaterial
             glow.opacity = chest.lidT * 0.9
+            chest.glow.visible = chest.lidT > 0.02
         }
     }
 
@@ -2646,6 +2863,8 @@ export function mountWorld(
             if (!accepted) return
             near.pickup.alive = false
             near.pickup.mesh.visible = false
+            writePickupDraw(pickups.indexOf(near.pickup))
+            pickupInst.instanceMatrix.needsUpdate = true
             return
         }
         if (near.npc == null || options.onEvent == null) return
@@ -3926,6 +4145,28 @@ export function mountWorld(
             remoteHas = true
             if (remoteRoot.children.length > 0) remoteRoot.visible = true
         },
+        upsertRemotePlayer(player: RemotePlayerInput): void {
+            remotes.upsert(player)
+        },
+        removeRemotePlayer(id: string): void {
+            remotes.remove(id)
+        },
+        clearRemotePlayers(): void {
+            remotes.clear()
+        },
+        setLocalSpeech(text: string | null): void {
+            localSpeech.set(text)
+        },
+        triggerLocalEmote(kind: 'wave' | 'dance' | 'cheer'): void {
+            localEmote = kind
+            localEmoteUntil = clock.elapsedTime + 2.6
+        },
+        applyWdl(wdl: WdlV1 | null): void {
+            wdlRender.apply(wdl)
+        },
+        setWorldPortals(portals: WorldPortalDef[]): void {
+            architecture.setPortals(portals)
+        },
     }
 }
 
@@ -4156,89 +4397,90 @@ function spawnPass5aWorld(
     foeRoots: { [id: string]: THREE.Group }
 ): void {
     const palette = biomePalette(spec.biome)
-    const wallMat = new THREE.MeshStandardMaterial({ color: palette.wall, roughness: 0.82 })
-    const roofMat = new THREE.MeshStandardMaterial({ color: palette.roof, roughness: 0.7 })
     const timberMat = new THREE.MeshStandardMaterial({ color: palette.timber, roughness: 0.86 })
-    const stoneMat = new THREE.MeshStandardMaterial({ color: palette.stone, roughness: 0.9 })
-    const glowMat = new THREE.MeshStandardMaterial({ color: palette.glow, emissive: palette.glow, emissiveIntensity: 0.45, roughness: 0.4 })
     const buildings = Array.isArray(spec.buildings) ? spec.buildings : []
     for (let i = 0; i < buildings.length; i++) {
         const bld = buildings[i]
-        const y = heightAt(bld.x, bld.z)
-        const group = new THREE.Group()
-        group.name = 'building-' + bld.id
-        const corners = foundationCorners(bld)
-        let minCorner = y
-        for (let c = 0; c < corners.length; c++) minCorner = Math.min(minCorner, heightAt(corners[c].x, corners[c].z))
-        const plinthH = Math.max(1.8, y - minCorner + 1.8)
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(bld.width + 0.35, plinthH, bld.depth + 0.35), stoneMat)
-        // BoxGeometry is centered: keep the top flush with the pad and drop the skirt downward only.
-        plinth.position.y = 0.04 - plinthH / 2
-        plinth.castShadow = true
-        plinth.receiveShadow = true
-        group.add(plinth)
-        if (bld.kind === 'well' || bld.kind === 'dock') {
-            const well = new THREE.Mesh(new THREE.CylinderGeometry(bld.width * 0.38, bld.width * 0.42, 0.7, 10), stoneMat)
-            well.position.y = 0.35
-            group.add(well)
-        } else {
-            const body = new THREE.Mesh(new THREE.BoxGeometry(bld.width, bld.height * 0.62, bld.depth), wallMat)
-            body.position.y = bld.height * 0.31
-            body.castShadow = true
-            group.add(body)
-            const roof = bld.kind === 'windmill' || bld.kind === 'tower' || bld.kind === 'shrine'
-                ? new THREE.Mesh(new THREE.ConeGeometry(Math.max(bld.width, bld.depth) * 0.72, bld.height * 0.42, bld.kind === 'windmill' ? 8 : 6), roofMat)
-                : new THREE.Mesh(new THREE.ConeGeometry(Math.max(bld.width, bld.depth) * 0.78, bld.height * 0.38, 4), roofMat)
-            roof.position.y = bld.height * 0.62 + bld.height * 0.16
-            roof.rotation.y = Math.PI / 4
-            roof.castShadow = true
-            group.add(roof)
-            const win = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.08), glowMat)
-            win.position.set(0, bld.height * 0.34, bld.depth * 0.51)
-            group.add(win)
-        }
-        group.position.set(bld.x, y, bld.z)
-        group.rotation.y = bld.yaw
-        scene.add(group)
         if (bld.kind !== 'well' && bld.kind !== 'stall' && bld.kind !== 'dock') {
             colliders.push({ x: bld.x, z: bld.z, r: Math.max(bld.width, bld.depth) * 0.42 })
         }
     }
     const bridges = Array.isArray(spec.bridgeSpans) ? spec.bridgeSpans : []
+    const bridgeParts: THREE.BufferGeometry[] = []
     for (let i = 0; i < bridges.length; i++) {
         const span = bridges[i]
-        const deck = new THREE.Mesh(
-            new THREE.BoxGeometry(span.width, 0.22, span.length),
-            span.kind === 'stone' ? stoneMat : timberMat
-        )
+        const deck = new THREE.BoxGeometry(span.width, 0.22, span.length)
         const y = Math.max(span.y, heightAt(span.x, span.z) + 1.4)
-        deck.position.set(span.x, y, span.z)
-        deck.rotation.y = span.yaw
-        deck.castShadow = true
-        deck.receiveShadow = true
-        deck.name = 'bridge-' + span.id
-        scene.add(deck)
+        const holder = new THREE.Object3D()
+        holder.position.set(span.x, y, span.z)
+        holder.rotation.y = span.yaw
+        holder.updateMatrix()
+        deck.applyMatrix4(holder.matrix)
+        const color = new THREE.Color(span.kind === 'stone' ? palette.stone : palette.timber).convertSRGBToLinear()
+        const flat = deck.toNonIndexed()
+        deck.dispose()
+        const count = flat.getAttribute('position').count
+        const colors = new Float32Array(count * 3)
+        for (let c = 0; c < count; c++) {
+            colors[c * 3] = color.r
+            colors[c * 3 + 1] = color.g
+            colors[c * 3 + 2] = color.b
+        }
+        flat.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+        bridgeParts.push(flat)
+    }
+    if (bridgeParts.length > 0) {
+        const merged = BufferGeometryUtils.mergeBufferGeometries(bridgeParts, false)
+        for (let i = 0; i < bridgeParts.length; i++) bridgeParts[i].dispose()
+        if (merged != null) {
+            const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.03 }))
+            mesh.castShadow = false
+            mesh.receiveShadow = true
+            mesh.name = 'pass5a-bridges'
+            scene.add(mesh)
+        }
     }
     const ups = Array.isArray(spec.updrafts) ? spec.updrafts : []
-    const ringMat = new THREE.MeshBasicMaterial({ color: '#d7f4ff', transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false })
-    for (let i = 0; i < ups.length; i++) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(ups[i].radius * 0.55, 0.08, 6, 16), ringMat)
-        ring.rotation.x = Math.PI / 2
-        ring.position.set(ups[i].x, ups[i].baseY + 1.2, ups[i].z)
-        ring.name = 'updraft-' + ups[i].id
-        scene.add(ring)
+    if (ups.length > 0) {
+        const ringMat = new THREE.MeshBasicMaterial({ color: '#d7f4ff', transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false })
+        const rings = new THREE.InstancedMesh(new THREE.TorusGeometry(1, 0.08, 6, 16), ringMat, ups.length)
+        const dummy = new THREE.Object3D()
+        for (let i = 0; i < ups.length; i++) {
+            dummy.position.set(ups[i].x, ups[i].baseY + 1.2, ups[i].z)
+            dummy.rotation.set(Math.PI / 2, 0, 0)
+            dummy.scale.setScalar(Math.max(0.4, ups[i].radius * 0.55))
+            dummy.updateMatrix()
+            rings.setMatrixAt(i, dummy.matrix)
+        }
+        rings.instanceMatrix.needsUpdate = true
+        rings.name = 'updraft-rings'
+        rings.frustumCulled = false
+        scene.add(rings)
     }
     const launches = Array.isArray(spec.launches) ? spec.launches : []
-    for (let i = 0; i < launches.length; i++) {
-        const launch = launches[i]
-        const y = heightAt(launch.x, launch.z)
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.4, 6), timberMat)
-        pole.position.set(launch.x, y + 1.2, launch.z)
-        const sock = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.7, 6), new THREE.MeshStandardMaterial({ color: '#f2c14e', roughness: 0.6 }))
-        sock.rotation.z = Math.PI / 2
-        sock.position.set(launch.x + Math.sin(launch.yaw) * 0.45, y + 2.15, launch.z + Math.cos(launch.yaw) * 0.45)
-        scene.add(pole)
-        scene.add(sock)
+    if (launches.length > 0) {
+        const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.07, 2.4, 6), timberMat, launches.length)
+        const socks = new THREE.InstancedMesh(new THREE.ConeGeometry(0.18, 0.7, 6), new THREE.MeshStandardMaterial({ color: '#f2c14e', roughness: 0.6 }), launches.length)
+        const dummy = new THREE.Object3D()
+        for (let i = 0; i < launches.length; i++) {
+            const launch = launches[i]
+            const y = heightAt(launch.x, launch.z)
+            dummy.position.set(launch.x, y + 1.2, launch.z)
+            dummy.rotation.set(0, 0, 0)
+            dummy.scale.set(1, 1, 1)
+            dummy.updateMatrix()
+            poles.setMatrixAt(i, dummy.matrix)
+            dummy.position.set(launch.x + Math.sin(launch.yaw) * 0.45, y + 2.15, launch.z + Math.cos(launch.yaw) * 0.45)
+            dummy.rotation.set(0, 0, Math.PI / 2)
+            dummy.updateMatrix()
+            socks.setMatrixAt(i, dummy.matrix)
+        }
+        poles.instanceMatrix.needsUpdate = true
+        socks.instanceMatrix.needsUpdate = true
+        poles.name = 'launch-poles'
+        socks.name = 'launch-socks'
+        scene.add(poles)
+        scene.add(socks)
     }
     for (let i = 0; i < foes.length; i++) {
         const foe = foes[i]
@@ -4452,9 +4694,9 @@ function spawnPathStory(
     signs.name = 'path-signs'
     blooms.name = 'ridge-blooms'
     rocks.name = 'ridge-rocks'
-    posts.castShadow = true
-    cairns.castShadow = true
-    rocks.castShadow = true
+    posts.castShadow = false
+    cairns.castShadow = false
+    rocks.castShadow = false
 
     function blocked(x: number, z: number): boolean {
         if (Math.hypot(x, z) < 7.5) return true

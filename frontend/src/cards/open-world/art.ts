@@ -88,8 +88,9 @@ const WATER_FRAG = [
     '  vec2 p = vUv * 2.0 - 1.0;',
     '  float r = length(p);',
     '  if (r > 1.0) discard;',
-    '  float depth = smoothstep(0.04, 0.96, r);',
-    '  vec3 col = mix(uDeep, uShallow, depth * 0.72);',
+    '  float depth = smoothstep(0.02, 0.98, r);',
+    '  vec3 col = mix(uDeep, uShallow, depth * 0.78);',
+    '  col = mix(col, uShallow * 1.08, (1.0 - depth) * 0.18);',
     '  vec2 cell = vWorld.xz * 3.8;',
     '  vec2 id = floor(cell);',
     '  vec2 f = fract(cell);',
@@ -104,12 +105,19 @@ const WATER_FRAG = [
     '  col = mix(col, mix(uDeep, vec3(0.420, 0.455, 0.430), 0.45), pebble * (1.0 - depth) * 0.34);',
     '  float ripple = sin((vWorld.x + vWorld.z) * 3.4 + uTime * 2.1) * 0.5 + 0.5;',
     '  float caustic = sin((vWorld.x * 2.2 - vWorld.z * 1.7) + uTime * 1.6) * 0.5 + 0.5;',
-    '  col += ripple * 0.055 + caustic * 0.028;',
+    '  float caustic2 = sin((vWorld.x * 3.6 + vWorld.z * 2.4) - uTime * 2.2) * 0.5 + 0.5;',
+    '  col += ripple * 0.05 + caustic * 0.04 + caustic2 * 0.025;',
     '  vec3 view = normalize(cameraPosition - vWorld);',
     '  vec3 n = normalize(vec3(vWave * 1.8, 1.0, vWave * 1.4));',
-    '  float spec = pow(max(dot(reflect(-normalize(uSunDir), n), view), 0.0), 28.0);',
-    '  col += uSunColor * spec * (0.42 + uLava * 0.4);',
-    '  float foam = smoothstep(0.88, 0.995, r) * (0.18 + 0.14 * sin(r * 28.0 - uTime * 2.4));',
+    '  float spec = pow(max(dot(reflect(-normalize(uSunDir), n), view), 0.0), 36.0);',
+    '  float spark = pow(max(dot(reflect(-normalize(uSunDir), n), view), 0.0), 90.0);',
+    '  float glitter = fract(sin(dot(floor(vWorld.xz * 18.0), vec2(12.9898, 78.233))) * 43758.5453);',
+    '  float twinkle = smoothstep(0.78, 0.96, glitter) * (0.45 + 0.55 * sin(uTime * 7.0 + glitter * 20.0));',
+    '  col += uSunColor * spec * (0.55 + uLava * 0.4);',
+    '  col += uSunColor * spark * 0.85;',
+    '  col += vec3(1.0, 0.92, 0.72) * twinkle * spec * 1.4;',
+    '  float foamWave = 0.55 + 0.45 * sin(r * 26.0 - uTime * 2.6 + vWorld.x * 1.4);',
+    '  float foam = smoothstep(0.84, 0.995, r) * (0.16 + 0.18 * foamWave);',
     '  col = mix(col, uFoam, foam * (1.0 - uLava * 0.35));',
     '  if (uLava > 0.5) {',
     '    float vein = abs(sin((vWorld.x * 1.7 + vWorld.z * 1.3) + uTime * 0.7) * cos(vWorld.z * 2.1 - uTime * 0.45));',
@@ -646,7 +654,7 @@ export function makeGroundLife(
     const rand = mulberry32((seed ^ 0x9e3779b9) >>> 0)
     const dummy = new THREE.Object3D()
     const out: THREE.Object3D[] = []
-    const grassCount = kind === 'frost' ? 180 : kind === 'ember' || kind === 'dunes' || kind === 'bazaar' ? 240 : 420
+    const grassCount = kind === 'frost' ? 70 : kind === 'ember' || kind === 'dunes' || kind === 'bazaar' ? 90 : 140
     const grassMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.86,
@@ -703,11 +711,31 @@ export function makeGroundLife(
     grass.receiveShadow = true
     out.push(grass)
 
-    const flowerCount = kind === 'frost' ? 160 : 300
+    const flowerCount = kind === 'frost' ? 28 : 48
     const flowerGeo = new THREE.IcosahedronGeometry(0.055, 0)
     flowerGeo.translate(0, 0.16, 0)
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 })
+    flowerMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = { value: 0 }
+        flowerMat.userData.windShader = shader
+        shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader
+        shader.vertexShader = shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            [
+                '#include <begin_vertex>',
+                'float swayPhase = 0.0;',
+                '#ifdef USE_INSTANCING',
+                'swayPhase = instanceMatrix[3][0] * 0.62 + instanceMatrix[3][2] * 0.41;',
+                '#endif',
+                'float sway = sin(uTime * 1.55 + swayPhase) * 0.06 * max(transformed.y, 0.0);',
+                'transformed.x += sway;',
+                'transformed.z += sway * 0.5;',
+            ].join('\n')
+        )
+    }
+    flowerMat.customProgramCacheKey = () => 'ow-bloom-wind'
     const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount)
+    flowers.userData.windMat = flowerMat
     flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)
     const petals = kind === 'beach' ? ['#f27cbf', '#f4a0c8', '#de6b55', '#f7d0dc']
         : kind === 'dunes' || kind === 'bazaar' ? ['#c4b48a', '#d24b3a', '#e8a838', '#c4a15a']
@@ -1050,22 +1078,22 @@ export function lightingFor(kind: BiomeKind): {
     sunElev: number
 } {
     if (kind === 'ember') {
-        return { sun: '#d8c0b4', sunIntensity: 0.98, hemiSky: '#685060', hemiGround: '#4a3538', hemiIntensity: 0.92, ambient: 0.30, fogNear: 55, fogFar: 160, sunElev: 16 }
+        return { sun: '#ffc090', sunIntensity: 1.08, hemiSky: '#6a5878', hemiGround: '#8a4a38', hemiIntensity: 0.94, ambient: 0.26, fogNear: 42, fogFar: 138, sunElev: 12 }
     }
     if (kind === 'beach') {
-        return { sun: '#fff1cf', sunIntensity: 1.24, hemiSky: '#7dbcd6', hemiGround: '#5b87a8', hemiIntensity: 0.9, ambient: 0.26, fogNear: 55, fogFar: 160, sunElev: 36 }
+        return { sun: '#ffe0a8', sunIntensity: 1.28, hemiSky: '#6eb4d8', hemiGround: '#d2b07a', hemiIntensity: 0.92, ambient: 0.22, fogNear: 46, fogFar: 152, sunElev: 15 }
     }
     if (kind === 'frost') {
-        return { sun: '#fff2df', sunIntensity: 1.12, hemiSky: '#8baad0', hemiGround: '#6082a8', hemiIntensity: 0.94, ambient: 0.28, fogNear: 55, fogFar: 160, sunElev: 22 }
+        return { sun: '#ffe6c4', sunIntensity: 1.18, hemiSky: '#8eb0d4', hemiGround: '#c5b89a', hemiIntensity: 0.96, ambient: 0.24, fogNear: 44, fogFar: 148, sunElev: 13 }
     }
     if (kind === 'dunes' || kind === 'bazaar') {
-        return { sun: '#ffd79a', sunIntensity: 1.2, hemiSky: '#84a4c4', hemiGround: '#73688c', hemiIntensity: 0.86, ambient: 0.24, fogNear: 55, fogFar: 160, sunElev: 20 }
+        return { sun: '#ffcc88', sunIntensity: 1.26, hemiSky: '#7aa0c4', hemiGround: '#d4a05a', hemiIntensity: 0.9, ambient: 0.20, fogNear: 48, fogFar: 156, sunElev: 12 }
     }
     if (kind === 'swamp') {
-        return { sun: '#e6f0b0', sunIntensity: 0.98, hemiSky: '#c9d5b0', hemiGround: '#3e6a38', hemiIntensity: 0.8, ambient: 0.3, fogNear: 12, fogFar: 42, sunElev: 32 }
+        return { sun: '#f0d090', sunIntensity: 1.02, hemiSky: '#b7c8b0', hemiGround: '#6a5a38', hemiIntensity: 0.84, ambient: 0.26, fogNear: 12, fogFar: 42, sunElev: 16 }
     }
     if (kind === 'village') {
-        return { sun: '#ffe6c0', sunIntensity: 1.05, hemiSky: '#e7eef2', hemiGround: '#7d8c78', hemiIntensity: 0.88, ambient: 0.32, fogNear: 8, fogFar: 28, sunElev: 30 }
+        return { sun: '#ffd9a4', sunIntensity: 1.1, hemiSky: '#d7e4ee', hemiGround: '#c4a57b', hemiIntensity: 0.9, ambient: 0.28, fogNear: 8, fogFar: 28, sunElev: 14 }
     }
-    return { sun: '#ffe3b3', sunIntensity: 1.16, hemiSky: '#89b4d2', hemiGround: '#62789c', hemiIntensity: 0.88, ambient: 0.22, fogNear: 55, fogFar: 160, sunElev: 28 }
+    return { sun: '#ffd089', sunIntensity: 1.24, hemiSky: '#7eafd4', hemiGround: '#c4a06a', hemiIntensity: 0.94, ambient: 0.20, fogNear: 42, fogFar: 146, sunElev: 14 }
 }
