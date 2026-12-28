@@ -106,6 +106,7 @@ test('Pixel 7 combat HUD is a compact dock and Worlds Hub covers create, share, 
     await expect(page.locator('[data-combat-cue]')).toContainText(/Your turn|Strike or cast|Enemy turn/)
     await expect(page.locator('[data-abilities-bar]')).toHaveCount(0)
     await expect(page.locator('[data-game-nearby]')).toHaveCount(0)
+    await expect(page.locator('[data-world-chat-toggle], [data-world-chat]')).toHaveCount(0)
     const spell = page.locator('[data-aidyn-spell="fireball"]')
     await expect(spell).toBeHidden()
     await page.locator('[data-combat-spell]').click({ force: true })

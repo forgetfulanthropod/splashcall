@@ -257,6 +257,9 @@ export type WorldHandle = {
     clearRemotePlayers: () => void
     setWorldPortals: (portals: WorldPortalDef[]) => void
     setWorldAssets: (assets: WorldAssetAttach[]) => void
+    setLocalSpeech?: (text: string) => void
+    triggerLocalEmote?: (kind: string) => void
+    applyWdl?: (wdl: unknown) => void
 }
 
 export type RemotePlayerInput = {

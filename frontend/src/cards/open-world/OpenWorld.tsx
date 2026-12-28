@@ -1227,6 +1227,13 @@ export default function OpenWorld(): JSX.Element {
     }, [ready, session.revision, currentWorld])
 
     useEffect(() => {
+        const mode = battleState.mode
+        if (mode === 'player-turn' || mode === 'enemy-turn' || mode === 'victory' || mode === 'defeat' || mode === 'locked' || mode === 'flurry') {
+            setChatOpen(false)
+        }
+    }, [battleState.mode])
+
+    useEffect(() => {
         if (!hostOffer) return undefined
         const timer = window.setTimeout(() => declineHostNow(), typeof (window as Window & { __owOfferMs?: number }).__owOfferMs === 'number' ? (window as Window & { __owOfferMs?: number }).__owOfferMs : 15000)
         return () => window.clearTimeout(timer)
@@ -1590,6 +1597,7 @@ export default function OpenWorld(): JSX.Element {
         if (world == null) return
         world.setWorldPortals?.(portalsOf(wdl))
         world.setWorldAssets?.(wdl.assets || [])
+        worldRef.current?.applyWdl?.(wdl)
         world.onPortalEnter?.(portal => {
             const target = portal && portal.targetWorld ? portal.targetWorld : ''
             if (!target) return
@@ -1617,6 +1625,8 @@ export default function OpenWorld(): JSX.Element {
             at: Date.now(),
         }
         setChatLog(log => log.concat([entry]).slice(-30))
+        worldRef.current?.setLocalSpeech?.(parsed.text || text)
+        if (parsed.kind === 'emote' && parsed.emote) worldRef.current?.triggerLocalEmote?.(parsed.emote)
         const pose = worldRef.current == null ? null : worldRef.current.pose()
         const world = worldRef.current as (WorldHandle & { upsertRemotePlayer?: (player: unknown) => void }) | null
         if (parsed.kind === 'emote' && pose != null) {
@@ -2299,13 +2309,6 @@ export default function OpenWorld(): JSX.Element {
             >{field.nearby}</Nearby>}
             {gliding && <GlideBadge data-glide aria-hidden="true">⌃</GlideBadge>}
             {!inCombat && worldOpen && <WorldChat
-                open={chatOpen}
-                onToggle={() => setChatOpen(open => !open)}
-                messages={chatLog}
-                players={meetPlayers}
-                onSend={text => { sendChatNow(text) }}
-            />}
-            {inCombat && <WorldChat
                 open={chatOpen}
                 onToggle={() => setChatOpen(open => !open)}
                 messages={chatLog}
