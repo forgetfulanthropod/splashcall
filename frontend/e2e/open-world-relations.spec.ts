@@ -69,15 +69,38 @@ for (const size of viewports) {
             const errors = watchConsole(page)
             await blockCreators(page)
             await openWorld(page)
+            // "You struck first." is a notice that clears after NOTICE_MS (3 s). Record every notice
+            // from before the hit so a slow SwiftShader frame on CI cannot let it expire unseen
+            // between Playwright polls. The assertion still requires that exact text to have shown.
+            await page.evaluate(() => {
+                const host = window as unknown as { __qaNotices?: string[] }
+                const seen: string[] = []
+                host.__qaNotices = seen
+                const record = (): void => {
+                    const nodes = document.querySelectorAll('[data-game-notice]')
+                    for (let i = 0; i < nodes.length; i++) {
+                        const text = (nodes[i].textContent || '').trim()
+                        if (text.length > 0 && seen.indexOf(text) < 0) seen.push(text)
+                    }
+                }
+                record()
+                new MutationObserver(record).observe(document.body, { childList: true, subtree: true, characterData: true })
+            })
             const struck = await page.evaluate(() => {
                 const hook = (window as unknown as { __openWorld?: { hit: (id: string) => boolean } }).__openWorld
                 return hook != null && hook.hit('npc-bram')
             })
             expect(struck).toBe(true)
-            await expect(page.locator('[data-game-hostile]')).toHaveAttribute('data-game-hostile', /[1-9]/)
-            await expect(page.locator('[data-game-notice]')).toContainText('You struck first.')
+            // Status and notices reach the HUD on the render loop, which is slow under CI SwiftShader.
+            const hudTimeout = process.env.CI ? 20_000 : 5_000
+            await expect(page.locator('[data-game-hostile]')).toHaveAttribute('data-game-hostile', /[1-9]/, { timeout: hudTimeout })
+            await expect.poll(async () => {
+                const live = await page.locator('[data-game-notice]').allTextContents()
+                const seen = await page.evaluate(() => (window as unknown as { __qaNotices?: string[] }).__qaNotices || [])
+                return live.concat(seen).join('\n')
+            }, { timeout: hudTimeout }).toContain('You struck first.')
             await page.screenshot({ path: '/opt/cursor/artifacts/relations-notice-' + size.slug + '.png' })
-            await expect(page.locator('[data-npc-tag="npc-lina"]')).toHaveAttribute('data-disposition', 'wary')
+            await expect(page.locator('[data-npc-tag="npc-lina"]')).toHaveAttribute('data-disposition', 'wary', { timeout: hudTimeout })
             await page.screenshot({ path: '/opt/cursor/artifacts/relations-wary-' + size.slug + '.png' })
 
             const refused = await page.evaluate(() => {
@@ -85,7 +108,7 @@ for (const size of viewports) {
                 return hook != null && hook.talkTo('npc-lina')
             })
             expect(refused).toBe(true)
-            await expect(page.locator('[data-dialogue-line]')).toContainText("I'd rather not talk right now.")
+            await expect(page.locator('[data-dialogue-line]')).toContainText("I'd rather not talk right now.", { timeout: hudTimeout })
             await page.screenshot({ path: '/opt/cursor/artifacts/relations-refuse-' + size.slug + '.png' })
 
             const madeUp = await page.evaluate(() => {
@@ -107,7 +130,7 @@ for (const size of viewports) {
                 return 'ok'
             })
             expect(madeUp).toBe('ok')
-            await expect(page.locator('[data-dialogue-line]')).toContainText('Thank you', { timeout: 5000 })
+            await expect(page.locator('[data-dialogue-line]')).toContainText('Thank you', { timeout: hudTimeout })
 
             const tumbling = await page.evaluate(() => {
                 const hook = (window as unknown as {
