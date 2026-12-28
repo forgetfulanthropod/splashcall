@@ -43,13 +43,27 @@ function slug(text, fallback) {
     return clean.length > 0 ? clean : fallback
 }
 
-function biomeOf(value) {
-    const text = asString(value).toLowerCase()
+function knownBiome(value) {
+    if (typeof value !== 'string') return null
+    const text = value.toLowerCase()
     if (text === 'desert' || text === 'dune') return 'dunes'
     if (text === 'snow' || text === 'winter') return 'frost'
     if (text === 'volcanic' || text === 'lava') return 'ember'
     if (BIOMES.indexOf(text) >= 0) return text
-    return 'meadow'
+    return null
+}
+
+function biomeOf(value) {
+    const known = knownBiome(value)
+    return known == null ? 'meadow' : known
+}
+
+function resolveTerrainBiome(terrainBiome, fallbackBiome) {
+    // Callers that want a playable default only get one when the biome is omitted.
+    if (terrainBiome === undefined) return biomeOf(fallbackBiome)
+    const known = knownBiome(terrainBiome)
+    if (known) return known
+    return terrainBiome
 }
 
 function hexOf(seed) {
@@ -117,7 +131,7 @@ function validateWdl(raw) {
         }
     }
     if (raw.terrain == null || typeof raw.terrain !== 'object') errors.push('terrain is required.')
-    else if (BIOMES.indexOf(biomeOf(raw.terrain.biome)) < 0) errors.push('terrain.biome is unknown.')
+    else if (raw.terrain.biome !== undefined && knownBiome(raw.terrain.biome) == null) errors.push('terrain.biome is unknown.')
     if (raw.atmosphere != null && typeof raw.atmosphere !== 'object') errors.push('atmosphere must be an object.')
     if (raw.atmosphere && raw.atmosphere.timeOfDay && TIMES.indexOf(raw.atmosphere.timeOfDay) < 0) {
         errors.push('atmosphere.timeOfDay is unknown.')
@@ -200,7 +214,7 @@ function normalizeWdl(raw) {
     const atmosphere = src.atmosphere && typeof src.atmosphere === 'object' ? src.atmosphere : {}
     const terrain = src.terrain && typeof src.terrain === 'object' ? src.terrain : {}
     const spawn = meta.spawn && typeof meta.spawn === 'object' ? meta.spawn : {}
-    const biome = biomeOf(terrain.biome || src.biome)
+    const biome = resolveTerrainBiome(terrain.biome, src.biome)
     const seed = asNumber(terrain.seed != null ? terrain.seed : src.seed, hashString(asString(meta.name, base.meta.name) + ':' + biome)) >>> 0
     const name = asString(meta.name, base.meta.name).replace(/\s+/g, ' ').trim().slice(0, 40) || 'World'
     const tags = []

@@ -37,6 +37,11 @@ const ButtonContainer = styled.div`
     display: flex;
     flex-direction: column;
     align-items: flex-end;
+    z-index: 3;
+    pointer-events: none;
+    & > * {
+        pointer-events: auto;
+    }
 `
 
 const HistoryRow = styled.div`

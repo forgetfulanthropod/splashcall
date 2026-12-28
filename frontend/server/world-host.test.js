@@ -142,6 +142,67 @@ test('WDL v1 validates, normalizes, and round-trips', function () {
     assert.equal(bad.ok, false)
 })
 
+test('validateWdl accepts every valid biome and rejects unknown or invalid terrain.biome values', function () {
+    const biomes = ['meadow', 'beach', 'dunes', 'frost', 'ember']
+    for (const biome of biomes) {
+        const raw = proceduralWdl({ name: biome, biome: biome, seed: 3 })
+        raw.terrain.biome = biome
+        const check = validateWdl(raw)
+        assert.equal(check.ok, true, biome)
+        assert.equal(normalizeWdl(raw).terrain.biome, biome)
+    }
+
+    const omitted = proceduralWdl({ name: 'Harbor', biome: 'beach', seed: 4 })
+    delete omitted.terrain.biome
+    assert.equal(validateWdl(omitted).ok, true)
+    assert.equal(normalizeWdl(omitted).terrain.biome, 'meadow')
+
+    const unknown = proceduralWdl({ name: 'Harbor', biome: 'beach', seed: 5 })
+    unknown.terrain.biome = 'volcano-invalid'
+    const unknownCheck = validateWdl(unknown)
+    assert.equal(unknownCheck.ok, false)
+    assert.equal(unknownCheck.errors.some(function (error) { return error.indexOf('terrain.biome') >= 0 }), true)
+    assert.notEqual(normalizeWdl(unknown).terrain.biome, 'meadow')
+    assert.equal(normalizeWdl(unknown).terrain.biome, 'volcano-invalid')
+
+    const numeric = proceduralWdl({ name: 'Harbor', biome: 'beach', seed: 6 })
+    numeric.terrain.biome = 123
+    const numericCheck = validateWdl(numeric)
+    assert.equal(numericCheck.ok, false)
+    assert.equal(numericCheck.errors.some(function (error) { return error.indexOf('terrain.biome') >= 0 }), true)
+    assert.notEqual(normalizeWdl(numeric).terrain.biome, 'meadow')
+    assert.equal(normalizeWdl(numeric).terrain.biome, 123)
+})
+
+test('claimHost promotes only when an active offer targets that peer', function () {
+    const idle = createWorldHost({ peerId: 'peer-a', name: 'Ada' })
+    idle.join({ worldId: 'meadow' })
+    const idleBefore = idle.getState()
+    const idleClaim = idle.claimHost('peer-b', true)
+    assert.equal(idleClaim.hostPeerId, idleBefore.hostPeerId)
+    assert.equal(idleClaim.role, idleBefore.role)
+    assert.equal(idleClaim.offer, null)
+
+    const lobby = createWorldHost({ peerId: 'peer-b', name: 'Bea' })
+    lobby.join({ worldId: 'meadow', hostPeerId: 'peer-a' })
+    lobby.addPeer({ peerId: 'peer-a', name: 'Ada', rttMs: 10 })
+    lobby.addPeer({ peerId: 'peer-c', name: 'Cy', rttMs: 80 })
+    lobby.heartbeat('peer-b', 15)
+    lobby.heartbeat('peer-c', 80)
+    lobby.hostLeft('peer-a')
+    assert.equal(lobby.getState().offer.peerId, 'peer-b')
+
+    const wrongPeer = lobby.claimHost('peer-c', true)
+    assert.equal(wrongPeer.hostPeerId, '')
+    assert.equal(wrongPeer.role, 'electing')
+    assert.equal(wrongPeer.offer.peerId, 'peer-b')
+
+    const promoted = lobby.claimHost('peer-b', true)
+    assert.equal(promoted.role, 'host')
+    assert.equal(promoted.hostPeerId, 'peer-b')
+    assert.equal(promoted.offer, null)
+})
+
 test('asset upload checks type and size', function () {
     assert.equal(validateWorldAsset({ name: 'banner.png', type: 'image/png', size: 1200 }).ok, true)
     assert.equal(validateWorldAsset({ name: 'hero.glb', type: 'model/gltf-binary', size: 1200 }).ok, true)

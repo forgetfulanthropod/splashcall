@@ -410,22 +410,18 @@ function createWorldHost(options) {
         claimHost: function (peerId, accepted) {
             const id = asId(peerId)
             if (accepted === true) {
-                if (id) state.localPeerId = state.localPeerId
-                if (id === state.localPeerId || (state.offer && state.offer.peerId === id)) {
-                    if (id && id !== state.localPeerId) {
-                        state.hostPeerId = id
-                        state.role = 'guest'
-                        state.offer = null
-                        publishPlayers()
-                        return api.getState()
-                    }
-                    return api.acceptHostOffer()
+                const offerTargetsPeer = state.offer != null
+                    && state.offer.status === 'pending-confirmation'
+                    && state.offer.peerId === id
+                if (!offerTargetsPeer) return api.getState()
+                if (id && id !== state.localPeerId) {
+                    state.hostPeerId = id
+                    state.role = 'guest'
+                    state.offer = null
+                    publishPlayers()
+                    return api.getState()
                 }
-                state.hostPeerId = id
-                state.role = id === state.localPeerId ? 'host' : 'guest'
-                state.offer = null
-                publishPlayers()
-                return api.getState()
+                return api.acceptHostOffer()
             }
             if (state.offer && state.offer.peerId === id) return api.declineHostOffer()
             state.declined[id] = true
