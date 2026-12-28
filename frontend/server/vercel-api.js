@@ -125,6 +125,7 @@ function createApiHandler(kind) {
                 apiKey,
                 limiter,
                 ip: clientIp(req),
+                payload,
             })
         }
         const extra = result.status === 429 ? { 'Retry-After': '30' } : null

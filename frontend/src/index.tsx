@@ -13,6 +13,14 @@ if (typeof window !== 'undefined') {
     const search = window.location.search || ''
     if (/(?:\?|&)ai=0(?:&|$)/.test(search)) (window as Window & { __owAi?: string }).__owAi = '0'
     if (/(?:\?|&)ai=1(?:&|$)/.test(search)) (window as Window & { __owAi?: string }).__owAi = '1'
+    const worldMatch = search.match(/(?:\?|&)world=([^&]*)/)
+    if (worldMatch) {
+        try {
+            (window as Window & { __owWorld?: string }).__owWorld = decodeURIComponent(worldMatch[1])
+        } catch (err) {
+            (window as Window & { __owWorld?: string }).__owWorld = worldMatch[1]
+        }
+    }
 }
 
 ReactDOM.render(

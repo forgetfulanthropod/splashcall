@@ -421,9 +421,53 @@ async function createLayerFromIdea(payload, options) {
     }
 }
 
+async function createWdlFromIdea(idea, options) {
+    const settings = options || {}
+    const { proceduralWdl, normalizeWdl, validateWdl, parseWdl } = require('../src/cards/open-world/wdl')
+    const apiKey = typeof settings.apiKey === 'string' ? settings.apiKey.trim() : ''
+    const limiter = settings.limiter
+    const ip = settings.ip || 'unknown'
+    if (limiter && !limiter.allow(ip)) {
+        return { status: 429, body: { error: 'The creator is busy. Wait a moment and try again.' } }
+    }
+    const trimmed = typeof idea === 'string' ? idea.trim() : ''
+    const fallback = proceduralWdl({ name: trimmed || 'Meadow', prompt: trimmed, biome: trimmed })
+    if (trimmed.length === 0) {
+        return { status: 400, body: { error: 'Type an idea first.' } }
+    }
+    if (trimmed.length > MAX_IDEA_CHARS) {
+        return { status: 400, body: { error: 'That idea is too long. Keep it to a sentence or two.' } }
+    }
+    if (!apiKey) {
+        return { status: 200, body: { wdl: fallback, mock: true, format: 'wdl', notice: 'The creator is offline. Playing a local WDL world.' } }
+    }
+    try {
+        const raw = await completeStructured({
+            model: MODEL,
+            messages: [
+                { role: 'system', content: 'Return one JSON object for World Description Language v1 with wdlVersion 1, meta, atmosphere, terrain, entities, and assets. Keep names short and Everyone-rated.' },
+                { role: 'user', content: trimmed },
+            ],
+        }, apiKey, settings.fetchImpl, { timeoutMs: 45000 })
+        const parsed = parseWdl(raw)
+        const wdl = parsed.ok ? parsed.wdl : normalizeWdl(raw)
+        const check = validateWdl(wdl)
+        return { status: 200, body: { wdl: check.ok ? wdl : fallback, mock: false, format: 'wdl' } }
+    } catch (err) {
+        const status = err && err.status ? err.status : 502
+        if (status === 403) {
+            return { status: 200, body: { wdl: fallback, mock: true, format: 'wdl', notice: 'The creator needs credits. Playing a local WDL world.' } }
+        }
+        return { status: 200, body: { wdl: fallback, mock: true, format: 'wdl', notice: 'The creator could not finish that. Playing a local WDL world.' } }
+    }
+}
+
 async function createWorldFromIdea(idea, options) {
     const settings = options || {}
     const payload = settings.payload && typeof settings.payload === 'object' ? settings.payload : null
+    if (payload != null && (payload.format === 'wdl' || payload.wdl === true)) {
+        return createWdlFromIdea(idea, settings)
+    }
     if (payload != null && Number(payload.schemaVersion) === 2) {
         return createLayerFromIdea(payload, settings)
     }
@@ -467,6 +511,7 @@ module.exports = {
     capability,
     createRateLimiter,
     createWorldFromIdea,
+    createWdlFromIdea,
     createLayerFromIdea,
     sanitizeLayer,
     validateRefs,
