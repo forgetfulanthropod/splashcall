@@ -89,6 +89,27 @@ function createImagineServer(options) {
         const worldRoute = url.pathname === '/api/imagine-world'
         const cardRoute = url.pathname === '/api/imagine'
         const talkRoute = url.pathname === '/api/world-talk'
+        const worldsRoute = url.pathname === '/worlds' || url.pathname.indexOf('/worlds/') === 0 || url.pathname === '/api/worlds' || url.pathname.indexOf('/api/worlds/') === 0
+        if (worldsRoute) {
+            if (req.method === 'OPTIONS') {
+                send(req, res, 204, null)
+                return
+            }
+            let payload = {}
+            if (req.method === 'POST') {
+                try {
+                    payload = JSON.parse(await readBody(req) || '{}')
+                } catch (err) {
+                    send(req, res, 400, { error: 'Send the world as JSON.' })
+                    return
+                }
+            }
+            const directory = require('../frontend/server/worlds-directory').sharedDirectory()
+            const result = directory.handle(req.method, url.pathname, payload)
+            if (result == null) send(req, res, 404, { error: 'Not found.' })
+            else send(req, res, result.status, result.body)
+            return
+        }
         if (!worldRoute && !cardRoute && !talkRoute) {
             send(req, res, 404, { error: 'Not found.' })
             return
@@ -151,6 +172,7 @@ function createImagineServer(options) {
                 limiter,
                 ip: clientIp(req),
                 fetchImpl,
+                payload,
             })
         }
         const extra = result.status === 429 ? { 'Retry-After': '30' } : null

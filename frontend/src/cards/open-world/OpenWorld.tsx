@@ -67,6 +67,17 @@ import { chestReward } from './aidyn-combat'
 import { chestAlreadyOpen, mergeCollectedWithChests, normalizeOpenedChests } from './save-progress'
 import BattleOverlay from './BattleOverlay'
 import ChestStoryOverlay from './ChestStoryOverlay'
+import WorldChat from './WorldChat'
+import WorldsHubModal from './WorldsHubModal'
+import { parseChatInput, WorldChatEntry } from './world-host'
+import { normalizeWdl, portalsOf, proceduralWdl, WdlV1 } from './wdl'
+import {
+    registerWorldOnline,
+    rememberCapturedWorld,
+    resolveWorldRef,
+    SavedWorld,
+    specFromSaved,
+} from './worlds-store'
 import { biomeKind } from './art'
 import {
     advanceChestStory,
@@ -245,6 +256,14 @@ export default function OpenWorld(): JSX.Element {
     const battleActRef = useRef<(name: 'strike' | 'attack' | 'ranged' | 'melee' | 'magic-mode' | 'spell' | 'item' | 'guard' | 'dodge' | 'flee' | 'lock' | 'cycle', spell?: string) => void>(() => undefined)
     const lockToggleRef = useRef<() => void>(() => undefined)
     const [savesOpen, setSavesOpen] = useState(false)
+    const [worldsHubOpen, setWorldsHubOpen] = useState(false)
+    const [chatOpen, setChatOpen] = useState(false)
+    const [chatLog, setChatLog] = useState<WorldChatEntry[]>([])
+    const [currentWorld, setCurrentWorld] = useState<SavedWorld | null>(null)
+    const [activeWdl, setActiveWdl] = useState<WdlV1>(() => proceduralWdl({ name: 'Meadow', biome: 'meadow' }))
+    const [hostOffer, setHostOffer] = useState(false)
+    const [meetPlayers, setMeetPlayers] = useState<{ id: string, name: string, isHost?: boolean, rttMs?: number }[]>([{ id: 'local', name: 'You', isHost: true, rttMs: 0 }])
+    const netReady = useRef(false)
     const [saves, setSaves] = useState<WorldSave[]>([])
     const [storeBytes, setStoreBytes] = useState(0)
     const [saveError, setSaveError] = useState<string | null>(null)
@@ -1134,10 +1153,84 @@ export default function OpenWorld(): JSX.Element {
         }
         const host = window as Window & { __openWorld?: typeof hook }
         host.__openWorld = hook
+        import('./world-rtc').then(mod => {
+            mod.exposeWorldNetHooks()
+            const live = window as Window & { __openWorld?: typeof hook & { upsertRemotePlayer?: (player: unknown) => void, removeRemotePlayer?: (id: string) => void, clearRemotePlayers?: () => void } }
+            if (live.__openWorld === hook) {
+                live.__openWorld.upsertRemotePlayer = (player: unknown) => {
+                    const world = worldRef.current as (WorldHandle & { upsertRemotePlayer?: (p: unknown) => void }) | null
+                    world?.upsertRemotePlayer?.(player)
+                    mod.simulateRemotePlayer(player as never)
+                }
+                live.__openWorld.removeRemotePlayer = (id: string) => {
+                    const world = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
+                    world?.removeRemotePlayer?.(id)
+                }
+                live.__openWorld.clearRemotePlayers = () => {
+                    const world = worldRef.current as (WorldHandle & { clearRemotePlayers?: () => void }) | null
+                    world?.clearRemotePlayers?.()
+                }
+            }
+        }).catch(() => undefined)
         return () => {
             if (host.__openWorld === hook) delete host.__openWorld
         }
     }, [])
+
+    useEffect(() => {
+        import('./world-rtc').then(mod => {
+            mod.setWorldNetHandlers({
+                onRemote: player => {
+                    const handle = worldRef.current as (WorldHandle & { upsertRemotePlayer?: (p: unknown) => void }) | null
+                    handle?.upsertRemotePlayer?.(player)
+                },
+                onRemoteGone: id => {
+                    const handle = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
+                    handle?.removeRemotePlayer?.(id)
+                },
+                onOffer: () => setHostOffer(true),
+                onChat: () => setChatLog(mod.getWorldNet().getState().chat),
+            })
+            mod.exposeWorldNetHooks()
+        }).catch(() => undefined)
+    }, [])
+
+    useEffect(() => {
+        const raw = rememberCapturedWorld()
+        if (raw == null || raw.length === 0) return
+        const world = resolveWorldRef(raw)
+        if (world == null) return
+        setCurrentWorld(world)
+        setActiveWdl(world.wdl)
+        openPractice(specFromSaved(world))
+        joinNet(world)
+    }, [])
+
+    useEffect(() => {
+        const onPortal = (event: Event): void => {
+            const detail = (event as CustomEvent).detail as { targetWorld?: string } | undefined
+            if (detail == null || !detail.targetWorld) return
+            const next = resolveWorldRef(detail.targetWorld)
+            if (next == null) return
+            setCurrentWorld(next)
+            setActiveWdl(next.wdl)
+            openPractice(specFromSaved(next))
+        }
+        window.addEventListener('ow-portal-enter', onPortal)
+        return () => window.removeEventListener('ow-portal-enter', onPortal)
+    }, [])
+
+    useEffect(() => {
+        if (!ready) return
+        if (currentWorld == null) return
+        applyWdlToWorld(activeWdl)
+    }, [ready, session.revision, currentWorld])
+
+    useEffect(() => {
+        if (!hostOffer) return undefined
+        const timer = window.setTimeout(() => declineHostNow(), typeof (window as Window & { __owOfferMs?: number }).__owOfferMs === 'number' ? (window as Window & { __owOfferMs?: number }).__owOfferMs : 15000)
+        return () => window.clearTimeout(timer)
+    }, [hostOffer])
 
     useEffect(() => {
         document.body.classList.add('open-world-card')
@@ -1486,6 +1579,105 @@ export default function OpenWorld(): JSX.Element {
         setPlayingLocal(true)
         setBanner(null)
         showWorld(withCurrency(spec), null, null, null, null, null)
+    }
+
+    function applyWdlToWorld(wdl: WdlV1): void {
+        const world = worldRef.current as (WorldHandle & {
+            setWorldPortals?: (portals: unknown[]) => void
+            setWorldAssets?: (assets: unknown[]) => void
+            onPortalEnter?: (handler: (portal: { targetWorld?: string }) => void) => void
+        }) | null
+        if (world == null) return
+        world.setWorldPortals?.(portalsOf(wdl))
+        world.setWorldAssets?.(wdl.assets || [])
+        world.onPortalEnter?.(portal => {
+            const target = portal && portal.targetWorld ? portal.targetWorld : ''
+            if (!target) return
+            const next = resolveWorldRef(target)
+            if (next == null) return
+            setCurrentWorld(next)
+            setActiveWdl(next.wdl)
+            openPractice(specFromSaved(next))
+        })
+    }
+
+    function sendChatNow(text: string): void {
+        const parsed = parseChatInput(text)
+        if (!parsed.ok) {
+            setToast(parsed.error || 'Could not send that.')
+            return
+        }
+        const entry: WorldChatEntry = {
+            id: 'local-' + Date.now(),
+            peerId: 'local',
+            name: 'You',
+            kind: parsed.kind || 'chat',
+            text: parsed.text || text,
+            emote: parsed.emote || null,
+            at: Date.now(),
+        }
+        setChatLog(log => log.concat([entry]).slice(-30))
+        const pose = worldRef.current == null ? null : worldRef.current.pose()
+        const world = worldRef.current as (WorldHandle & { upsertRemotePlayer?: (player: unknown) => void }) | null
+        if (parsed.kind === 'emote' && pose != null) {
+            world?.upsertRemotePlayer?.({
+                id: 'local-echo',
+                name: 'You',
+                x: pose.x + 1.4,
+                z: pose.z,
+                yaw: 0,
+                emote: parsed.emote,
+                emoteAt: Date.now(),
+                chat: parsed.text,
+            })
+        }
+        import('./world-rtc').then(mod => {
+            mod.sendWorldChat(text)
+            const state = mod.getWorldNet().getState()
+            setChatLog(state.chat.length > 0 ? state.chat : [entry])
+            setMeetPlayers([{ id: 'local', name: 'You', isHost: state.role !== 'guest', rttMs: 0 }].concat(
+                (state.peers as { peerId?: string, id?: string, name?: string, isHost?: boolean, rttMs?: number }[])
+                    .filter(peer => (peer.peerId || peer.id) !== state.localPeerId)
+                    .map(peer => ({ id: String(peer.peerId || peer.id), name: peer.name || 'Traveler', isHost: peer.isHost, rttMs: peer.rttMs }))
+            ))
+        }).catch(() => undefined)
+    }
+
+    function joinNet(world: SavedWorld): void {
+        import('./world-rtc').then(mod => {
+            netReady.current = true
+            mod.setWorldNetHandlers({
+                onRemote: player => {
+                    const handle = worldRef.current as (WorldHandle & { upsertRemotePlayer?: (p: unknown) => void }) | null
+                    handle?.upsertRemotePlayer?.(player)
+                },
+                onRemoteGone: id => {
+                    const handle = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
+                    handle?.removeRemotePlayer?.(id)
+                },
+                onOffer: () => setHostOffer(true),
+                onChat: () => setChatLog(mod.getWorldNet().getState().chat),
+            })
+            mod.exposeWorldNetHooks()
+            return mod.joinWorldSession(world.id, { name: world.name, biome: world.biome, seed: world.seed, code: world.code })
+        }).then(state => {
+            if (state == null) return
+            setMeetPlayers([{ id: state.localPeerId, name: 'You', isHost: state.role === 'host' || state.role === 'solo', rttMs: 0 }])
+        }).catch(() => undefined)
+    }
+
+    function acceptHostNow(): void {
+        setHostOffer(false)
+        const id = currentWorld == null ? 'local-world' : currentWorld.id
+        import('./world-rtc').then(mod => mod.acceptHostDuty(id)).catch(() => undefined)
+    }
+
+    function declineHostNow(): void {
+        setHostOffer(false)
+        const id = currentWorld == null ? 'local-world' : currentWorld.id
+        import('./world-rtc').then(mod => mod.declineHostDuty(id).then(state => {
+            if (state.pendingConfirmation) setHostOffer(true)
+        })).catch(() => undefined)
     }
 
     function onEquip(id: string): void {
@@ -1887,7 +2079,8 @@ export default function OpenWorld(): JSX.Element {
     const bagCount = bagTotal(bag)
     const interactLabel = field.nearby.indexOf('Open ') === 0 ? 'Open' : field.nearby.indexOf('Take ') === 0 ? 'Take' : 'Talk'
     const showTalkButton = showTalkCue(dialogue != null, interactLabel)
-    const showNearby = field.nearby !== '' && showTalkCue(dialogue != null, field.nearby)
+    const inCombat = battleState.mode === 'player-turn' || battleState.mode === 'enemy-turn' || battleState.mode === 'victory' || battleState.mode === 'defeat' || battleState.mode === 'locked' || battleState.mode === 'flurry'
+    const showNearby = !inCombat && field.nearby !== '' && showTalkCue(dialogue != null, field.nearby)
     const hpVisible = hpHold || health < maxHealth || field.hostile > 0
     const whisper = toast != null
         ? { kind: 'toast' as const, text: toast }
@@ -2004,6 +2197,14 @@ export default function OpenWorld(): JSX.Element {
                         Offline
                     </OfflineLine>}
                 {(banner != null || error != null) && <DrawerNote data-game-note>{banner != null ? banner : error}</DrawerNote>}
+                <Chip
+                    type="button"
+                    data-worlds-hub-toggle
+                    data-control="worlds"
+                    onPointerDown={stopHud}
+                    onClick={() => { setWorldOpen(false); setWorldsHubOpen(true) }}
+                    style={{ minHeight: 44, minWidth: 44 }}
+                >Worlds</Chip>
                 {savesOpen && <SaveList
                     saves={saves}
                     bytes={storeBytes}
@@ -2097,8 +2298,66 @@ export default function OpenWorld(): JSX.Element {
                 }}
             >{field.nearby}</Nearby>}
             {gliding && <GlideBadge data-glide aria-hidden="true">⌃</GlideBadge>}
+            {!inCombat && worldOpen && <WorldChat
+                open={chatOpen}
+                onToggle={() => setChatOpen(open => !open)}
+                messages={chatLog}
+                players={meetPlayers}
+                onSend={text => { sendChatNow(text) }}
+            />}
+            {inCombat && <WorldChat
+                open={chatOpen}
+                onToggle={() => setChatOpen(open => !open)}
+                messages={chatLog}
+                players={meetPlayers}
+                onSend={text => { sendChatNow(text) }}
+            />}
         </Hud>
-        {!bagOpen && !journalOpen && !worldOpen && dialogue == null && <QuestTracker
+        <WorldsHubModal
+            open={worldsHubOpen}
+            current={currentWorld}
+            players={meetPlayers}
+            wdl={activeWdl}
+            onClose={() => setWorldsHubOpen(false)}
+            onPlay={(world, spec) => {
+                setCurrentWorld(world)
+                setActiveWdl(world.wdl)
+                openPractice(spec)
+                applyWdlToWorld(world.wdl)
+                setWorldsHubOpen(false)
+                registerWorldOnline(world)
+                joinNet(world)
+            }}
+            onJoinRef={(ref) => {
+                const world = resolveWorldRef(ref)
+                if (world == null) return
+                setCurrentWorld(world)
+                setActiveWdl(world.wdl)
+                openPractice(specFromSaved(world))
+                applyWdlToWorld(world.wdl)
+                setWorldsHubOpen(false)
+                joinNet(world)
+            }}
+            onWdl={(wdl) => {
+                const clean = normalizeWdl(wdl)
+                setActiveWdl(clean)
+                applyWdlToWorld(clean)
+            }}
+            onEmote={(text) => sendChatNow(text)}
+            onAsset={(asset) => {
+                const next = normalizeWdl(Object.assign({}, activeWdl, { assets: activeWdl.assets.concat([asset]) }))
+                setActiveWdl(next)
+                applyWdlToWorld(next)
+            }}
+        />
+        {hostOffer && <HostPrompt data-host-migration-prompt data-game-ui role="dialog" aria-label="Become the new host?">
+            <HostText>The world host left. You have the fastest connection — become the new host?</HostText>
+            <HostRow>
+                <HostBtn type="button" data-host-migration-accept onClick={() => { acceptHostNow() }}>Accept</HostBtn>
+                <HostBtn type="button" data-host-migration-decline onClick={() => { declineHostNow() }}>Decline</HostBtn>
+            </HostRow>
+        </HostPrompt>}
+        {!inCombat && !bagOpen && !journalOpen && !worldOpen && dialogue == null && <QuestTracker
             quests={session.spec.quests || []}
             rows={questRows}
             snapshot={liveSnapshot()}
@@ -2208,7 +2467,7 @@ export default function OpenWorld(): JSX.Element {
                 if (pose != null) holdAnchorRef.current = { x: pose.x, z: pose.z }
             }}
         />
-        <ActionStack $touch={touch} $spread={touch || dockOpen || field.nearby !== ''} data-control="actions" data-game-ui style={chestStory != null ? { visibility: 'hidden' } : undefined}>
+        <ActionStack $touch={touch} $spread={touch || dockOpen || field.nearby !== ''} data-control="actions" data-game-ui style={chestStory != null || inCombat ? { visibility: 'hidden' } : undefined}>
             {touch ? <>
                 <RoundButton label="Attack" control="attack" icon="attack" dim={dialogue != null} onPress={requestAttack} />
                 <RoundButton label={interactLabel} control="interact" icon="talk" hidden={!showTalkButton || chestStory != null} onPress={requestInteract} />
@@ -2552,6 +2811,7 @@ function QuestTracker({
     return <TrackerBox
         type="button"
         data-quest-tracker
+        data-objective-cue
         data-control="quest-tracker"
         data-game-ui
         data-quest-id={quest.id}
@@ -3594,6 +3854,45 @@ const Whisper = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     pointer-events: none;
+`
+
+const HostPrompt = styled.div`
+    position: absolute;
+    z-index: 14;
+    left: 50%;
+    top: 38%;
+    transform: translate(-50%, -50%);
+    width: min(320px, calc(100% - 32px));
+    padding: 14px;
+    border-radius: 16px;
+    background: rgba(18, 22, 26, 0.94);
+    border: 1px solid rgba(246, 224, 94, 0.5);
+    color: #fff5d6;
+    pointer-events: auto;
+`
+
+const HostText = styled.div`
+    font-size: 14px;
+    font-weight: 750;
+    line-height: 1.35;
+`
+
+const HostRow = styled.div`
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+`
+
+const HostBtn = styled.button`
+    flex: 1;
+    min-height: 44px;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid rgba(246, 224, 94, 0.55);
+    background: rgba(246, 224, 94, 0.16);
+    color: #fff5d6;
+    font: inherit;
+    font-weight: 800;
 `
 
 const Nearby = styled.button<{ $open?: boolean }>`

@@ -252,6 +252,47 @@ export type WorldHandle = {
     }
     triggerAbilityFx: (abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') => void
     interactWildFoe: (id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) => { hits: { id: string, name: string, damage: number, x: number, y: number, z: number, defeated: boolean, stagger: number }[] }
+    upsertRemotePlayer: (player: RemotePlayerInput) => void
+    removeRemotePlayer: (id: string) => void
+    clearRemotePlayers: () => void
+    setWorldPortals: (portals: WorldPortalDef[]) => void
+    setWorldAssets: (assets: WorldAssetAttach[]) => void
+}
+
+export type RemotePlayerInput = {
+    id: string
+    name?: string
+    color?: string | number
+    x: number
+    y?: number
+    z: number
+    yaw: number
+    anim?: number
+    moving?: boolean
+    emote?: string | null
+    emoteAt?: number
+    chat?: string | null
+    isHost?: boolean
+}
+
+export type WorldPortalDef = {
+    id: string
+    kind?: string
+    name?: string
+    x: number
+    y?: number
+    z: number
+    yaw?: number
+    targetWorld?: string
+    trigger?: { on: string, action: string, value?: string }
+}
+
+export type WorldAssetAttach = {
+    id: string
+    attachTo?: 'prop' | 'sign' | 'sky' | 'terrain'
+    dataUrl?: string
+    url?: string
+    mimeType?: string
 }
 
 type CombatModeDetail = {
@@ -482,6 +523,216 @@ export function mountWorld(
     let remoteStart = 0
     let remoteHas = false
 
+    type VisitorSlot = {
+        id: string
+        root: THREE.Group
+        nameplate: THREE.Sprite
+        bubble: THREE.Sprite
+        state: RemotePlayerInput
+    }
+    const visitors = new Map<string, VisitorSlot>()
+    let visitorRoot: THREE.Group | null = null
+    let portalRoot: THREE.Group | null = null
+    let portalDefs: WorldPortalDef[] = []
+    let portalCooldown = 0
+    let portalHandler: ((portal: WorldPortalDef) => void) | null = null
+    let assetRoot: THREE.Group | null = null
+    const textureLoader = new THREE.TextureLoader()
+
+    function ensureVisitorRoot(): THREE.Group {
+        if (visitorRoot != null) return visitorRoot
+        visitorRoot = new THREE.Group()
+        visitorRoot.name = 'ow-remote-players'
+        scene.add(visitorRoot)
+        return visitorRoot
+    }
+
+    function colorOf(value: string | number | undefined): THREE.Color {
+        if (typeof value === 'number' && Number.isFinite(value)) return new THREE.Color(value)
+        if (typeof value === 'string' && value.length > 0) return new THREE.Color(value)
+        return new THREE.Color('#7ec8e3')
+    }
+
+    function canvasSprite(text: string, fill: string, width: number, height: number): THREE.Sprite {
+        const canvasEl = document.createElement('canvas')
+        canvasEl.width = 256
+        canvasEl.height = 64
+        const ctx = canvasEl.getContext('2d')
+        if (ctx != null) {
+            ctx.clearRect(0, 0, 256, 64)
+            ctx.fillStyle = fill
+            ctx.fillRect(8, 10, 240, 44)
+            ctx.fillStyle = '#f7f1e4'
+            ctx.font = 'bold 22px sans-serif'
+            ctx.textAlign = 'center'
+            ctx.fillText(String(text || '').slice(0, 18), 128, 40)
+        }
+        const texture = new THREE.CanvasTexture(canvasEl)
+        const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false })
+        const sprite = new THREE.Sprite(material)
+        sprite.scale.set(width, height, 1)
+        return sprite
+    }
+
+    function makeVisitor(player: RemotePlayerInput): VisitorSlot {
+        const root = new THREE.Group()
+        root.name = 'visitor-' + player.id
+        const tint = colorOf(player.color)
+        const body = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.28, 0.32, 1.05, 8),
+            new THREE.MeshStandardMaterial({ color: tint, roughness: 0.7 })
+        )
+        body.position.y = 0.7
+        const head = new THREE.Mesh(
+            new THREE.SphereGeometry(0.24, 10, 8),
+            new THREE.MeshStandardMaterial({ color: '#f3e2b3', roughness: 0.55 })
+        )
+        head.position.y = 1.38
+        root.add(body)
+        root.add(head)
+        const nameplate = canvasSprite((player.name || 'Traveler') + (player.isHost ? ' · Host' : ''), 'rgba(18,22,26,0.72)', 1.8, 0.42)
+        nameplate.position.y = 1.85
+        const bubble = canvasSprite('', 'rgba(18,22,26,0.8)', 1.6, 0.4)
+        bubble.position.y = 2.25
+        bubble.visible = false
+        root.add(nameplate)
+        root.add(bubble)
+        ensureVisitorRoot().add(root)
+        return { id: player.id, root, nameplate, bubble, state: player }
+    }
+
+    function upsertRemotePlayer(player: RemotePlayerInput): void {
+        if (player == null || typeof player.id !== 'string' || player.id.length === 0) return
+        let slot = visitors.get(player.id)
+        if (slot == null) slot = makeVisitor(player)
+        slot.state = player
+        const y = player.y != null ? player.y : heightAt(player.x, player.z)
+        slot.root.position.set(player.x, y, player.z)
+        slot.root.rotation.y = player.yaw || 0
+        const moving = player.moving === true || player.anim === 1 || player.anim === 2
+        slot.root.position.y = y + (moving ? Math.sin(performance.now() / 120) * 0.03 : 0)
+        const bubbleText = player.chat || player.emote || ''
+        const fresh = player.emoteAt == null || performance.now() - player.emoteAt < 2800 || Date.now() - player.emoteAt < 2800
+        if (bubbleText && fresh) {
+            const next = canvasSprite(String(bubbleText), 'rgba(18,22,26,0.82)', 1.7, 0.42)
+            slot.root.remove(slot.bubble)
+            slot.bubble.material.map?.dispose()
+            slot.bubble.material.dispose()
+            slot.bubble = next
+            slot.bubble.position.y = 2.25
+            slot.root.add(slot.bubble)
+        } else {
+            slot.bubble.visible = false
+        }
+        visitors.set(player.id, slot)
+    }
+
+    function removeRemotePlayer(id: string): void {
+        const slot = visitors.get(id)
+        if (slot == null) return
+        visitorRoot?.remove(slot.root)
+        slot.root.traverse(obj => {
+            const mesh = obj as THREE.Mesh
+            if (mesh.geometry) mesh.geometry.dispose()
+            const mat = mesh.material as THREE.Material | THREE.Material[] | undefined
+            if (Array.isArray(mat)) mat.forEach(item => item.dispose())
+            else if (mat) mat.dispose()
+        })
+        visitors.delete(id)
+    }
+
+    function clearRemotePlayers(): void {
+        const ids = Array.from(visitors.keys())
+        for (let i = 0; i < ids.length; i++) removeRemotePlayer(ids[i])
+    }
+
+    function ensurePortalRoot(): THREE.Group {
+        if (portalRoot != null) return portalRoot
+        portalRoot = new THREE.Group()
+        portalRoot.name = 'ow-world-portals'
+        scene.add(portalRoot)
+        return portalRoot
+    }
+
+    function setWorldPortals(portals: WorldPortalDef[]): void {
+        portalDefs = Array.isArray(portals) ? portals.slice() : []
+        const root = ensurePortalRoot()
+        while (root.children.length > 0) {
+            const child = root.children[0]
+            root.remove(child)
+        }
+        for (let i = 0; i < portalDefs.length; i++) {
+            const portal = portalDefs[i]
+            const ring = new THREE.Mesh(
+                new THREE.TorusGeometry(0.85, 0.08, 8, 20),
+                new THREE.MeshBasicMaterial({ color: portal.kind === 'spawn-pad' ? '#9ae6b4' : '#f6e05e' })
+            )
+            ring.rotation.x = Math.PI / 2
+            const y = portal.y != null ? portal.y : heightAt(portal.x, portal.z)
+            ring.position.set(portal.x, y + 0.12, portal.z)
+            const label = canvasSprite(portal.name || (portal.kind === 'spawn-pad' ? 'Spawn' : 'Portal'), 'rgba(18,22,26,0.7)', 1.6, 0.38)
+            label.position.set(portal.x, y + 1.4, portal.z)
+            root.add(ring)
+            root.add(label)
+        }
+    }
+
+    function tickPortals(dt: number): void {
+        if (portalCooldown > 0) portalCooldown -= dt
+        if (portalDefs.length === 0 || portalCooldown > 0) return
+        for (let i = 0; i < portalDefs.length; i++) {
+            const portal = portalDefs[i]
+            if (Math.hypot(pos.x - portal.x, pos.z - portal.z) > 1.7) continue
+            portalCooldown = 1.6
+            if (portalHandler != null) portalHandler(portal)
+            else if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('ow-portal-enter', { detail: portal }))
+            }
+            break
+        }
+    }
+
+    function applyTextureTo(mesh: THREE.Mesh, dataUrl: string): void {
+        textureLoader.load(dataUrl, texture => {
+            const mat = mesh.material as THREE.MeshStandardMaterial
+            if (mat != null && 'map' in mat) {
+                mat.map = texture
+                mat.needsUpdate = true
+            }
+        })
+    }
+
+    function setWorldAssets(assets: WorldAssetAttach[]): void {
+        const list = Array.isArray(assets) ? assets : []
+        if (assetRoot == null) {
+            assetRoot = new THREE.Group()
+            assetRoot.name = 'ow-world-assets'
+            scene.add(assetRoot)
+        }
+        while (assetRoot.children.length > 0) assetRoot.remove(assetRoot.children[0])
+        for (let i = 0; i < list.length; i++) {
+            const asset = list[i]
+            const src = asset.dataUrl || asset.url || ''
+            if (!src) continue
+            if (asset.attachTo === 'sky') {
+                textureLoader.load(src, texture => { scene.background = texture })
+                continue
+            }
+            if (asset.attachTo === 'terrain') {
+                const groundMesh = scene.getObjectByName('ground')
+                if (groundMesh instanceof THREE.Mesh) applyTextureTo(groundMesh, src)
+                continue
+            }
+            const board = new THREE.Mesh(
+                new THREE.PlaneGeometry(asset.attachTo === 'sign' ? 1.2 : 0.9, asset.attachTo === 'sign' ? 0.8 : 0.9),
+                new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide })
+            )
+            board.position.set(asset.attachTo === 'sign' ? -3 : 2.4, heightAt(asset.attachTo === 'sign' ? -3 : 2.4, 2) + 1.1, 2)
+            applyTextureTo(board, src)
+            assetRoot.add(board)
+        }
+    }
+
     const desiredCam = new THREE.Vector3()
     const camLook = new THREE.Vector3()
     const talkCam = new THREE.Vector3()
@@ -687,6 +938,12 @@ export function mountWorld(
                 })
             }
             host.__openWorld.triggerAbilityFx = function (abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') { spawnAbilityFx(abilityId) }
+            host.__openWorld.upsertRemotePlayer = upsertRemotePlayer
+            host.__openWorld.removeRemotePlayer = removeRemotePlayer
+            host.__openWorld.clearRemotePlayers = clearRemotePlayers
+            host.__openWorld.setWorldPortals = setWorldPortals
+            host.__openWorld.setWorldAssets = setWorldAssets
+            host.__openWorld.onPortalEnter = function (handler: (portal: WorldPortalDef) => void) { portalHandler = handler }
             host.__openWorld.interactWildFoe = function (id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) {
                 const result = interactFoe(wildFoes, id, opts, { x: pos.x, z: pos.z })
                 for (let i = 0; i < result.foes.length; i++) wildFoes[i] = result.foes[i]
@@ -704,6 +961,7 @@ export function mountWorld(
         if (sampling != null) {
             localRoot.visible = false
             remoteRoot.visible = false
+            if (visitorRoot != null) visitorRoot.visible = false
             const extras: THREE.Object3D[] = [art.sun, art.moon]
             if (art.particles != null) extras.push(art.particles.points)
             for (let i = 0; i < art.groundLife.length; i++) extras.push(art.groundLife[i])
@@ -725,6 +983,7 @@ export function mountWorld(
             sampleRequest = null
             localRoot.visible = true
             if (remoteHas) remoteRoot.visible = true
+            if (visitorRoot != null) visitorRoot.visible = true
             for (let i = 0; i < hidden.length; i++) hidden[i].visible = true
             sampling.resolve(readCanvas(renderer, canvas, sampling.x, sampling.y))
         }
@@ -910,6 +1169,7 @@ export function mountWorld(
         sunDir.copy(sun.position).sub(sun.target.position).normalize()
         art.tick({ time: clock.elapsedTime, reduceMotion, sunDir, camera })
         updateRemote(dt)
+        tickPortals(dt)
     }
 
     function tryMove(dx: number, dz: number): void {
@@ -3925,6 +4185,21 @@ export function mountWorld(
             remoteStart = performance.now()
             remoteHas = true
             if (remoteRoot.children.length > 0) remoteRoot.visible = true
+        },
+        upsertRemotePlayer(player: RemotePlayerInput): void {
+            upsertRemotePlayer(player)
+        },
+        removeRemotePlayer(id: string): void {
+            removeRemotePlayer(id)
+        },
+        clearRemotePlayers(): void {
+            clearRemotePlayers()
+        },
+        setWorldPortals(portals: WorldPortalDef[]): void {
+            setWorldPortals(portals)
+        },
+        setWorldAssets(assets: WorldAssetAttach[]): void {
+            setWorldAssets(assets)
         },
     }
 }

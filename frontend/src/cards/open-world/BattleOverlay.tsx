@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import styled, { keyframes } from 'styled-components'
 import {
     ABILITIES,
@@ -46,8 +46,16 @@ export default function BattleOverlay(props: Props): JSX.Element {
     const showHearts = battleOn || props.battle.playerHp < props.battle.playerMaxHp
     const showStamina = props.abilities.stamina < 99.5 || props.battle.stamina < 99.5
     const stamina = Math.min(props.abilities.stamina, props.battle.stamina)
+    const [spellOpen, setSpellOpen] = useState(false)
+    const combatCue = props.battle.mode === 'enemy-turn'
+        ? 'Enemy turn...'
+        : props.battle.mode === 'victory'
+            ? 'Victory!'
+            : props.battle.mode === 'defeat'
+                ? 'You fell — recover'
+                : 'Your turn — Strike or cast'
     return <>
-        <AbilityBar
+        {!battleOn && <AbilityBar
             data-abilities-bar
             data-control="abilities"
             $touch={props.touch}
@@ -61,7 +69,8 @@ export default function BattleOverlay(props: Props): JSX.Element {
                     onCast={props.onCast}
                 />
             ))}
-        </AbilityBar>
+        </AbilityBar>}
+        {battleOn && <ObjectiveCue data-objective-cue data-combat-cue data-game-ui>{combatCue}</ObjectiveCue>}
         {props.abilities.pulseLeft > 0 && props.abilities.pulseText !== '' &&
             <PulsePing data-pulse-ping data-game-ui>{props.abilities.pulseText}</PulsePing>}
         <AegisRim data-aegis-active={props.abilities.aegisLeft > 0 && props.abilities.aegisHits > 0 ? 'true' : 'false'} $on={props.abilities.aegisLeft > 0 && props.abilities.aegisHits > 0} />
@@ -146,42 +155,46 @@ export default function BattleOverlay(props: Props): JSX.Element {
             {props.battle.mode !== 'victory' && props.battle.pops.map(pop => (
                 <DamagePop key={pop.id} data-damage-pop $kind={pop.kind}>{pop.text}</DamagePop>
             ))}
-            {playerTurn && <ActionArc $touch={props.touch}>
-                <SideBtn
-                    type="button"
-                    data-control="battle-guard"
-                    data-battle-action="guard"
-                    $touch={props.touch}
-                    $slot="guard"
-                    onPointerDown={stop}
-                    onClick={() => props.onAction('guard')}
-                >Guard</SideBtn>
-                <SideBtn
-                    type="button"
-                    data-control="battle-item"
-                    data-battle-action="item"
-                    $touch={props.touch}
-                    $slot="dodge"
-                    onPointerDown={stop}
-                    onClick={() => props.onAction('item')}
-                >Item</SideBtn>
-                <StrikeBtn
+            {playerTurn && <CombatDock data-combat-dock $touch={props.touch}>
+                <DockBtn
                     type="button"
                     data-control="battle-attack"
                     data-battle-action="attack"
-                    $touch={props.touch}
+                    data-combat-strike
                     onPointerDown={stop}
-                    onClick={() => props.onAction('attack')}
-                >Attack</StrikeBtn>
-                <FleeBtn
+                    onClick={() => props.onAction(aidyn != null && aidyn.targetMode === 'ranged' ? 'ranged' : 'attack')}
+                >Strike</DockBtn>
+                <DockBtn
                     type="button"
-                    data-control="battle-flee-action"
-                    data-battle-action="flee"
+                    data-control="battle-spell"
+                    data-combat-spell
+                    aria-expanded={spellOpen}
                     onPointerDown={stop}
-                    onClick={() => props.onAction('flee')}
-                >Flee</FleeBtn>
-            </ActionArc>}
-            {playerTurn && <SpellMenu>
+                    onClick={() => setSpellOpen(open => !open)}
+                >Spell</DockBtn>
+                <DockBtn
+                    type="button"
+                    data-control="battle-guard"
+                    data-battle-action="guard"
+                    onPointerDown={stop}
+                    onClick={() => props.onAction('guard')}
+                >Guard</DockBtn>
+                <DockBtn
+                    type="button"
+                    data-control="battle-item"
+                    data-battle-action="item"
+                    onPointerDown={stop}
+                    onClick={() => props.onAction('item')}
+                >Item</DockBtn>
+            </CombatDock>}
+            {playerTurn && <FleeBtn
+                type="button"
+                data-control="battle-flee-action"
+                data-battle-action="flee"
+                onPointerDown={stop}
+                onClick={() => props.onAction('flee')}
+            >Flee</FleeBtn>}
+            {playerTurn && <SpellMenu data-spell-sheet $open={spellOpen} $touch={props.touch} aria-hidden={!spellOpen}>
                 {SPELL_IDS.map(id => (
                     <SpellBtn
                         key={id}
@@ -191,7 +204,7 @@ export default function BattleOverlay(props: Props): JSX.Element {
                         data-aidyn-spell={id}
                         disabled={aidyn != null && aidyn.player.stamina < AIDYN_SPELLS[id].staminaCost}
                         onPointerDown={stop}
-                        onClick={() => props.onAction('spell', id)}
+                        onClick={() => { props.onAction('spell', id); setSpellOpen(false) }}
                     >{AIDYN_SPELLS[id].name + (id === 'fireball' || id === 'lightning' || id === 'weakness' ? ' · ' + (props.battle.targetName || 'Foe') : ' · Self')}</SpellBtn>
                 ))}
             </SpellMenu>}
@@ -433,7 +446,7 @@ const BattleRoot = styled.div<{ $shake: boolean, $flash: boolean }>`
 
 const FleeBtn = styled.button`
     position: absolute;
-    top: 96px;
+    top: 128px;
     left: calc(50% + 92px);
     transform: none;
     pointer-events: auto;
@@ -700,21 +713,68 @@ const Badges = styled.div`
     pointer-events: none;
 `
 
-const SpellMenu = styled.div`
+const ObjectiveCue = styled.div`
+    position: absolute;
+    top: 96px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: min(280px, calc(100% - 140px));
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(18, 22, 26, 0.55);
+    color: #fff5d6;
+    font-size: 12px;
+    font-weight: 800;
+    pointer-events: none;
+    z-index: 8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+`
+
+const CombatDock = styled.div<{ $touch: boolean }>`
     position: absolute;
     left: 12px;
-    bottom: 292px;
+    bottom: calc(${p => p.$touch ? 156 : 72}px + env(safe-area-inset-bottom));
     display: flex;
+    gap: 6px;
+    pointer-events: none;
+    z-index: 8;
+`
+
+const DockBtn = styled.button`
+    pointer-events: auto;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(18, 22, 26, 0.62);
+    color: #fff5d6;
+    font: inherit;
+    font-size: 10px;
+    font-weight: 800;
+`
+
+const SpellMenu = styled.div<{ $open?: boolean, $touch?: boolean }>`
+    position: absolute;
+    left: 12px;
+    bottom: ${p => p.$touch ? 208 : 124}px;
+    display: flex;
+    visibility: ${p => p.$open ? 'visible' : 'hidden'};
+    opacity: ${p => p.$open ? 1 : 0};
     flex-wrap: wrap;
     gap: 4px;
-    max-width: 220px;
-    pointer-events: none;
+    max-width: min(280px, calc(100% - 124px));
+    pointer-events: ${p => p.$open ? 'auto' : 'none'};
+    z-index: 8;
 `
 
 const SpellBtn = styled.button`
     pointer-events: auto;
-    min-height: 28px;
-    padding: 0 8px;
+    min-height: 44px;
+    padding: 0 10px;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, 0.2);
     background: rgba(18, 22, 26, 0.62);
