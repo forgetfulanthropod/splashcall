@@ -30,8 +30,18 @@ async function blockCreators(page: Page, body?: string): Promise<void> {
 async function openWorld(page: Page, query = ''): Promise<void> {
     await page.goto('/?owtest=1' + query)
     await page.getByRole('button', { name: 'Cards' }).click()
-    await page.locator('#OpenWorld').click({ force: true })
-    await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })
+    const card = page.locator('#OpenWorld')
+    await card.click({ force: true })
+    try {
+        await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })
+    } catch (error) {
+        // Same retry as open-world-track3-regression: if the card click did not open the world and
+        // the card is still showing, click it once more. If the world still never becomes ready,
+        // the failure is rethrown unchanged.
+        if (!(await card.isVisible())) throw error
+        await card.click({ force: true })
+        await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })
+    }
 }
 
 async function takeItem(page: Page, itemId: string): Promise<void> {
@@ -196,7 +206,8 @@ for (const size of viewports) {
             await expect.poll(async () => page.evaluate(() => {
                 const hook = (window as unknown as { __openWorld?: { biome: () => { palette: { ground: string } } | null } }).__openWorld
                 return hook == null || hook.biome() == null ? '' : hook.biome()!.palette.ground
-            })).toBe(generateWorld('a quiet beach').dressing!.palette.ground)
+            // Default poll timeout is 5 s; a biome rebuild on CI's SwiftShader can take longer than that.
+            }), { timeout: process.env.CI ? 20_000 : 5_000 }).toBe(generateWorld('a quiet beach').dressing!.palette.ground)
             await page.screenshot({ path: '/opt/cursor/artifacts/p7-beach-' + size.slug + '.png' })
 
             await setIdea(page, 'ember ridge')
@@ -206,7 +217,7 @@ for (const size of viewports) {
             await expect.poll(async () => page.evaluate(() => {
                 const hook = (window as unknown as { __openWorld?: { biome: () => { palette: { ground: string } } | null } }).__openWorld
                 return hook == null || hook.biome() == null ? '' : hook.biome()!.palette.ground
-            })).toBe(generateWorld('ember ridge').dressing!.palette.ground)
+            }), { timeout: process.env.CI ? 20_000 : 5_000 }).toBe(generateWorld('ember ridge').dressing!.palette.ground)
             await page.screenshot({ path: '/opt/cursor/artifacts/p7-ember-' + size.slug + '.png' })
 
             await setIdea(page, 'a lantern meadow')
