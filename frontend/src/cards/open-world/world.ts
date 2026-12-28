@@ -24,7 +24,6 @@ import {
     biomeKind,
     foliageTintFor,
     buildBiomePixels,
-    bumpFromPixels,
     createWorldArt,
     inWater,
     lightingFor,
@@ -59,11 +58,10 @@ import {
     TREE_CULL_M,
     WORLD_GROUND_SEGMENTS,
     WORLD_GROUND_SIZE,
-    pathColorFor,
 } from './constants'
 import { calmAll, glideStep, GLIDE_FORWARD, GRAVITY, homeMood, JUMP_SPEED, nearestStrike, NpcState, RUN_SPEED, stepNpc, strikeReport, STRIKE_REACH, strikeDamage, WALK_SPEED } from './game'
 import { fallenDrawOffset, gemSeatY, settleFallenY, slopeTilt, starSeatY } from './fallen'
-import { bindTerrainLayout, pathWeight, pondRimY, pondWaterY, slopeDegrees, slopeGradient, terrainHeight } from './terrain'
+import { bindTerrainLayout, pondRimY, pondWaterY, slopeDegrees, slopeGradient, terrainHeight } from './terrain'
 import { inSpawnSightCone, updraftLift } from './elevation'
 import { cloneFoes, hitNearbyFoes, interactFoe, respawnFoe, scanNearby } from './foes'
 import { applyEvent, initRelations, RelationMap, restoreRelations } from './relations'
@@ -614,58 +612,71 @@ export function mountWorld(
     }
     spawnPass5aWorld(scene, spec, heightAt, colliders, wildFoes, foeRoots)
     const architecture: ArchitectureHandle = spawnArchitecture(scene, spec, waterMarks, heightAt, biomeKind(spec))
-    const remotes: RemoteAvatarSystem = createRemoteAvatarSystem(scene, heightAt, biomeKind(spec))
-    const localSpeech: LocalSpeechHandle = createLocalSpeech(scene)
+    let remotes: RemoteAvatarSystem | null = null
+    let localSpeech: LocalSpeechHandle | null = null
     let localEmote: 'wave' | 'dance' | 'cheer' | null = null
     let localEmoteUntil = 0
-    const contactShadows: ContactShadowField = createContactShadowField(280)
-    scene.add(contactShadows.mesh)
-    const wdlRender: WdlRenderer = createWdlRenderer({
-        scene,
-        heightAt,
-        applyAtmosphere(atmosphere): void {
-            if (atmosphere == null) return
-            const fog = scene.fog as THREE.Fog
-            if (typeof atmosphere.fog === 'string' && fog != null) {
-                fog.color.set(atmosphere.fog).convertSRGBToLinear()
-                scene.background = fog.color
-            } else if (atmosphere.fog != null && typeof atmosphere.fog === 'object' && fog != null) {
-                if (typeof atmosphere.fog.color === 'string') fog.color.set(atmosphere.fog.color).convertSRGBToLinear()
-                if (typeof atmosphere.fog.near === 'number') fog.near = atmosphere.fog.near
-                if (typeof atmosphere.fog.far === 'number') fog.far = atmosphere.fog.far
-                scene.background = fog.color
-            }
-            if (typeof atmosphere.sun === 'string') sun.color.set(atmosphere.sun).convertSRGBToLinear()
-            else if (atmosphere.sun != null && typeof atmosphere.sun === 'object') {
-                if (typeof atmosphere.sun.color === 'string') sun.color.set(atmosphere.sun.color).convertSRGBToLinear()
-                if (typeof atmosphere.sun.intensity === 'number') sun.intensity = atmosphere.sun.intensity
-            }
-            if (typeof atmosphere.sky === 'string') {
-                art.setSky({ top: atmosphere.sky, horizon: spec.sky.horizon, ground: spec.sky.ground }, 0.6, false)
-            }
-            if (atmosphere.mood === 'dusk' || atmosphere.timeOfDay === 'dusk' || atmosphere.timeOfDay === 'golden') {
-                sun.color.set('#ffb873').convertSRGBToLinear()
-            }
-        },
-        applyTerrainTint(terrain): void {
-            if (terrain == null) return
-            const mat = ground.material as THREE.MeshStandardMaterial
-            if (typeof terrain.biome === 'string' && terrain.biome.length > 0) {
-                updateTerrainArt(mat, spec, waterMarks, biomeKind(spec))
-            }
-            if (typeof terrain.waterLevel === 'number' && Number.isFinite(terrain.waterLevel)) {
-                for (let i = 0; i < architecture.waters.length; i++) {
-                    architecture.waters[i].mesh.position.y += Math.max(-0.4, Math.min(0.4, terrain.waterLevel * 0.05))
+    let contactShadows: ContactShadowField | null = null
+    let wdlRender: WdlRenderer | null = null
+    function ensureRemotes(): RemoteAvatarSystem {
+        if (remotes == null) remotes = createRemoteAvatarSystem(scene, heightAt, biomeKind(spec))
+        if (contactShadows != null) remotes.bindShadows(contactShadows, 80)
+        return remotes
+    }
+    function ensureSpeech(): LocalSpeechHandle {
+        if (localSpeech == null) localSpeech = createLocalSpeech(scene)
+        return localSpeech
+    }
+    function ensureWdl(): WdlRenderer {
+        if (wdlRender != null) return wdlRender
+        wdlRender = createWdlRenderer({
+            scene,
+            heightAt,
+            applyAtmosphere(atmosphere): void {
+                if (atmosphere == null) return
+                const fog = scene.fog as THREE.Fog
+                if (typeof atmosphere.fog === 'string' && fog != null) {
+                    fog.color.set(atmosphere.fog).convertSRGBToLinear()
+                    scene.background = fog.color
+                } else if (atmosphere.fog != null && typeof atmosphere.fog === 'object' && fog != null) {
+                    if (typeof atmosphere.fog.color === 'string') fog.color.set(atmosphere.fog.color).convertSRGBToLinear()
+                    if (typeof atmosphere.fog.near === 'number') fog.near = atmosphere.fog.near
+                    if (typeof atmosphere.fog.far === 'number') fog.far = atmosphere.fog.far
+                    scene.background = fog.color
                 }
-            }
-        },
-        setPortals(portals): void {
-            architecture.setPortals(portals)
-        },
-        placeSpawnPad(x, z): void {
-            architecture.placeSpawnPad(x, z)
-        },
-    })
+                if (typeof atmosphere.sun === 'string') sun.color.set(atmosphere.sun).convertSRGBToLinear()
+                else if (atmosphere.sun != null && typeof atmosphere.sun === 'object') {
+                    if (typeof atmosphere.sun.color === 'string') sun.color.set(atmosphere.sun.color).convertSRGBToLinear()
+                    if (typeof atmosphere.sun.intensity === 'number') sun.intensity = atmosphere.sun.intensity
+                }
+                if (typeof atmosphere.sky === 'string') {
+                    art.setSky({ top: atmosphere.sky, horizon: spec.sky.horizon, ground: spec.sky.ground }, 0.6, false)
+                }
+                if (atmosphere.mood === 'dusk' || atmosphere.timeOfDay === 'dusk' || atmosphere.timeOfDay === 'golden') {
+                    sun.color.set('#ffb873').convertSRGBToLinear()
+                }
+            },
+            applyTerrainTint(terrain): void {
+                if (terrain == null) return
+                const mat = ground.material as THREE.MeshStandardMaterial
+                if (typeof terrain.biome === 'string' && terrain.biome.length > 0) {
+                    updateTerrainArt(mat, spec, waterMarks, biomeKind(spec))
+                }
+                if (typeof terrain.waterLevel === 'number' && Number.isFinite(terrain.waterLevel)) {
+                    for (let i = 0; i < architecture.waters.length; i++) {
+                        architecture.waters[i].mesh.position.y += Math.max(-0.4, Math.min(0.4, terrain.waterLevel * 0.05))
+                    }
+                }
+            },
+            setPortals(portals): void {
+                architecture.setPortals(portals)
+            },
+            placeSpawnPad(x, z): void {
+                architecture.placeSpawnPad(x, z)
+            },
+        })
+        return wdlRender
+    }
     for (let i = 0; i < architecture.waters.length; i++) art.waters.push(architecture.waters[i])
     seatPondWaters(architecture, landmarkList, spec.hills)
     spawnPondBasins(scene, landmarkList, heightAt, spec)
@@ -709,23 +720,31 @@ export function mountWorld(
     foliage.fadeGroups.forEach((group, id) => fadeGroups.set(id, group))
     foliage.fadeGroupOf.forEach((id, key) => fadeGroupOf.set(key, id))
     for (let i = 0; i < foliage.windMats.length; i++) art.windMats.push(foliage.windMats[i])
-    remotes.bindShadows(contactShadows, 200)
-    seatStaticContactShadows()
+    function ensureContactShadows(): ContactShadowField {
+        if (contactShadows != null) return contactShadows
+        contactShadows = createContactShadowField(96)
+        scene.add(contactShadows.mesh)
+        if (remotes != null) remotes.bindShadows(contactShadows, 80)
+        seatStaticContactShadows()
+        return contactShadows
+    }
 
     function seatStaticContactShadows(): void {
+        if (contactShadows == null) return
         let slot = 0
-        for (let i = 0; i < foliage.canopies.length && slot < 160; i++) {
+        for (let i = 0; i < foliage.canopies.length && slot < 48; i++) {
             const tree = foliage.canopies[i]
+            if (Math.hypot(tree.x, tree.z) > 42) continue
             contactShadows.set(slot, tree.x, heightAt(tree.x, tree.z), tree.z, Math.max(0.7, tree.radius * 1.15))
             slot += 1
         }
         const buildings = Array.isArray(spec.buildings) ? spec.buildings : []
-        for (let i = 0; i < buildings.length && slot < 180; i++) {
+        for (let i = 0; i < buildings.length && slot < 64; i++) {
             const bld = buildings[i]
             contactShadows.set(slot, bld.x, heightAt(bld.x, bld.z), bld.z, Math.max(1.1, Math.max(bld.width, bld.depth) * 0.55))
             slot += 1
         }
-        for (let i = 0; i < landmarkList.length && slot < 196; i++) {
+        for (let i = 0; i < landmarkList.length && slot < 76; i++) {
             const mark = landmarkList[i]
             contactShadows.set(slot, mark.x, heightAt(mark.x, mark.z), mark.z, Math.max(0.8, mark.r * 0.45))
             slot += 1
@@ -734,11 +753,13 @@ export function mountWorld(
     }
 
     function updateContactShadows(): void {
-        contactShadows.set(196, pos.x, pos.y, pos.z, 0.58)
+        if (presented < 1) return
+        const field = ensureContactShadows()
+        field.set(76, pos.x, pos.y, pos.z, 0.58)
         for (let i = 0; i < enemies.length && i < 3; i++) {
-            contactShadows.set(197 + i, enemies[i].x, heightAt(enemies[i].x, enemies[i].z), enemies[i].z, 0.55)
+            field.set(77 + i, enemies[i].x, heightAt(enemies[i].x, enemies[i].z), enemies[i].z, 0.55)
         }
-        contactShadows.commit()
+        field.commit()
     }
 
     const built = makeTraveler({ role: 'player', biome: biomeKind(spec), tint: spec.player.tint, accessory: spec.player.accessory })
@@ -849,16 +870,16 @@ export function mountWorld(
                 }
                 return { hits: result.hit == null ? [] : [result.hit] }
             }
-            host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) { remotes.upsert(player) }
-            host.__openWorld.removeRemotePlayer = function (id: string) { remotes.remove(id) }
-            host.__openWorld.clearRemotePlayers = function () { remotes.clear() }
-            host.__openWorld.remotePlayers = function () { return remotes.list() }
-            host.__openWorld.setLocalSpeech = function (text: string | null) { localSpeech.set(text) }
+            host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) { ensureRemotes().upsert(player) }
+            host.__openWorld.removeRemotePlayer = function (id: string) { if (remotes != null) remotes.remove(id) }
+            host.__openWorld.clearRemotePlayers = function () { if (remotes != null) remotes.clear() }
+            host.__openWorld.remotePlayers = function () { return remotes == null ? [] : remotes.list() }
+            host.__openWorld.setLocalSpeech = function (text: string | null) { ensureSpeech().set(text) }
             host.__openWorld.triggerLocalEmote = function (kind: 'wave' | 'dance' | 'cheer') {
                 localEmote = kind
                 localEmoteUntil = clock.elapsedTime + 2.6
             }
-            host.__openWorld.applyWdl = function (wdl: WdlV1 | null) { wdlRender.apply(wdl) }
+            host.__openWorld.applyWdl = function (wdl: WdlV1 | null) { ensureWdl().apply(wdl) }
             host.__openWorld.setWorldPortals = function (portals: WorldPortalDef[]) { architecture.setPortals(portals) }
         }
         step(dt)
@@ -1048,9 +1069,9 @@ export function mountWorld(
         if (playerRoot != null) poseTraveler(playerRoot, posing, clock.elapsedTime, speed, swing)
         architecture.tick(clock.elapsedTime, reduceMotion, pos.x, pos.z)
         wildlife.tick(clock.elapsedTime, reduceMotion)
-        remotes.tick(dt, clock.elapsedTime, reduceMotion)
-        localSpeech.tick(clock.elapsedTime, pos.x, pos.y, pos.z, reduceMotion)
-        wdlRender.tick(clock.elapsedTime, reduceMotion)
+        if (remotes != null) remotes.tick(dt, clock.elapsedTime, reduceMotion)
+        if (localSpeech != null) localSpeech.tick(clock.elapsedTime, pos.x, pos.y, pos.z, reduceMotion)
+        if (wdlRender != null) wdlRender.tick(clock.elapsedTime, reduceMotion)
         updateContactShadows()
         tickDust(dt)
         if (moving && grounded && Math.sin(clock.elapsedTime * (running ? 10 : 7)) > 0.92) puffDust(pos.x, pos.y, pos.z)
@@ -4146,23 +4167,23 @@ export function mountWorld(
             if (remoteRoot.children.length > 0) remoteRoot.visible = true
         },
         upsertRemotePlayer(player: RemotePlayerInput): void {
-            remotes.upsert(player)
+            ensureRemotes().upsert(player)
         },
         removeRemotePlayer(id: string): void {
-            remotes.remove(id)
+            if (remotes != null) remotes.remove(id)
         },
         clearRemotePlayers(): void {
-            remotes.clear()
+            if (remotes != null) remotes.clear()
         },
         setLocalSpeech(text: string | null): void {
-            localSpeech.set(text)
+            ensureSpeech().set(text)
         },
         triggerLocalEmote(kind: 'wave' | 'dance' | 'cheer'): void {
             localEmote = kind
             localEmoteUntil = clock.elapsedTime + 2.6
         },
         applyWdl(wdl: WdlV1 | null): void {
-            wdlRender.apply(wdl)
+            ensureWdl().apply(wdl)
         },
         setWorldPortals(portals: WorldPortalDef[]): void {
             architecture.setPortals(portals)
@@ -4824,36 +4845,29 @@ function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, 
     const high = new THREE.Color(kind === 'beach' || kind === 'dunes' || kind === 'bazaar' ? spec.palette.low : spec.palette.high)
     if (kind === 'beach' || kind === 'dunes' || kind === 'bazaar') high.offsetHSL(0.02, -0.08, 0.12)
     const bank = new THREE.Color(spec.palette.rock)
-    const pathTint = new THREE.Color(pathColorFor(kind === 'dunes' ? 'desert' : kind === 'ember' ? 'volcanic' : kind === 'frost' ? 'snow' : kind))
     low.convertSRGBToLinear()
     high.convertSRGBToLinear()
     bank.convertSRGBToLinear()
-    pathTint.convertSRGBToLinear()
     const tint = new THREE.Color()
+    const posArr = positions.array as Float32Array
     for (let i = 0; i < positions.count; i++) {
-        const x = positions.getX(i)
-        const z = positions.getZ(i)
-        const h = terrainHeight(x, z, spec.hills)
-        positions.setY(i, h)
+        const x = posArr[i * 3]
+        const z = posArr[i * 3 + 2]
+        posArr[i * 3 + 1] = terrainHeight(x, z, spec.hills)
         const n = Math.sin(x * 0.47) * Math.cos(z * 0.41) * 0.5 + 0.5
         tint.copy(low).lerp(high, n)
         const r = Math.hypot(x, z)
         if (r > RIM_START) tint.lerp(bank, clamp((r - RIM_START) / 18, 0, 1))
-        const pw = pathWeight(x, z)
-        if (pw > 0) tint.lerp(pathTint, pw * 0.82)
         colors[i * 3] = tint.r
         colors[i * 3 + 1] = tint.g
         colors[i * 3 + 2] = tint.b
     }
+    positions.needsUpdate = true
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.computeVertexNormals()
     const tex = textureFromPixels(pixels)
-    const bump = textureFromPixels(bumpFromPixels(pixels))
-    bump.encoding = THREE.LinearEncoding
     const mat = new THREE.MeshStandardMaterial({
         map: tex,
-        bumpMap: bump,
-        bumpScale: 0,
         vertexColors: true,
         roughness: 0.9,
         metalness: 0.02,
@@ -4879,33 +4893,30 @@ function paintGround(mesh: THREE.Mesh, spec: WorldSpec, pixels: Uint8Array, mark
     const high = new THREE.Color(kind === 'beach' || kind === 'dunes' || kind === 'bazaar' ? spec.palette.low : spec.palette.high)
     if (kind === 'beach' || kind === 'dunes' || kind === 'bazaar') high.offsetHSL(0.02, -0.08, 0.12)
     const bank = new THREE.Color(spec.palette.rock)
-    const pathTint = new THREE.Color(pathColorFor(kind === 'dunes' ? 'desert' : kind === 'ember' ? 'volcanic' : kind === 'frost' ? 'snow' : kind))
     low.convertSRGBToLinear()
     high.convertSRGBToLinear()
     bank.convertSRGBToLinear()
-    pathTint.convertSRGBToLinear()
     const tint = new THREE.Color()
+    const posArr = positions.array as Float32Array
+    const colArr = colors.array as Float32Array
     for (let i = 0; i < positions.count; i++) {
-        const x = positions.getX(i)
-        const z = positions.getZ(i)
-        positions.setY(i, terrainHeight(x, z, spec.hills))
+        const x = posArr[i * 3]
+        const z = posArr[i * 3 + 2]
+        posArr[i * 3 + 1] = terrainHeight(x, z, spec.hills)
         const n = Math.sin(x * 0.47) * Math.cos(z * 0.41) * 0.5 + 0.5
         tint.copy(low).lerp(high, n)
         const r = Math.hypot(x, z)
         if (r > RIM_START) tint.lerp(bank, clamp((r - RIM_START) / 18, 0, 1))
-        const pw = pathWeight(x, z)
-        if (pw > 0) tint.lerp(pathTint, pw * 0.82)
-        colors.setXYZ(i, tint.r, tint.g, tint.b)
+        colArr[i * 3] = tint.r
+        colArr[i * 3 + 1] = tint.g
+        colArr[i * 3 + 2] = tint.b
     }
     positions.needsUpdate = true
     geo.computeVertexNormals()
     colors.needsUpdate = true
     const mat = mesh.material as THREE.MeshStandardMaterial
     if (mat.map != null) mat.map.dispose()
-    if (mat.bumpMap != null) mat.bumpMap.dispose()
     mat.map = textureFromPixels(pixels)
-    mat.bumpMap = textureFromPixels(bumpFromPixels(pixels))
-    mat.bumpMap.encoding = THREE.LinearEncoding
     updateTerrainArt(mat, spec, marks, kind)
     mat.needsUpdate = true
 }

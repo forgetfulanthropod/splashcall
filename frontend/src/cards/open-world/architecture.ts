@@ -1352,15 +1352,24 @@ export function spawnArchitecture(
     const spawnPad = makeSpawnPad(0, heightAt(0, 0), 0)
     root.add(spawnPad)
     const gateSpot = entranceHint(marks, heightAt)
-    const gateVeil = makeGateVeil(gateSpot)
-    root.add(gateVeil.mesh)
-    const gatePlate = makeNameSprite('World Gate')
-    if (gatePlate != null) {
-        gatePlate.position.set(gateSpot.x, gateSpot.y + 3.15, gateSpot.z)
-        root.add(gatePlate)
+    let gateVeil: { mesh: THREE.Mesh, tick: (t: number) => void } | null = null
+    let sparks: { points: THREE.Points, tick: (t: number) => void } | null = null
+    let extrasReady = false
+    let extraTicks = 0
+    function ensureGateExtras(): void {
+        extraTicks += 1
+        if (extrasReady || extraTicks < 2) return
+        extrasReady = true
+        gateVeil = makeGateVeil(gateSpot)
+        root.add(gateVeil.mesh)
+        const gatePlate = makeNameSprite('World Gate')
+        if (gatePlate != null) {
+            gatePlate.position.set(gateSpot.x, gateSpot.y + 3.15, gateSpot.z)
+            root.add(gatePlate)
+        }
+        sparks = makeCampSparks(hubCenter(marks, heightAt), heightAt)
+        root.add(sparks.points)
     }
-    const sparks = makeCampSparks(hubCenter(marks, heightAt), heightAt)
-    root.add(sparks.points)
     const portalRoot = new THREE.Group()
     portalRoot.name = 'world-portals'
     root.add(portalRoot)
@@ -1392,8 +1401,9 @@ export function spawnArchitecture(
             if (mill != null) mill.rotation.z = t * 0.42
             const sail = root.getObjectByName('boat-sail')
             if (sail != null) sail.rotation.y = Math.sin(t * 0.8) * 0.12
-            gateVeil.tick(t)
-            sparks.tick(t)
+            ensureGateExtras()
+            if (gateVeil != null) gateVeil.tick(t)
+            if (sparks != null) sparks.tick(t)
             for (let p = 0; p < portalBits.length; p++) {
                 portalBits[p].veil.rotation.y = t * 0.35
                 portalBits[p].crystal.position.y = portalBits[p].crystal.userData.baseY + Math.sin(t * 1.8 + p) * 0.08
