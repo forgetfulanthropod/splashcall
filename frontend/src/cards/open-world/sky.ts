@@ -108,12 +108,14 @@ const SKY_FRAG = [
     '  vec3 col = mix(uHorizon, uMid, smoothstep(-0.02, 0.28, h));',
     '  col = mix(col, uTop, smoothstep(0.16, 0.78, h));',
     '  float glow = pow(1.0 - clamp(abs(h) * 1.55, 0.0, 1.0), 2.1);',
-    '  col = mix(col, uHorizon, glow * 0.38);',
+    '  col = mix(col, uHorizon, glow * 0.48);',
+    '  float goldBand = pow(1.0 - clamp(abs(h) * 1.85, 0.0, 1.0), 1.7);',
+    '  col = mix(col, mix(uHorizon, uSunColor, 0.42), goldBand * 0.28 * (1.0 - uNight));',
     '  if (h < 0.0) col = mix(uHorizon, uGround, clamp(-h * 2.2, 0.0, 1.0));',
     '  float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);',
-    '  float disc = smoothstep(0.9970, 0.9993, sunDot);',
-    '  float halo = pow(sunDot, 16.0) * 0.62 + pow(sunDot, 5.0) * 0.22;',
-    '  col += uSunColor * (disc * 1.45 + halo) * (1.0 - uNight * 0.72);',
+    '  float disc = smoothstep(0.9964, 0.9992, sunDot);',
+    '  float halo = pow(sunDot, 12.0) * 0.78 + pow(sunDot, 4.0) * 0.28;',
+    '  col += uSunColor * (disc * 1.55 + halo) * (1.0 - uNight * 0.72);',
     '  vec3 moonDir = normalize(-uSunDir + vec3(0.15, 0.35, -0.1));',
     '  float moonDot = max(dot(dir, moonDir), 0.0);',
     '  float moon = smoothstep(0.9968, 0.9992, moonDot);',
@@ -159,10 +161,10 @@ const VISTA_FRAG = [
     '  float rim = pow(max(dot(normalize(uSunDir), vec3(0.0, 0.35, 0.0)), 0.0), 1.4);',
     '  col += uSunColor * rim * 0.08;',
     '  float dist = length(vWorld.xz - cameraPosition.xz);',
-    '  float air = smoothstep(90.0, 520.0, dist);',
+    '  float air = smoothstep(70.0, 480.0, dist);',
     '  float luma = dot(col, vec3(0.299, 0.587, 0.114));',
-    '  col = mix(col, vec3(luma), air * uHazeAmt * 0.55);',
-    '  col = mix(col, uHaze, air * uHazeAmt);',
+    '  col = mix(col, vec3(luma), air * uHazeAmt * 0.62);',
+    '  col = mix(col, mix(uHaze, uSunColor, 0.18), air * uHazeAmt);',
     '  gl_FragColor = vec4(col, 1.0);',
     '  #include <encodings_fragment>',
     '}',
@@ -186,7 +188,7 @@ function skyUniforms(sky: WorldSpec['sky'], cycle: number, dusk: boolean, kind: 
         uHorizon: { value: horizon },
         uGround: { value: ground },
         uSunDir: { value: new THREE.Vector3(LOOK_X * 0.72, 0.48, LOOK_Z * 0.72).normalize() },
-        uSunColor: { value: lin(dusk || kind === 'ember' ? '#ffb873' : '#ffe3b3') },
+        uSunColor: { value: lin(dusk || kind === 'ember' ? '#ffb873' : '#ffd089') },
         uMoonColor: { value: lin('#dce6ff') },
         uTime: { value: 0 },
         uNight: { value: night },
@@ -433,7 +435,7 @@ function makeVistaMaterial(haze: string, hazeAmt: number): THREE.ShaderMaterial 
         uniforms: {
             uHaze: { value: lin(haze) },
             uSunDir: { value: new THREE.Vector3(LOOK_X, 0.5, LOOK_Z).normalize() },
-            uSunColor: { value: lin('#ffe3b3') },
+            uSunColor: { value: lin('#ffd089') },
             uHazeAmt: { value: hazeAmt },
         },
         vertexShader: VISTA_VERT,
@@ -476,7 +478,7 @@ export function createSkyRig(scene: THREE.Scene, spec: WorldSpec, kind: SkyBiome
     sky.name = 'sky'
     root.add(sky)
 
-    const sun = makeOrb('#ffe7a8', 7.4)
+    const sun = makeOrb('#ffd089', 8.1)
     sun.name = 'sun-disc'
     root.add(sun)
     const moon = makeOrb('#dce6ff', 3.4)

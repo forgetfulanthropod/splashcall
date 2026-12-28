@@ -4,10 +4,25 @@ import { BiomeKind, inWater, LandmarkSpot, makeWaterSurface } from './art'
 
 export type HeightAt = (x: number, z: number) => number
 
+export type WorldPortalDef = {
+    id: string
+    name?: string
+    x: number
+    y?: number
+    z: number
+    yaw?: number
+    kind?: string
+    targetWorld?: string
+    color?: string | number
+    trigger?: { on: string, action: string, value?: string }
+}
+
 export type ArchitectureHandle = {
     root: THREE.Group
     waters: { mesh: THREE.Mesh, material: THREE.ShaderMaterial, lava: boolean }[]
     tick: (time: number, reduceMotion: boolean, playerX: number, playerZ: number) => void
+    setPortals: (portals: WorldPortalDef[]) => void
+    placeSpawnPad: (x: number, z: number) => void
 }
 
 export type InteractiveChestHandle = {
@@ -1181,7 +1196,8 @@ function buildHamlet(
         }
     }
     const entrance = { x: hub.x - HUB_LOOK_X * 15.5, z: hub.z - HUB_LOOK_Z * 15.5 }
-    archway(solid, glow, entrance.x, heightAt(entrance.x, entrance.z), entrance.z, pal.stone, Math.atan2(HUB_LOOK_X, HUB_LOOK_Z))
+    worldGate(solid, glow, entrance.x, heightAt(entrance.x, entrance.z), entrance.z, pal.stone, Math.atan2(HUB_LOOK_X, HUB_LOOK_Z))
+    campfire(solid, glow, hub.x + HUB_PERP_X * 3.4, heightAt(hub.x + HUB_PERP_X * 3.4, hub.z + HUB_PERP_Z * 3.4), hub.z + HUB_PERP_Z * 3.4)
     signboard(solid, entrance.x + HUB_PERP_X * 2.1, entrance.z + HUB_PERP_Z * 2.1, 0.2, heightAt, pal)
     woodenCart(solid, hub.x + HUB_PERP_X * 6.2, hub.z + HUB_PERP_Z * 6.2, 0.4, heightAt, pal)
     for (let i = 0; i < 10; i++) {
@@ -1250,7 +1266,10 @@ export function spawnArchitecture(
                 animated.push(dockBoat(solid, glow, mark.x + r * 0.85, y, mark.z))
             }
         } else if (mark.kind === 'grove') {
-            root.add(grovePad(mark.x, y, mark.z, r, heightAt))
+            const pad = grovePad(mark.x, y, mark.z, r, heightAt)
+            pad.updateMatrix()
+            pad.geometry.applyMatrix4(pad.matrix)
+            solid.push(pad.geometry)
             groveDress(solid, mark.x, mark.z, r, heightAt)
         } else if (mark.kind === 'well') {
             well(solid, glow, mark.x, y, mark.z)
@@ -1328,9 +1347,36 @@ export function spawnArchitecture(
             emissiveIntensity: 0.55,
         }))
         mesh.name = 'landmark-glow'
+        ;(mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.72
         root.add(mesh)
     }
     for (let i = 0; i < animated.length; i++) root.add(animated[i])
+
+    const spawnPad = makeSpawnPad(0, heightAt(0, 0), 0)
+    root.add(spawnPad)
+    const gateSpot = entranceHint(marks, heightAt)
+    let gateVeil: { mesh: THREE.Mesh, tick: (t: number) => void } | null = null
+    let sparks: { points: THREE.Points, tick: (t: number) => void } | null = null
+    let extrasReady = false
+    let extraTicks = 0
+    function ensureGateExtras(): void {
+        extraTicks += 1
+        if (extrasReady || extraTicks < 2) return
+        extrasReady = true
+        gateVeil = makeGateVeil(gateSpot)
+        root.add(gateVeil.mesh)
+        const gatePlate = makeNameSprite('World Gate')
+        if (gatePlate != null) {
+            gatePlate.position.set(gateSpot.x, gateSpot.y + 3.15, gateSpot.z)
+            root.add(gatePlate)
+        }
+        sparks = makeCampSparks(hubCenter(marks, heightAt), heightAt)
+        root.add(sparks.points)
+    }
+    const portalRoot = new THREE.Group()
+    portalRoot.name = 'world-portals'
+    root.add(portalRoot)
+    const portalBits: { veil: THREE.Mesh, crystal: THREE.Mesh, plate: THREE.Sprite | null }[] = []
 
     const rippleMat = new THREE.MeshBasicMaterial({
         color: lin('#c5ddd4'),
@@ -1358,6 +1404,14 @@ export function spawnArchitecture(
             if (mill != null) mill.rotation.z = t * 0.42
             const sail = root.getObjectByName('boat-sail')
             if (sail != null) sail.rotation.y = Math.sin(t * 0.8) * 0.12
+            ensureGateExtras()
+            if (gateVeil != null) gateVeil.tick(t)
+            if (sparks != null) sparks.tick(t)
+            for (let p = 0; p < portalBits.length; p++) {
+                portalBits[p].veil.rotation.y = t * 0.35
+                portalBits[p].crystal.position.y = portalBits[p].crystal.userData.baseY + Math.sin(t * 1.8 + p) * 0.08
+                portalBits[p].crystal.rotation.y = t * 0.9
+            }
             if (smoke != null) {
                 const count = smoke.count
                 for (let i = 0; i < count; i++) {
@@ -1396,6 +1450,25 @@ export function spawnArchitecture(
                 }
             }
             if (!inPond && ripple != null) ripple.visible = false
+        },
+        setPortals(portals: WorldPortalDef[]): void {
+            while (portalRoot.children.length > 0) {
+                const child = portalRoot.children[0]
+                portalRoot.remove(child)
+            }
+            portalBits.length = 0
+            if (portals == null) return
+            for (let i = 0; i < portals.length; i++) {
+                const portal = portals[i]
+                if (portal == null || !Number.isFinite(portal.x) || !Number.isFinite(portal.z)) continue
+                const built = makePortal(portal, heightAt)
+                portalRoot.add(built.group)
+                portalBits.push({ veil: built.veil, crystal: built.crystal, plate: built.plate })
+            }
+        },
+        placeSpawnPad(x: number, z: number): void {
+            if (!Number.isFinite(x) || !Number.isFinite(z)) return
+            spawnPad.position.set(x, heightAt(x, z), z)
         },
     }
 }
@@ -1656,4 +1729,218 @@ export function makeInteractiveChest(
             if (group.parent != null) group.parent.remove(group)
         },
     }
+}
+
+function worldGate(
+    parts: THREE.BufferGeometry[],
+    glow: THREE.BufferGeometry[],
+    x: number,
+    y: number,
+    z: number,
+    stone: string,
+    yaw: number
+): void {
+    const left = box(0.52, 2.55, 0.58, stone, 0, 0, 0)
+    left.translate(-1.15, 0, 0)
+    const right = box(0.52, 2.55, 0.58, stone, 0, 0, 0)
+    right.translate(1.15, 0, 0)
+    const cap = box(3.05, 0.38, 0.68, stone, 0, 2.55, 0)
+    const key = box(0.42, 0.5, 0.7, stone, 0, 2.38, 0)
+    const plinthL = box(0.78, 0.22, 0.82, stone, -1.15, 0, 0)
+    const plinthR = box(0.78, 0.22, 0.82, stone, 1.15, 0, 0)
+    const group = [left, right, cap, key, plinthL, plinthR]
+    for (let i = 0; i < group.length; i++) {
+        group[i].rotateY(yaw)
+        group[i].translate(x, y, z)
+        parts.push(group[i])
+    }
+    glow.push(sph(0.12, '#ffe27a', x, y + 2.15, z))
+    glow.push(sph(0.08, '#7ad0c8', x - 0.55, y + 1.55, z))
+    glow.push(sph(0.08, '#7ad0c8', x + 0.55, y + 1.55, z))
+}
+
+function entranceHint(marks: LandmarkSpot[], heightAt: HeightAt): { x: number, y: number, z: number, yaw: number } {
+    const hub = hubCenter(marks, heightAt)
+    const x = hub.x - HUB_LOOK_X * 15.5
+    const z = hub.z - HUB_LOOK_Z * 15.5
+    return { x, y: heightAt(x, z), z, yaw: Math.atan2(HUB_LOOK_X, HUB_LOOK_Z) }
+}
+
+function makeSpawnPad(x: number, y: number, z: number): THREE.Group {
+    const group = new THREE.Group()
+    group.name = 'spawn-pad'
+    const parts: THREE.BufferGeometry[] = []
+    const stone = new THREE.CylinderGeometry(1.05, 1.16, 0.08, 16)
+    stone.translate(0, 0.04, 0)
+    parts.push(paint(stone, '#9a9488'))
+    const inlay = new THREE.RingGeometry(0.34, 0.62, 16)
+    inlay.rotateX(-Math.PI / 2)
+    inlay.translate(0, 0.085, 0)
+    parts.push(paint(inlay, '#e0b85a'))
+    const needle = new THREE.ConeGeometry(0.06, 0.32, 5)
+    needle.rotateX(Math.PI / 2)
+    needle.translate(0, 0.09, 0.22)
+    parts.push(paint(needle, '#c45a2a'))
+    const geo = merge(parts)
+    const mesh = new THREE.Mesh(geo == null ? new THREE.CylinderGeometry(1, 1, 0.08, 12) : geo, new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.72,
+        emissive: lin('#f2c14e'),
+        emissiveIntensity: 0.18,
+    }))
+    mesh.receiveShadow = true
+    group.add(mesh)
+    group.position.set(x, y, z)
+    return group
+}
+
+const VEIL_VERT = [
+    'precision highp float;',
+    'varying vec2 vUv;',
+    'void main() {',
+    '  vUv = uv;',
+    '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+    '}',
+].join('\n')
+
+const VEIL_FRAG = [
+    'precision highp float;',
+    'uniform float uTime;',
+    'uniform vec3 uColor;',
+    'varying vec2 vUv;',
+    'void main() {',
+    '  vec2 p = vUv * 2.0 - 1.0;',
+    '  float r = length(p);',
+    '  if (r > 1.0) discard;',
+    '  float swirl = sin((p.x * 6.0 + p.y * 4.0) + uTime * 1.8) * 0.5 + 0.5;',
+    '  float ring = smoothstep(1.0, 0.18, r);',
+    '  float alpha = ring * (0.22 + swirl * 0.28);',
+    '  gl_FragColor = vec4(uColor * (0.75 + swirl * 0.45), alpha);',
+    '  #include <encodings_fragment>',
+    '}',
+].join('\n')
+
+function makeVeilMaterial(color: string): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+        uniforms: {
+            uTime: { value: 0 },
+            uColor: { value: lin(color) },
+        },
+        vertexShader: VEIL_VERT,
+        fragmentShader: VEIL_FRAG,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+    })
+}
+
+function makeGateVeil(spot: { x: number, y: number, z: number, yaw: number }): { mesh: THREE.Mesh, tick: (t: number) => void } {
+    const mat = makeVeilMaterial('#7ad0c8')
+    const mesh = new THREE.Mesh(new THREE.CircleGeometry(1.05, 20), mat)
+    mesh.position.set(spot.x, spot.y + 1.35, spot.z)
+    mesh.rotation.y = spot.yaw
+    mesh.name = 'world-gate-veil'
+    mesh.renderOrder = 2
+    return {
+        mesh,
+        tick(t: number): void {
+            mat.uniforms.uTime.value = t
+        },
+    }
+}
+
+function makeCampSparks(hub: { x: number, z: number }, heightAt: HeightAt): { points: THREE.Points, tick: (t: number) => void } {
+    const x = hub.x + HUB_PERP_X * 3.4
+    const z = hub.z + HUB_PERP_Z * 3.4
+    const y = heightAt(x, z)
+    const count = 18
+    const positions = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+        positions[i * 3] = (i % 5) * 0.04 - 0.08
+        positions[i * 3 + 1] = 0.2
+        positions[i * 3 + 2] = ((i * 3) % 5) * 0.04 - 0.08
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    const mat = new THREE.PointsMaterial({
+        color: lin('#ffcc66'),
+        size: 0.08,
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+    })
+    const points = new THREE.Points(geo, mat)
+    points.position.set(x, y, z)
+    points.name = 'campfire-sparks'
+    points.frustumCulled = false
+    return {
+        points,
+        tick(t: number): void {
+            const pos = geo.getAttribute('position') as THREE.BufferAttribute
+            for (let i = 0; i < count; i++) {
+                const life = (t * 0.35 + i * 0.11) % 1
+                pos.setXYZ(i, Math.sin(t + i) * 0.08, 0.18 + life * 1.15, Math.cos(t * 0.8 + i) * 0.08)
+            }
+            pos.needsUpdate = true
+        },
+    }
+}
+
+function portalColor(color?: string | number): string {
+    if (typeof color === 'number' && Number.isFinite(color)) {
+        return '#' + ('000000' + (color >>> 0).toString(16)).slice(-6)
+    }
+    if (typeof color === 'string' && color.length > 0) return color.charAt(0) === '#' ? color : '#7ad0c8'
+    return '#7ad0c8'
+}
+
+function makeNameSprite(text: string): THREE.Sprite | null {
+    if (typeof document === 'undefined') return null
+    const canvas = document.createElement('canvas')
+    canvas.width = 512
+    canvas.height = 128
+    const ctx = canvas.getContext('2d')
+    if (ctx == null) return null
+    ctx.clearRect(0, 0, 512, 128)
+    ctx.fillStyle = 'rgba(28, 24, 20, 0.7)'
+    ctx.fillRect(56, 28, 400, 72)
+    ctx.fillStyle = '#fff6e4'
+    ctx.font = 'bold 40px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText((text || 'World').slice(0, 22), 256, 78)
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.encoding = THREE.sRGBEncoding
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false, fog: false }))
+    sprite.scale.set(2.1, 0.52, 1)
+    sprite.position.y = 3.15
+    sprite.name = 'portal-nameplate'
+    return sprite
+}
+
+function makePortal(portal: WorldPortalDef, heightAt: HeightAt): { group: THREE.Group, veil: THREE.Mesh, crystal: THREE.Mesh, plate: THREE.Sprite | null } {
+    const group = new THREE.Group()
+    group.name = 'world-portal'
+    const y = typeof portal.y === 'number' ? portal.y : heightAt(portal.x, portal.z)
+    const hex = portalColor(portal.color)
+    const stone = new THREE.MeshStandardMaterial({ color: lin('#8c897e'), roughness: 0.88 })
+    const left = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.4, 0.48), stone)
+    left.position.set(-1.05, 1.2, 0)
+    const right = left.clone()
+    right.position.x = 1.05
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.34, 0.56), stone)
+    cap.position.set(0, 2.5, 0)
+    const veil = new THREE.Mesh(new THREE.CircleGeometry(0.95, 18), makeVeilMaterial(hex))
+    veil.position.set(0, 1.3, 0)
+    const crystal = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.16, 0),
+        new THREE.MeshStandardMaterial({ color: lin(hex), emissive: lin(hex), emissiveIntensity: 0.7, roughness: 0.3 })
+    )
+    crystal.position.set(0, 2.85, 0)
+    crystal.userData.baseY = 2.85
+    const plate = makeNameSprite(portal.name || portal.targetWorld || 'World')
+    group.add(left, right, cap, veil, crystal)
+    if (plate != null) group.add(plate)
+    group.position.set(portal.x, y, portal.z)
+    return { group, veil, crystal, plate }
 }

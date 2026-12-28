@@ -421,7 +421,8 @@ function windLook(mat: THREE.MeshStandardMaterial): void {
                 '#ifdef USE_INSTANCING',
                 'swayPhase = instanceMatrix[3][0] * 0.55 + instanceMatrix[3][2] * 0.37;',
                 '#endif',
-                'float sway = sin(uTime * 1.35 + swayPhase) * 0.07 * max(transformed.y, 0.0);',
+                'float crown = smoothstep(1.4, 3.2, transformed.y);',
+                'float sway = sin(uTime * 1.35 + swayPhase) * (0.07 + crown * 0.05) * max(transformed.y, 0.0);',
                 'transformed.x += sway;',
                 'transformed.z += sway * 0.45;',
             ].join('\n')
@@ -636,7 +637,9 @@ export function makeGroundCover(
     const flowerCount = kind === 'meadow' || kind === 'village' ? 64 : kind === 'beach' ? 28 : kind === 'frost' ? 0 : 16
     if (flowerCount > 0) {
         const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 })
+        windLook(flowerMat)
         const flowers = new THREE.InstancedMesh(flowerGeometry(), flowerMat, flowerCount)
+        flowers.userData.windMat = flowerMat
         flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)
         const petals = flowerPetals(kind)
         let blooms = 0
@@ -1048,7 +1051,7 @@ export function spawnFoliage(
     if (edge != null) scene.add(edge)
 
     const rand = mulberry32(((spec.seed || 1) ^ 0x2f10a9) >>> 0)
-    const bushCount = 228
+    const bushCount = 108
     const bushMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, color: 0xffffff })
     const bushes = makeInstanced(bushGeometry(), bushMat, bushCount, 'foliage-bushes')
     const bushPlaced = scatterCover(bushCount, rand, heightAt, waterMarks, 36, 6.5, 0.45, (i, x, z, y) => {

@@ -203,9 +203,31 @@ const FRAG_PAINT = [
     'if (uKind < 0.5) {',
     '  float stroke = 0.5 + 0.5 * sin(owXz.x * 1.7 + owBrush * 4.0 + owXz.y * 0.35);',
     '  owPaint = mix(owPaint, mix(uLow, uHigh, stroke), 0.12);',
-    '  float path = smoothstep(0.62, 0.86, owFbm(owXz / 6.4 + 1.8));',
-    '  owPaint = mix(owPaint, uDirt, path * 0.28);',
     '}',
+    'float owHubX = -sin(0.62) * 31.0;',
+    'float owHubZ = -cos(0.62) * 31.0;',
+    'float owSpawnD = length(owXz);',
+    'float owHubD = length(owXz - vec2(owHubX, owHubZ));',
+    'vec2 owToHub = vec2(owHubX, owHubZ);',
+    'float owHubLen = max(0.001, length(owToHub));',
+    'float owAlong = clamp(dot(owXz, owToHub) / (owHubLen * owHubLen), 0.0, 1.0);',
+    'float owPathSpawn = length(owXz - owToHub * owAlong);',
+    'float owPath = 1.0 - smoothstep(1.15, 2.55, owPathSpawn);',
+    'if (uWaterCount > 0.5) {',
+    '  vec2 owPond = uWater[0].xy;',
+    '  vec2 owHubToPond = owPond - owToHub;',
+    '  float owPondLen = max(0.001, length(owHubToPond));',
+    '  float owAlongP = clamp(dot(owXz - owToHub, owHubToPond) / (owPondLen * owPondLen), 0.0, 1.0);',
+    '  float owPathPond = length(owXz - (owToHub + owHubToPond * owAlongP));',
+    '  owPath = max(owPath, 1.0 - smoothstep(1.05, 2.35, owPathPond));',
+    '}',
+    'float owPlaza = 1.0 - smoothstep(5.4, 9.2, owHubD);',
+    'float owDirt = max(owPath * 0.92, owPlaza * 0.55);',
+    'owPaint = mix(owPaint, uDirt, owDirt * 0.78);',
+    'float owCobble = step(0.52, owFine) * owPlaza;',
+    'owPaint = mix(owPaint, mix(uRock, uDirt, 0.35), owCobble * 0.42);',
+    'float owFlag = step(0.62, owBrush) * owPlaza;',
+    'owPaint = mix(owPaint, mix(uDirt, vec3(0.72, 0.64, 0.50), 0.4), owFlag * 0.28);',
     'if (uKind > 0.5 && uKind < 1.5) {',
     '  float ripple = 0.5 + 0.5 * sin(owXz.x * 1.35 + sin(owXz.y * 0.42) * 2.6);',
     '  owPaint = mix(owPaint, uHigh, ripple * 0.1);',
@@ -278,9 +300,13 @@ const FRAG_PAINT = [
     '  owPaint += vec3(0.42, 0.22, 0.12) * owRim;',
     '}',
     'float owHollow = smoothstep(0.55, -0.15, vOwWorld.y);',
-    'owPaint *= mix(vec3(1.0), vec3(0.78, 0.84, 0.90), owHollow * 0.28);',
+    'owPaint *= mix(vec3(1.0), vec3(0.78, 0.84, 0.90), owHollow * 0.34);',
     'float owCrest = smoothstep(0.35, 1.15, vOwWorld.y);',
-    'owPaint = mix(owPaint, owPaint * vec3(1.08, 1.02, 0.92), owCrest * 0.22);',
+    'owPaint = mix(owPaint, owPaint * vec3(1.10, 1.03, 0.90), owCrest * 0.28);',
+    'float owSunSlope = clamp(vOwNormal.y * 0.55 + 0.45, 0.0, 1.0);',
+    'owPaint *= mix(0.90, 1.08, owSunSlope);',
+    'float owValley = smoothstep(0.8, -0.4, vOwWorld.y);',
+    'owPaint *= mix(vec3(1.0), vec3(0.86, 0.88, 0.82), owValley * 0.22);',
     'float owWet = 0.0;',
     'if (uWaterCount > 0.5) {',
     '  float d0 = length(owXz - uWater[0].xy);',
@@ -382,7 +408,7 @@ export function applyTerrainArt(
         )
         mat.userData.owShader = shader
     }
-    mat.customProgramCacheKey = () => 'ow-terrain-paint-v7'
+    mat.customProgramCacheKey = () => 'ow-terrain-paint-v8'
     mat.needsUpdate = true
 }
 

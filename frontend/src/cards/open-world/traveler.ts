@@ -74,8 +74,9 @@ export function applyRim(mat: THREE.MeshStandardMaterial, rimHex: string): void 
             '#include <output_fragment>',
             [
                 '#include <output_fragment>',
-                'float owRim = pow(1.0 - max(dot(normalize(normal), normalize(vViewPosition)), 0.0), 2.1);',
-                'gl_FragColor.rgb += uRim * owRim * 0.46;',
+                'float owRim = pow(1.0 - max(dot(normalize(normal), normalize(vViewPosition)), 0.0), 1.85);',
+                'gl_FragColor.rgb += uRim * owRim * 0.54;',
+                'gl_FragColor.rgb += vec3(1.0, 0.86, 0.62) * owRim * 0.08;',
                 '#ifdef USE_COLOR',
                 'vec3 owKeep = vColor;',
                 '#else',
@@ -89,7 +90,7 @@ export function applyRim(mat: THREE.MeshStandardMaterial, rimHex: string): void 
             ].join('\n')
         )
     }
-    mat.customProgramCacheKey = () => 'ow-traveler-rim-v5'
+    mat.customProgramCacheKey = () => 'ow-traveler-rim-v6'
 }
 
 function playerOutfit(): Outfit {
@@ -261,7 +262,7 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         outfit.scarf = '#f2e6cf'
         outfit.trim = '#efe4cc'
     }
-    const rim = opts.role === 'player' ? '#ffe2b0' : '#e8d2b0'
+    const rim = opts.role === 'player' ? '#ffd089' : '#f0d2a0'
     const bodyMat = cloth('#ffffff', rim)
     bodyMat.vertexColors = true
     bodyMat.emissiveIntensity = opts.role === 'player' ? 0.08 : 0.03
@@ -349,7 +350,23 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
     hair.translate(0, 0.49, -0.01)
     const tuft = new THREE.SphereGeometry(0.05, 6, 5)
     tuft.translate(0.02, 0.6, 0.04)
-    const headParts = [paintGeo(skull, outfit.skin), paintGeo(hair, outfit.hair), paintGeo(tuft, outfit.hair)]
+    const eyeL = new THREE.SphereGeometry(0.028, 6, 5)
+    eyeL.translate(-0.045, 0.47, 0.128)
+    const eyeR = new THREE.SphereGeometry(0.028, 6, 5)
+    eyeR.translate(0.045, 0.47, 0.128)
+    const browL = new THREE.BoxGeometry(0.05, 0.012, 0.012)
+    browL.translate(-0.046, 0.505, 0.132)
+    const browR = new THREE.BoxGeometry(0.05, 0.012, 0.012)
+    browR.translate(0.046, 0.505, 0.132)
+    const headParts = [
+        paintGeo(skull, outfit.skin),
+        paintGeo(hair, outfit.hair),
+        paintGeo(tuft, outfit.hair),
+        paintGeo(eyeL, '#1c1814'),
+        paintGeo(eyeR, '#1c1814'),
+        paintGeo(browL, outfit.hair),
+        paintGeo(browR, outfit.hair),
+    ]
     if (outfit.hat === 'brim' || outfit.hat === 'leaf' || outfit.hat === 'cap') {
         const brim = new THREE.CylinderGeometry(0.22, 0.22, 0.025, 10)
         brim.translate(0, 0.56, 0)
@@ -493,6 +510,7 @@ export function poseTraveler(root: THREE.Object3D, anim: string, time: number, s
     rig.pelvis.rotation.set(0, 0, 0)
     rig.spine.rotation.set(0, 0, 0)
     rig.chest.rotation.z = 0
+    rig.head.rotation.z = 0
     const ability = poseAbility(rig, anim, time, swing)
     if (!ability) {
         const swingLeg = Math.sin(phase) * amp
@@ -509,7 +527,9 @@ export function poseTraveler(root: THREE.Object3D, anim: string, time: number, s
         rig.chest.rotation.y = walk ? Math.sin(phase) * 0.08 : 0
         rig.chest.rotation.x = run ? 0.12 : 0
         rig.head.rotation.x = Math.sin(time * 1.4) * 0.03
-        rig.pelvis.position.y = 0.78 + (walk ? Math.abs(Math.sin(phase)) * 0.03 : Math.sin(time * 1.6) * 0.008)
+        rig.head.rotation.y = walk ? 0 : Math.sin(time * 0.7) * 0.04
+        rig.pelvis.position.y = 0.78 + (walk ? Math.abs(Math.sin(phase)) * 0.03 : Math.sin(time * 1.55) * 0.014)
+        rig.chest.rotation.x = walk ? rig.chest.rotation.x : Math.sin(time * 1.55) * 0.018
         if (anim === 'glide' || anim === 'fall') {
             rig.armL.rotation.z = 0.85
             rig.armR.rotation.z = -0.85
@@ -526,7 +546,32 @@ export function poseTraveler(root: THREE.Object3D, anim: string, time: number, s
             rig.chest.rotation.y = 0.18
         }
     }
-    const flutter = walk || run || anim === 'spin' || anim === 'gale' ? 0.48 + speed * 0.05 : 0.16
+    if (anim === 'wave') {
+        rig.armR.rotation.x = -2.35
+        rig.armR.rotation.z = -0.35 + Math.sin(time * 8.0) * 0.45
+        rig.armL.rotation.x = -0.15
+        rig.head.rotation.z = 0.12
+        rig.head.rotation.x = -0.06
+        rig.pelvis.position.y = 0.78
+    } else if (anim === 'dance') {
+        const beat = Math.sin(time * 8.0)
+        rig.pelvis.position.y = 0.78 + Math.abs(beat) * 0.06
+        rig.armL.rotation.x = -0.4 + beat * 0.7
+        rig.armR.rotation.x = -0.4 - beat * 0.7
+        rig.armL.rotation.z = 0.35
+        rig.armR.rotation.z = -0.35
+        rig.chest.rotation.y = beat * 0.18
+        rig.head.rotation.z = beat * 0.08
+    } else if (anim === 'cheer') {
+        const hop = Math.abs(Math.sin(time * 7.0))
+        rig.pelvis.position.y = 0.78 + hop * 0.12
+        rig.armL.rotation.x = -2.7
+        rig.armR.rotation.x = -2.7
+        rig.armL.rotation.z = 0.45
+        rig.armR.rotation.z = -0.45
+        rig.head.rotation.x = -0.12
+    }
+    const flutter = walk || run || anim === 'spin' || anim === 'gale' || anim === 'dance' ? 0.48 + speed * 0.05 : 0.18
     const scarfBoost = anim === 'spin' || anim === 'gale' || anim === 'glide' ? 1.35 : 1
     for (let i = 0; i < rig.scarfSegs.length; i++) {
         rig.scarfSegs[i].rotation.x = 0.32 + Math.sin(time * 5.4 + i) * flutter * scarfBoost
