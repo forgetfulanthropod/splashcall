@@ -6,12 +6,15 @@ export type HeightAt = (x: number, z: number) => number
 
 export type WorldPortalDef = {
     id: string
-    name: string
+    name?: string
     x: number
     y?: number
     z: number
-    targetWorld: string
+    yaw?: number
+    kind?: string
+    targetWorld?: string
     color?: string | number
+    trigger?: { on: string, action: string, value?: string }
 }
 
 export type ArchitectureHandle = {

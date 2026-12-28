@@ -621,8 +621,46 @@ function failureFromUpstream(status, text, apiKey) {
     return { status: pass ? code : 502, message: message, reason: reason }
 }
 
+async function createAssetFromIdea(idea, options) {
+    const settings = options || {}
+    const { proceduralAssetDataUrl } = require('../src/cards/open-world/world-assets')
+    const { generateImage } = require('./spacexsi')
+    const apiKey = typeof settings.apiKey === 'string' ? settings.apiKey.trim() : ''
+    const trimmed = typeof idea === 'string' ? idea.trim() : ''
+    const fallback = {
+        id: 'local-asset',
+        name: 'Local asset',
+        kind: 'sprite',
+        mimeType: 'image/png',
+        source: 'ai',
+        attachTo: 'sign',
+        dataUrl: proceduralAssetDataUrl(trimmed || 'World'),
+    }
+    if (trimmed.length === 0) return { status: 400, body: { error: 'Type an idea first.' } }
+    if (!apiKey) {
+        return { status: 200, body: { asset: fallback, mock: true, notice: 'The creator is offline. Using a local asset.' } }
+    }
+    try {
+        const image = await generateImage(trimmed, apiKey, { fetchImpl: settings.fetchImpl })
+        if (typeof image === 'string' && image.indexOf('data:image/') === 0) {
+            return { status: 200, body: { asset: Object.assign({}, fallback, { dataUrl: image, mimeType: 'image/png' }), mock: false } }
+        }
+        return { status: 200, body: { asset: fallback, mock: true, notice: 'The creator could not paint that. Using a local asset.' } }
+    } catch (err) {
+        const status = err && err.status ? err.status : 502
+        if (status === 403) {
+            return { status: 200, body: { asset: fallback, mock: true, notice: 'The creator needs credits. Using a local asset.' } }
+        }
+        return { status: 200, body: { asset: fallback, mock: true, notice: 'The creator is offline. Using a local asset.' } }
+    }
+}
+
 async function createFromIdea(idea, options) {
     const settings = options || {}
+    const payload = settings.payload && typeof settings.payload === 'object' ? settings.payload : null
+    if (payload != null && (payload.format === 'asset' || payload.asset === true)) {
+        return createAssetFromIdea(idea, settings)
+    }
     const apiKey = typeof settings.apiKey === 'string' ? settings.apiKey.trim() : ''
     const limiter = settings.limiter
     const ip = settings.ip || 'unknown'
@@ -673,6 +711,7 @@ module.exports = {
     completeStructured,
     createRateLimiter,
     createFromIdea,
+    createAssetFromIdea,
     mockCreation,
     prepareGameHtml,
     sanitizeCreation,

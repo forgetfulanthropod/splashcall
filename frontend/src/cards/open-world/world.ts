@@ -33,7 +33,7 @@ import {
     WorldArtHandle,
 } from './art'
 import { applyTerrainArt, updateTerrainArt } from './terrain-art'
-import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle, WorldPortalDef } from './architecture'
+import { spawnArchitecture, spawnDressingArchitecture, ArchitectureHandle } from './architecture'
 import {
     ContactShadowField,
     createContactShadowField,
@@ -41,7 +41,6 @@ import {
     createRemoteAvatarSystem,
     LocalSpeechHandle,
     RemoteAvatarSystem,
-    RemotePlayerInput,
 } from './remote-avatars'
 import { createWdlRenderer, WdlRenderer, WdlV1 } from './wdl-render'
 import { createVfxSystem, VfxSystem } from './vfx'
@@ -263,14 +262,50 @@ export type WorldHandle = {
     upsertRemotePlayer: (player: RemotePlayerInput) => void
     removeRemotePlayer: (id: string) => void
     clearRemotePlayers: () => void
-    setLocalSpeech: (text: string | null) => void
-    triggerLocalEmote: (kind: 'wave' | 'dance' | 'cheer') => void
-    applyWdl: (wdl: WdlV1 | null) => void
     setWorldPortals: (portals: WorldPortalDef[]) => void
+    setWorldAssets: (assets: WorldAssetAttach[]) => void
+    setLocalSpeech: (text: string | null) => void
+    triggerLocalEmote: (kind: string) => void
+    applyWdl: (wdl: WdlV1 | unknown | null) => void
 }
 
-export type { RemotePlayerInput } from './remote-avatars'
-export type { WorldPortalDef } from './architecture'
+export type RemotePlayerInput = {
+    id: string
+    name?: string
+    color?: string | number
+    x: number
+    y?: number
+    z: number
+    yaw: number
+    anim?: number
+    moving?: boolean
+    emote?: string | null
+    emoteAt?: number
+    chat?: string | null
+    isHost?: boolean
+}
+
+export type WorldPortalDef = {
+    id: string
+    kind?: string
+    name?: string
+    x: number
+    y?: number
+    z: number
+    yaw?: number
+    targetWorld?: string
+    trigger?: { on: string, action: string, value?: string }
+}
+
+export type WorldAssetAttach = {
+    id: string
+    attachTo?: 'prop' | 'sign' | 'sky' | 'terrain'
+    dataUrl?: string
+    url?: string
+    mimeType?: string
+}
+
+export type { RemotePlayerState } from './remote-avatars'
 export type { WdlV1 } from './wdl-render'
 
 type CombatModeDetail = {
@@ -506,6 +541,95 @@ export function mountWorld(
     let remoteStart = 0
     let remoteHas = false
 
+    let portalDefs: WorldPortalDef[] = []
+    let portalCooldown = 0
+    let portalHandler: ((portal: WorldPortalDef) => void) | null = null
+    let assetRoot: THREE.Group | null = null
+    const textureLoader = new THREE.TextureLoader()
+
+    function upsertRemotePlayer(player: RemotePlayerInput): void {
+        ensureRemotes().upsert(player)
+    }
+
+    function removeRemotePlayer(id: string): void {
+        if (remotes != null) remotes.remove(id)
+    }
+
+    function clearRemotePlayers(): void {
+        if (remotes != null) remotes.clear()
+    }
+
+    function setWorldPortals(portals: WorldPortalDef[]): void {
+        portalDefs = Array.isArray(portals) ? portals.slice() : []
+        const glowing: WorldPortalDef[] = []
+        for (let i = 0; i < portalDefs.length; i++) {
+            const portal = portalDefs[i]
+            if (portal == null) continue
+            if (portal.kind === 'spawn-pad') {
+                architecture.placeSpawnPad(portal.x, portal.z)
+                continue
+            }
+            glowing.push(portal)
+        }
+        architecture.setPortals(glowing)
+    }
+
+    function tickPortals(dt: number): void {
+        if (portalCooldown > 0) portalCooldown -= dt
+        if (portalDefs.length === 0 || portalCooldown > 0) return
+        for (let i = 0; i < portalDefs.length; i++) {
+            const portal = portalDefs[i]
+            if (Math.hypot(pos.x - portal.x, pos.z - portal.z) > 1.7) continue
+            portalCooldown = 1.6
+            if (portalHandler != null) portalHandler(portal)
+            else if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('ow-portal-enter', { detail: portal }))
+            }
+            break
+        }
+    }
+
+    function applyTextureTo(mesh: THREE.Mesh, dataUrl: string): void {
+        textureLoader.load(dataUrl, texture => {
+            const mat = mesh.material as THREE.MeshStandardMaterial
+            if (mat != null && 'map' in mat) {
+                mat.map = texture
+                mat.needsUpdate = true
+            }
+        })
+    }
+
+    function setWorldAssets(assets: WorldAssetAttach[]): void {
+        const list = Array.isArray(assets) ? assets : []
+        if (assetRoot == null) {
+            assetRoot = new THREE.Group()
+            assetRoot.name = 'ow-world-assets'
+            scene.add(assetRoot)
+        }
+        while (assetRoot.children.length > 0) assetRoot.remove(assetRoot.children[0])
+        for (let i = 0; i < list.length; i++) {
+            const asset = list[i]
+            const src = asset.dataUrl || asset.url || ''
+            if (!src) continue
+            if (asset.attachTo === 'sky') {
+                textureLoader.load(src, texture => { scene.background = texture })
+                continue
+            }
+            if (asset.attachTo === 'terrain') {
+                const groundMesh = scene.getObjectByName('ground')
+                if (groundMesh instanceof THREE.Mesh) applyTextureTo(groundMesh, src)
+                continue
+            }
+            const board = new THREE.Mesh(
+                new THREE.PlaneGeometry(asset.attachTo === 'sign' ? 1.2 : 0.9, asset.attachTo === 'sign' ? 0.8 : 0.9),
+                new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide })
+            )
+            board.position.set(asset.attachTo === 'sign' ? -3 : 2.4, heightAt(asset.attachTo === 'sign' ? -3 : 2.4, 2) + 1.1, 2)
+            applyTextureTo(board, src)
+            assetRoot.add(board)
+        }
+    }
+
     const desiredCam = new THREE.Vector3()
     const camLook = new THREE.Vector3()
     const talkCam = new THREE.Vector3()
@@ -676,6 +800,16 @@ export function mountWorld(
             },
         })
         return wdlRender
+    }
+    function applyWorldWdl(wdl: WdlV1 | unknown | null): void {
+        if (assetRoot != null) {
+            while (assetRoot.children.length > 0) assetRoot.remove(assetRoot.children[0])
+        }
+        if (wdl == null) {
+            ensureWdl().apply(null)
+            return
+        }
+        ensureWdl().apply(wdl as WdlV1)
     }
     for (let i = 0; i < architecture.waters.length; i++) art.waters.push(architecture.waters[i])
     seatPondWaters(architecture, landmarkList, spec.hills)
@@ -861,6 +995,12 @@ export function mountWorld(
                 })
             }
             host.__openWorld.triggerAbilityFx = function (abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') { spawnAbilityFx(abilityId) }
+            host.__openWorld.upsertRemotePlayer = upsertRemotePlayer
+            host.__openWorld.removeRemotePlayer = removeRemotePlayer
+            host.__openWorld.clearRemotePlayers = clearRemotePlayers
+            host.__openWorld.setWorldPortals = setWorldPortals
+            host.__openWorld.setWorldAssets = setWorldAssets
+            host.__openWorld.onPortalEnter = function (handler: (portal: WorldPortalDef) => void) { portalHandler = handler }
             host.__openWorld.interactWildFoe = function (id: string, opts?: { damage?: number, stagger?: number, knockback?: number }) {
                 const result = interactFoe(wildFoes, id, opts, { x: pos.x, z: pos.z })
                 for (let i = 0; i < result.foes.length; i++) wildFoes[i] = result.foes[i]
@@ -875,12 +1015,14 @@ export function mountWorld(
             host.__openWorld.clearRemotePlayers = function () { if (remotes != null) remotes.clear() }
             host.__openWorld.remotePlayers = function () { return remotes == null ? [] : remotes.list() }
             host.__openWorld.setLocalSpeech = function (text: string | null) { ensureSpeech().set(text) }
-            host.__openWorld.triggerLocalEmote = function (kind: 'wave' | 'dance' | 'cheer') {
-                localEmote = kind
-                localEmoteUntil = clock.elapsedTime + 2.6
+            host.__openWorld.triggerLocalEmote = function (kind: string) {
+                if (kind === 'wave' || kind === 'dance' || kind === 'cheer') {
+                    localEmote = kind
+                    localEmoteUntil = clock.elapsedTime + 2.6
+                }
             }
-            host.__openWorld.applyWdl = function (wdl: WdlV1 | null) { ensureWdl().apply(wdl) }
-            host.__openWorld.setWorldPortals = function (portals: WorldPortalDef[]) { architecture.setPortals(portals) }
+            host.__openWorld.applyWdl = function (wdl: WdlV1 | unknown | null) { applyWorldWdl(wdl) }
+            host.__openWorld.setWorldPortals = setWorldPortals
         }
         step(dt)
         if (vfx != null) vfx.tick(dt)
@@ -889,6 +1031,7 @@ export function mountWorld(
         if (sampling != null) {
             localRoot.visible = false
             remoteRoot.visible = false
+            if (remotes != null) remotes.root.visible = false
             const extras: THREE.Object3D[] = [art.sun, art.moon]
             if (art.particles != null) extras.push(art.particles.points)
             for (let i = 0; i < art.groundLife.length; i++) extras.push(art.groundLife[i])
@@ -910,6 +1053,7 @@ export function mountWorld(
             sampleRequest = null
             localRoot.visible = true
             if (remoteHas) remoteRoot.visible = true
+            if (remotes != null) remotes.root.visible = true
             for (let i = 0; i < hidden.length; i++) hidden[i].visible = true
             sampling.resolve(readCanvas(renderer, canvas, sampling.x, sampling.y))
         }
@@ -1103,6 +1247,7 @@ export function mountWorld(
         art.tick({ time: clock.elapsedTime, reduceMotion, sunDir, camera })
         if (mobileGpu) art.moon.visible = false
         updateRemote(dt)
+        tickPortals(dt)
     }
 
     function tryMove(dx: number, dz: number): void {
@@ -4167,26 +4312,31 @@ export function mountWorld(
             if (remoteRoot.children.length > 0) remoteRoot.visible = true
         },
         upsertRemotePlayer(player: RemotePlayerInput): void {
-            ensureRemotes().upsert(player)
+            upsertRemotePlayer(player)
         },
         removeRemotePlayer(id: string): void {
-            if (remotes != null) remotes.remove(id)
+            removeRemotePlayer(id)
         },
         clearRemotePlayers(): void {
-            if (remotes != null) remotes.clear()
+            clearRemotePlayers()
+        },
+        setWorldPortals(portals: WorldPortalDef[]): void {
+            setWorldPortals(portals)
+        },
+        setWorldAssets(assets: WorldAssetAttach[]): void {
+            setWorldAssets(assets)
         },
         setLocalSpeech(text: string | null): void {
             ensureSpeech().set(text)
         },
-        triggerLocalEmote(kind: 'wave' | 'dance' | 'cheer'): void {
-            localEmote = kind
-            localEmoteUntil = clock.elapsedTime + 2.6
+        triggerLocalEmote(kind: string): void {
+            if (kind === 'wave' || kind === 'dance' || kind === 'cheer') {
+                localEmote = kind
+                localEmoteUntil = clock.elapsedTime + 2.6
+            }
         },
-        applyWdl(wdl: WdlV1 | null): void {
-            ensureWdl().apply(wdl)
-        },
-        setWorldPortals(portals: WorldPortalDef[]): void {
-            architecture.setPortals(portals)
+        applyWdl(wdl: WdlV1 | unknown | null): void {
+            applyWorldWdl(wdl)
         },
     }
 }
