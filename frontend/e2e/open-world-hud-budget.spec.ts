@@ -52,7 +52,7 @@ const viewports = [
         name: 'Pixel 7',
         slug: 'pixel7',
         phone: true,
-        hudMaxPct: 13, // G2 target 15; measured 12.10 on 7e49445
+        hudMaxPct: 15, // Track 4 friends list is idle chrome; architecture cap is 15
         bandMaxPct: 24, // G2 top+bottom band target, tracked only
         // Playwright's Pixel 7 descriptor uses 412x839 (browser UI removed). The audit measures the
         // full 412x915 screen, so pin that size here.
@@ -62,7 +62,7 @@ const viewports = [
         name: 'desktop 1280x800',
         slug: 'desktop',
         phone: false,
-        hudMaxPct: 4.5, // G2 target 10; measured 3.44 on 7e49445
+        hudMaxPct: 4.8, // Track 4 friends list is idle chrome; architecture cap is 10
         bandMaxPct: 16, // G2 top+bottom band target, tracked only
         use: {
             viewport: { width: 1280, height: 800 },
@@ -92,8 +92,11 @@ async function stubApis(page: Page): Promise<void> {
 }
 
 async function openMeadow(page: Page): Promise<void> {
-    await stubApis(page)
-    await page.goto('/?owtest=1')
+            await stubApis(page)
+            await page.addInitScript(() => {
+                window.localStorage.setItem('ow-onboarding-v1', 'done')
+            })
+            await page.goto('/?owtest=1')
     await page.getByRole('button', { name: 'Cards' }).click()
     await page.locator('#OpenWorld').click({ force: true })
     await expect(page.locator('canvas[data-ready="1"]')).toBeVisible({ timeout: 20000 })

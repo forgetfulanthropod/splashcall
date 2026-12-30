@@ -31,6 +31,9 @@ async function blockCreators(page: Page): Promise<void> {
 
 async function openWorld(page: Page): Promise<void> {
     await blockCreators(page)
+    await page.addInitScript(() => {
+        window.localStorage.setItem('ow-onboarding-v1', 'done')
+    })
     await page.goto('/?owtest=1')
     await page.getByRole('button', { name: 'Cards' }).click()
     await page.locator('#OpenWorld').click({ force: true })
