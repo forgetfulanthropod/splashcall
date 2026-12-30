@@ -2196,7 +2196,7 @@ export default function OpenWorld(): JSX.Element {
                         title="World"
                         onPointerDown={stopHud}
                         onClick={() => setWorldOpen(open => !open)}
-                    >☰</IconBtn>}
+                    >☰</IconBtn>
                 </CornerPill>
                 <CornerPill data-game-ui>
                     <WalletChip data-wallet>
