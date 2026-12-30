@@ -47,6 +47,8 @@ import { createVfxSystem, VfxSystem } from './vfx'
 import { FoliageHandle, spawnFoliage } from './foliage'
 import { spawnWildlife, styleGemMesh, WildlifeHandle } from './wildlife'
 import { disposeDust, ensureDust, findTraveler, makeTraveler, poseTraveler, puffDust, tickDust } from './traveler'
+import { loadLook, lookFromPresence, lookEquals, normalizeAvatarLook } from './avatar-look'
+import { clampBubbleRect, ellipsizeName, wrapSpeechText } from './speech-clamp'
 import { battleFocusPose, betweenCamera, fadeOpacity, FADE_RAY_RADIUS, pullCamera, segmentHitsSphere, shouldFadeKind, SPAWN_CAM_YAW, SPAWN_PITCH } from './camera'
 import {
     COVER_CULL_M,
@@ -200,7 +202,7 @@ export type WorldHandle = {
     frameGem: (id?: string) => boolean
     frameReport: () => FrameReport
     livingGems: () => { id: string, item: string, alive: boolean, visible: boolean }[]
-    pickups: () => { id: string, item: string, alive: boolean, visible: boolean }[]
+    pickups: () => { id: string, item: string, alive: boolean, visible: boolean, x: number, z: number }[]
     gems: () => { total: number, spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] }
     landmarks: () => { id: string, kind: string, x: number, z: number }[]
     biome: () => {
@@ -267,6 +269,13 @@ export type WorldHandle = {
     setLocalSpeech: (text: string | null) => void
     triggerLocalEmote: (kind: string) => void
     applyWdl: (wdl: WdlV1 | unknown | null) => void
+    applyAvatarLook: (look: unknown) => void
+    speechBubbles: () => { id: string, text: string, left: number, top: number, width: number, height: number }[]
+    nameplateRects: () => { id: string, name: string, left: number, top: number, width: number, height: number }[]
+    remoteSceneIds: () => string[]
+    remotePlayers: () => { id: string, name: string, x: number, y: number, z: number, emote: string | null }[]
+    worldGate: () => { x: number, z: number }
+    placeAt: (x: number, z: number) => void
 }
 
 export type RemotePlayerInput = {
@@ -283,6 +292,12 @@ export type RemotePlayerInput = {
     emoteAt?: number
     chat?: string | null
     isHost?: boolean
+    look?: { color?: string, accent?: string, parts?: { hat?: string, face?: string, tunic?: string } } | null
+    avatar?: { color?: string, accent?: string, parts?: { hat?: string, face?: string, tunic?: string } } | null
+    body?: string
+    hat?: string
+    tunic?: string
+    face?: string
 }
 
 export type WorldPortalDef = {
@@ -464,6 +479,7 @@ export function mountWorld(
     weaponPivot.visible = false
     let weaponEquipped = false
     let playerRoot: THREE.Object3D | null = null
+    let localLook = loadLook()
     const wornGear: { [slot: string]: THREE.Object3D | null } = { head: null, body: null, weapon: null, offhand: null, accessory: null }
     const reduceMotion = prefersReducedMotion()
     let dayClock = 0
@@ -549,18 +565,30 @@ export function mountWorld(
 
     function upsertRemotePlayer(player: RemotePlayerInput): void {
         ensureRemotes().upsert(player)
+        syncNameplateOverlay()
     }
 
     function removeRemotePlayer(id: string): void {
+        if (typeof id !== 'string' || id.length === 0) return
         if (remotes != null) remotes.remove(id)
+        syncSpeechOverlay()
+        syncNameplateOverlay()
     }
 
     function clearRemotePlayers(): void {
         if (remotes != null) remotes.clear()
+        syncSpeechOverlay()
+        syncNameplateOverlay()
     }
 
     function setWorldPortals(portals: WorldPortalDef[]): void {
         portalDefs = Array.isArray(portals) ? portals.slice() : []
+        const gate = architecture.gateSpot()
+        let hasGate = false
+        for (let i = 0; i < portalDefs.length; i++) {
+            if (portalDefs[i] != null && (portalDefs[i].id === 'world-gate' || Math.hypot(portalDefs[i].x - gate.x, portalDefs[i].z - gate.z) < 1.2)) hasGate = true
+        }
+        if (!hasGate) portalDefs.push({ id: 'world-gate', kind: 'portal', name: 'World Gate', x: gate.x, z: gate.z, targetWorld: 'world-gate' })
         const glowing: WorldPortalDef[] = []
         for (let i = 0; i < portalDefs.length; i++) {
             const portal = portalDefs[i]
@@ -582,7 +610,7 @@ export function mountWorld(
             if (Math.hypot(pos.x - portal.x, pos.z - portal.z) > 1.7) continue
             portalCooldown = 1.6
             if (portalHandler != null) portalHandler(portal)
-            else if (typeof window !== 'undefined') {
+            if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('ow-portal-enter', { detail: portal }))
             }
             break
@@ -736,6 +764,8 @@ export function mountWorld(
     }
     spawnPass5aWorld(scene, spec, heightAt, colliders, wildFoes, foeRoots)
     const architecture: ArchitectureHandle = spawnArchitecture(scene, spec, waterMarks, heightAt, biomeKind(spec))
+    const gateHome = architecture.gateSpot()
+    portalDefs = [{ id: 'world-gate', kind: 'portal', name: 'World Gate', x: gateHome.x, z: gateHome.z, targetWorld: 'world-gate' }]
     let remotes: RemoteAvatarSystem | null = null
     let localSpeech: LocalSpeechHandle | null = null
     let localEmote: 'wave' | 'dance' | 'cheer' | null = null
@@ -750,6 +780,142 @@ export function mountWorld(
     function ensureSpeech(): LocalSpeechHandle {
         if (localSpeech == null) localSpeech = createLocalSpeech(scene)
         return localSpeech
+    }
+    let speechLayer: HTMLDivElement | null = null
+    function applyLocalLook(raw: unknown): void {
+        localLook = normalizeAvatarLook(raw)
+        if (weaponPivot.parent != null) weaponPivot.parent.remove(weaponPivot)
+        if (playerRoot != null && playerRoot.parent != null) playerRoot.parent.remove(playerRoot)
+        const next = makeTraveler({
+            role: 'player',
+            biome: biomeKind(spec),
+            tint: spec.player.tint,
+            accessory: spec.player.accessory,
+            look: localLook,
+        })
+        localRoot.add(next.root)
+        playerRoot = next.root
+        localMixer = next.mixer
+        localClips = next.clips
+        localClips.idle.play()
+        const worn = makeAccessory(spec.player.accessory, spec.player.tint)
+        if (worn != null) {
+            const bone = findBone(next.root, accessoryBone(spec.player.accessory))
+            ;(bone == null ? next.root : bone).add(worn)
+        }
+        const hand = findBone(next.root, 'hand_r')
+        weaponPivot.visible = weaponEquipped
+        ;(hand == null ? localRoot : hand).add(weaponPivot)
+    }
+    function projectSpeech(x: number, y: number, z: number): { x: number, y: number } {
+        const point = new THREE.Vector3(x, y, z)
+        camera.updateMatrixWorld()
+        const ndc = point.project(camera)
+        const rect = canvas.getBoundingClientRect()
+        return {
+            x: (ndc.x * 0.5 + 0.5) * rect.width,
+            y: (-ndc.y * 0.5 + 0.5) * rect.height,
+        }
+    }
+    function listSpeechBubbles(): { id: string, text: string, left: number, top: number, width: number, height: number }[] {
+        const rect = canvas.getBoundingClientRect()
+        const viewW = Math.max(1, rect.width || canvas.clientWidth || 412)
+        const viewH = Math.max(1, rect.height || canvas.clientHeight || 915)
+        const out: { id: string, text: string, left: number, top: number, width: number, height: number }[] = []
+        const push = (id: string, text: string, x: number, y: number, z: number): void => {
+            const lines = wrapSpeechText(text, 22)
+            if (lines.length === 0) return
+            let longest = 8
+            for (let i = 0; i < lines.length; i++) longest = Math.max(longest, lines[i].length)
+            const width = Math.min(viewW - 20, Math.max(112, longest * 8.2 + 28))
+            const height = 16 + lines.length * 20
+            const spot = projectSpeech(x, y + 2.55, z)
+            const box = clampBubbleRect({ x: spot.x, y: spot.y, width, height, viewW, viewH, margin: 10 })
+            out.push({ id, text: lines.join('\n'), left: box.left, top: box.top, width: box.width, height: box.height })
+        }
+        if (remotes != null) {
+            const bubbles = remotes.bubbles()
+            for (let i = 0; i < bubbles.length; i++) push(bubbles[i].id, bubbles[i].text, bubbles[i].x, bubbles[i].y, bubbles[i].z)
+        }
+        if (localSpeech != null) {
+            const spoken = localSpeech.current()
+            if (spoken != null) push('local', spoken, pos.x, pos.y, pos.z)
+        }
+        return out
+    }
+    function syncSpeechOverlay(): void {
+        const parent = canvas.parentElement
+        if (parent == null) return
+        if (speechLayer == null || speechLayer.parentElement !== parent) {
+            speechLayer = document.createElement('div')
+            speechLayer.setAttribute('data-speech-layer', '1')
+            speechLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4'
+            parent.appendChild(speechLayer)
+        }
+        const items = listSpeechBubbles()
+        while (speechLayer.children.length > items.length) speechLayer.removeChild(speechLayer.lastChild as Node)
+        for (let i = 0; i < items.length; i++) {
+            let node = speechLayer.children[i] as HTMLDivElement | undefined
+            if (node == null) {
+                node = document.createElement('div')
+                node.setAttribute('data-speech-bubble', items[i].id)
+                node.style.cssText = 'position:absolute;box-sizing:border-box;padding:6px 10px;border-radius:14px;background:#fff6e4;border:2px solid #d7c4a2;color:#2a241c;font:700 13px/1.25 sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center;'
+                speechLayer.appendChild(node)
+            }
+            node.setAttribute('data-speech-bubble', items[i].id)
+            node.textContent = items[i].text
+            node.style.left = items[i].left + 'px'
+            node.style.top = items[i].top + 'px'
+            node.style.width = items[i].width + 'px'
+            node.style.minHeight = items[i].height + 'px'
+        }
+    }
+    let nameplateLayer: HTMLDivElement | null = null
+    function listNameplateRects(): { id: string, name: string, left: number, top: number, width: number, height: number, color: string }[] {
+        const rect = canvas.getBoundingClientRect()
+        const viewW = Math.max(1, rect.width || canvas.clientWidth || 412)
+        const viewH = Math.max(1, rect.height || canvas.clientHeight || 915)
+        const out: { id: string, name: string, left: number, top: number, width: number, height: number, color: string }[] = []
+        if (remotes == null) return out
+        const plates = remotes.plates()
+        for (let i = 0; i < plates.length; i++) {
+            const plate = plates[i]
+            const label = ellipsizeName(plate.name, viewW < 500 ? 14 : 18)
+            const width = Math.min(viewW - 20, Math.max(72, label.length * 8 + 28))
+            const height = 28
+            const spot = projectSpeech(plate.x, plate.y + 2.15, plate.z)
+            const box = clampBubbleRect({ x: spot.x, y: spot.y, width, height, viewW, viewH, margin: 10 })
+            out.push({ id: plate.id, name: label, left: box.left, top: box.top, width: box.width, height: box.height, color: plate.color })
+        }
+        return out
+    }
+    function syncNameplateOverlay(): void {
+        const parent = canvas.parentElement
+        if (parent == null) return
+        if (nameplateLayer == null || nameplateLayer.parentElement !== parent) {
+            nameplateLayer = document.createElement('div')
+            nameplateLayer.setAttribute('data-nameplate-layer', '1')
+            nameplateLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4'
+            parent.appendChild(nameplateLayer)
+        }
+        const items = listNameplateRects()
+        while (nameplateLayer.children.length > items.length) nameplateLayer.removeChild(nameplateLayer.lastChild as Node)
+        for (let i = 0; i < items.length; i++) {
+            let node = nameplateLayer.children[i] as HTMLDivElement | undefined
+            if (node == null) {
+                node = document.createElement('div')
+                node.style.cssText = 'position:absolute;box-sizing:border-box;padding:4px 10px;border-radius:999px;background:rgba(28,24,20,0.72);border:2px solid rgba(255,236,196,0.9);color:#fff8ea;font:700 12px/1.2 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;'
+                nameplateLayer.appendChild(node)
+            }
+            node.setAttribute('data-remote-nameplate', items[i].id)
+            node.setAttribute('data-remote-avatar', items[i].id)
+            node.setAttribute('data-avatar-color', items[i].color)
+            node.textContent = items[i].name
+            node.style.left = items[i].left + 'px'
+            node.style.top = items[i].top + 'px'
+            node.style.width = items[i].width + 'px'
+            node.style.height = items[i].height + 'px'
+        }
     }
     function ensureWdl(): WdlRenderer {
         if (wdlRender != null) return wdlRender
@@ -896,7 +1062,7 @@ export function mountWorld(
         field.commit()
     }
 
-    const built = makeTraveler({ role: 'player', biome: biomeKind(spec), tint: spec.player.tint, accessory: spec.player.accessory })
+    const built = makeTraveler({ role: 'player', biome: biomeKind(spec), tint: spec.player.tint, accessory: spec.player.accessory, look: localLook })
     localRoot.add(built.root)
     playerRoot = built.root
     localMixer = built.mixer
@@ -910,11 +1076,7 @@ export function mountWorld(
     const hand = findBone(built.root, 'hand_r')
     weaponPivot.visible = weaponEquipped
     ;(hand == null ? localRoot : hand).add(weaponPivot)
-    const remote = makeTraveler({ role: 'remote', biome: biomeKind(spec) })
-    remoteRoot.add(remote.root)
-    remoteMixer = remote.mixer
-    remoteClips = remote.clips
-    remoteClips.idle.play()
+    // The solo remote traveler is built on the first remote pose, not on the critical load path.
     if (remoteHas) remoteRoot.visible = true
     finishLoad()
 
@@ -995,9 +1157,9 @@ export function mountWorld(
                 })
             }
             host.__openWorld.triggerAbilityFx = function (abilityId: 'gale' | 'spin' | 'aegis' | 'pulse') { spawnAbilityFx(abilityId) }
-            host.__openWorld.upsertRemotePlayer = upsertRemotePlayer
-            host.__openWorld.removeRemotePlayer = removeRemotePlayer
-            host.__openWorld.clearRemotePlayers = clearRemotePlayers
+            if (typeof host.__openWorld.upsertRemotePlayer !== 'function') host.__openWorld.upsertRemotePlayer = upsertRemotePlayer
+            if (typeof host.__openWorld.removeRemotePlayer !== 'function') host.__openWorld.removeRemotePlayer = removeRemotePlayer
+            if (typeof host.__openWorld.clearRemotePlayers !== 'function') host.__openWorld.clearRemotePlayers = clearRemotePlayers
             host.__openWorld.setWorldPortals = setWorldPortals
             host.__openWorld.setWorldAssets = setWorldAssets
             host.__openWorld.onPortalEnter = function (handler: (portal: WorldPortalDef) => void) { portalHandler = handler }
@@ -1010,10 +1172,18 @@ export function mountWorld(
                 }
                 return { hits: result.hit == null ? [] : [result.hit] }
             }
-            host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) { ensureRemotes().upsert(player) }
-            host.__openWorld.removeRemotePlayer = function (id: string) { if (remotes != null) remotes.remove(id) }
-            host.__openWorld.clearRemotePlayers = function () { if (remotes != null) remotes.clear() }
-            host.__openWorld.remotePlayers = function () { return remotes == null ? [] : remotes.list() }
+            if (typeof host.__openWorld.upsertRemotePlayer !== 'function') {
+                host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) { ensureRemotes().upsert(player) }
+            }
+            if (typeof host.__openWorld.removeRemotePlayer !== 'function') {
+                host.__openWorld.removeRemotePlayer = function (id: string) { removeRemotePlayer(id) }
+            }
+            if (typeof host.__openWorld.clearRemotePlayers !== 'function') {
+                host.__openWorld.clearRemotePlayers = function () { clearRemotePlayers() }
+            }
+            if (typeof host.__openWorld.remotePlayers !== 'function') {
+                host.__openWorld.remotePlayers = function () { return remotes == null ? [] : remotes.list() }
+            }
             host.__openWorld.setLocalSpeech = function (text: string | null) { ensureSpeech().set(text) }
             host.__openWorld.triggerLocalEmote = function (kind: string) {
                 if (kind === 'wave' || kind === 'dance' || kind === 'cheer') {
@@ -1023,6 +1193,18 @@ export function mountWorld(
             }
             host.__openWorld.applyWdl = function (wdl: WdlV1 | unknown | null) { applyWorldWdl(wdl) }
             host.__openWorld.setWorldPortals = setWorldPortals
+            host.__openWorld.applyAvatarLook = function (look: unknown) { applyLocalLook(look) }
+            host.__openWorld.speechBubbles = function () { return listSpeechBubbles() }
+            host.__openWorld.nameplateRects = function () { return listNameplateRects() }
+            host.__openWorld.remoteSceneIds = function () { return remotes == null ? [] : remotes.sceneIds() }
+            host.__openWorld.worldGate = function () { return architecture.gateSpot() }
+            host.__openWorld.placeAt = function (x: number, z: number) {
+                if (!Number.isFinite(x) || !Number.isFinite(z)) return
+                pos.x = x
+                pos.z = z
+                pos.y = heightAt(x, z)
+            }
+            host.__openWorld.avatarLook = function () { return localLook }
         }
         step(dt)
         if (vfx != null) vfx.tick(dt)
@@ -1215,6 +1397,8 @@ export function mountWorld(
         wildlife.tick(clock.elapsedTime, reduceMotion)
         if (remotes != null) remotes.tick(dt, clock.elapsedTime, reduceMotion)
         if (localSpeech != null) localSpeech.tick(clock.elapsedTime, pos.x, pos.y, pos.z, reduceMotion)
+        syncSpeechOverlay()
+        syncNameplateOverlay()
         if (wdlRender != null) wdlRender.tick(clock.elapsedTime, reduceMotion)
         updateContactShadows()
         tickDust(dt)
@@ -2500,14 +2684,16 @@ export function mountWorld(
         return '#3ddc6a'
     }
 
-    function listPickups(): { id: string, item: string, alive: boolean, visible: boolean }[] {
-        const out: { id: string, item: string, alive: boolean, visible: boolean }[] = []
+    function listPickups(): { id: string, item: string, alive: boolean, visible: boolean, x: number, z: number }[] {
+        const out: { id: string, item: string, alive: boolean, visible: boolean, x: number, z: number }[] = []
         for (let i = 0; i < pickups.length; i++) {
             out.push({
                 id: 'p' + i,
                 item: pickups[i].item,
                 alive: pickups[i].alive,
                 visible: pickups[i].alive,
+                x: pickups[i].x,
+                z: pickups[i].z,
             })
         }
         return out
@@ -2695,7 +2881,7 @@ export function mountWorld(
             })
         )
         mesh.castShadow = false
-        mesh.position.set(x, heightAt(x, z) + 0.42, z)
+        mesh.position.set(x, heightAt(x, z) + (itemId === 'meadow-blade' ? 0.58 : 0.42), z)
         mesh.visible = false
         pickups.push({ item: itemId, x, z, phase: pickups.length * 0.7, alive: true, mesh })
         writePickupDraw(pickups.length - 1)
@@ -2706,7 +2892,8 @@ export function mountWorld(
             const pickup = pickups[i]
             if (!pickup.alive) continue
             const bob = reduceMotion ? 0 : Math.sin(clock.elapsedTime * 3 + pickup.phase) * 0.08
-            const y = heightAt(pickup.x, pickup.z) + 0.42 + bob
+            const lift = pickup.item === 'meadow-blade' ? 0.58 : 0.42
+            const y = heightAt(pickup.x, pickup.z) + lift + bob
             pickup.mesh.position.set(pickup.x, y, pickup.z)
             if (!reduceMotion) pickup.mesh.rotation.y += dt * 1.4
             writePickupDraw(i)
@@ -3714,7 +3901,7 @@ export function mountWorld(
             snapCam = true
             return true
         },
-        pickups(): { id: string, item: string, alive: boolean, visible: boolean }[] {
+        pickups(): { id: string, item: string, alive: boolean, visible: boolean, x: number, z: number }[] {
             return listPickups()
         },
         livingGems(): { id: string, item: string, alive: boolean, visible: boolean }[] {
@@ -4288,15 +4475,17 @@ export function mountWorld(
             }
             if (mark == null && landmarks.length > 0) mark = landmarks[0]
             if (mark == null) return false
-            const ang = Math.atan2(mark.x, mark.z)
-            pos.x = mark.x - Math.sin(ang) * 5.6
-            pos.z = mark.z - Math.cos(ang) * 5.6
+            const pondShot = mark.kind === 'pond' || mark.kind === 'dock'
+            const ang = Math.atan2(mark.x, mark.z) + (pondShot ? 0.92 : 0)
+            const dist = pondShot ? 9.4 : 5.6
+            pos.x = mark.x - Math.sin(ang) * dist
+            pos.z = mark.z - Math.cos(ang) * dist
             pos.y = heightAt(pos.x, pos.z)
             localRoot.position.set(pos.x, pos.y, pos.z)
             facing = Math.atan2(mark.x - pos.x, mark.z - pos.z)
             localRoot.rotation.y = facing
             camYaw = facing + Math.PI
-            camPitch = 0.52
+            camPitch = pondShot ? 0.30 : 0.52
             snapCam = true
             // Project and sample can run before the next animation frame.
             // Snap now so those reads see the landmark camera, not the walk camera.
@@ -4309,7 +4498,18 @@ export function mountWorld(
             remoteTo = pose
             remoteStart = performance.now()
             remoteHas = true
-            if (remoteRoot.children.length > 0) remoteRoot.visible = true
+            remoteRoot.visible = true
+            const incoming = lookFromPresence(pose)
+            const current = remoteRoot.children[0]
+            const prev = current != null ? current.userData.look : null
+            if (current == null || (incoming != null && (prev == null || !lookEquals(prev, incoming)))) {
+                while (remoteRoot.children.length > 0) remoteRoot.remove(remoteRoot.children[0])
+                const rebuilt = makeTraveler({ role: 'remote', biome: biomeKind(spec), look: incoming })
+                remoteRoot.add(rebuilt.root)
+                remoteMixer = rebuilt.mixer
+                remoteClips = rebuilt.clips
+                remoteClips.idle.play()
+            }
         },
         upsertRemotePlayer(player: RemotePlayerInput): void {
             upsertRemotePlayer(player)
@@ -4337,6 +4537,31 @@ export function mountWorld(
         },
         applyWdl(wdl: WdlV1 | unknown | null): void {
             applyWorldWdl(wdl)
+        },
+        applyAvatarLook(look: unknown): void {
+            applyLocalLook(look)
+        },
+        speechBubbles(): { id: string, text: string, left: number, top: number, width: number, height: number }[] {
+            return listSpeechBubbles()
+        },
+        nameplateRects(): { id: string, name: string, left: number, top: number, width: number, height: number }[] {
+            return listNameplateRects()
+        },
+        remoteSceneIds(): string[] {
+            return remotes == null ? [] : remotes.sceneIds()
+        },
+        remotePlayers(): { id: string, name: string, x: number, y: number, z: number, emote: string | null }[] {
+            return remotes == null ? [] : remotes.list()
+        },
+        worldGate(): { x: number, z: number } {
+            const gate = architecture.gateSpot()
+            return { x: gate.x, z: gate.z }
+        },
+        placeAt(x: number, z: number): void {
+            if (!Number.isFinite(x) || !Number.isFinite(z)) return
+            pos.x = x
+            pos.z = z
+            pos.y = heightAt(x, z)
         },
     }
 }

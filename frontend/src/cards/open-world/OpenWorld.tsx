@@ -69,6 +69,7 @@ import BattleOverlay from './BattleOverlay'
 import ChestStoryOverlay from './ChestStoryOverlay'
 import WorldChat from './WorldChat'
 import WorldsHubModal from './WorldsHubModal'
+import { loadLook, normalizeAvatarLook, saveLook, AvatarLook } from './avatar-look'
 import { parseChatInput, WorldChatEntry } from './world-host'
 import { normalizeWdl, portalsOf, proceduralWdl, WdlV1 } from './wdl'
 import {
@@ -130,7 +131,8 @@ import {
 } from './layout'
 import { imageToTexturePixels, WorldArt } from './paint'
 import { worldSeed } from './rng'
-import { assetStoreBytes, formatBytes, listWorldSaves, loadWorldSave, rememberWorld, removeWorldSave, writeWorldSave } from './saves'
+import { assetStoreBytes, formatBytes, listWorldSaves, loadWorldSave, rememberWorld, removeWorldSave, stashPendingSave, writeWorldSave } from './saves'
+import AvatarCustomizer from './AvatarCustomizer'
 import { Placement, practiceWorlds, WorldSpec } from './spec'
 import { CombatKit, mountWorld, PlayerState, Pose, WorldEvent, WorldHandle, WorldInput, WorldStatus } from './world'
 import { decorateWorld, generateWorld } from './worldgen'
@@ -187,6 +189,10 @@ export default function OpenWorld(): JSX.Element {
     const [interactTicks, setInteractTicks] = useState(0)
     const [biomesOpen, setBiomesOpen] = useState(false)
     const [worldOpen, setWorldOpen] = useState(false)
+    const [portalNote, setPortalNote] = useState('')
+    const [avatarLook, setAvatarLook] = useState<AvatarLook>(() => loadLook())
+    const avatarLookRef = useRef(avatarLook)
+    avatarLookRef.current = avatarLook
     const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
     const [gliding, setGliding] = useState(false)
     const [compass, setCompass] = useState<{ glyph: string, left: number, quest: boolean, dist: number }[]>([])
@@ -428,6 +434,8 @@ export default function OpenWorld(): JSX.Element {
             },
         })
         worldRef.current = world
+        const handle = world as WorldHandle & { applyAvatarLook?: (value: unknown) => void }
+        window.requestAnimationFrame(() => handle.applyAvatarLook?.(avatarLookRef.current))
         return () => {
             alive = false
             world.dispose()
@@ -461,7 +469,7 @@ export default function OpenWorld(): JSX.Element {
         const timer = window.setInterval(() => {
             const pose = worldRef.current?.getPose()
             if (pose == null) return
-            emitDataEvent('OpenWorld-pose', { ...pose, id: selfId })
+                emitDataEvent('OpenWorld-pose', { ...pose, id: selfId, look: avatarLookRef.current, avatar: avatarLookRef.current })
         }, 100)
         return () => {
             window.clearInterval(timer)
@@ -1016,9 +1024,51 @@ export default function OpenWorld(): JSX.Element {
             livingGems: (): { id: string, item: string, alive: boolean, visible: boolean }[] => (
                 worldRef.current == null ? [] : worldRef.current.livingGems()
             ),
-            pickups: (): { id: string, item: string, alive: boolean, visible: boolean }[] => (
+            pickups: (): { id: string, item: string, alive: boolean, visible: boolean, x?: number, z?: number }[] => (
                 worldRef.current == null ? [] : worldRef.current.pickups()
             ),
+            applyAvatarLook: (look: unknown): void => {
+                const world = worldRef.current as (WorldHandle & { applyAvatarLook?: (value: unknown) => void }) | null
+                world?.applyAvatarLook?.(look)
+            },
+            speechBubbles: (): { id: string, text: string, left: number, top: number, width: number, height: number }[] => {
+                const world = worldRef.current as (WorldHandle & { speechBubbles?: () => { id: string, text: string, left: number, top: number, width: number, height: number }[] }) | null
+                return world?.speechBubbles?.() || []
+            },
+            nameplateRects: (): { id: string, name: string, left: number, top: number, width: number, height: number }[] => {
+                const world = worldRef.current as (WorldHandle & { nameplateRects?: () => { id: string, name: string, left: number, top: number, width: number, height: number }[] }) | null
+                return world?.nameplateRects?.() || []
+            },
+            remoteSceneIds: (): string[] => {
+                const world = worldRef.current as (WorldHandle & { remoteSceneIds?: () => string[] }) | null
+                return world?.remoteSceneIds?.() || []
+            },
+            remotePlayers: (): { id: string, name: string }[] => {
+                const world = worldRef.current as (WorldHandle & { remotePlayers?: () => { id: string, name: string }[] }) | null
+                return world?.remotePlayers?.() || []
+            },
+            worldGate: (): { x: number, z: number } | null => {
+                const world = worldRef.current as (WorldHandle & { worldGate?: () => { x: number, z: number } }) | null
+                return world?.worldGate?.() || null
+            },
+            placeAt: (x: number, z: number): void => {
+                const world = worldRef.current as (WorldHandle & { placeAt?: (x: number, z: number) => void }) | null
+                world?.placeAt?.(x, z)
+            },
+            removeRemotePlayer: (id: string): void => {
+                const world = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
+                world?.removeRemotePlayer?.(id)
+                import('./world-rtc').then(mod => mod.forgetRemotePlayer(id)).catch(() => undefined)
+            },
+            clearRemotePlayers: (): void => {
+                const world = worldRef.current as (WorldHandle & { clearRemotePlayers?: () => void }) | null
+                world?.clearRemotePlayers?.()
+                import('./world-rtc').then(mod => mod.forgetAllRemotePlayers()).catch(() => undefined)
+            },
+            upsertRemotePlayer: (player: unknown): void => {
+                const world = worldRef.current as (WorldHandle & { upsertRemotePlayer?: (p: unknown) => void }) | null
+                world?.upsertRemotePlayer?.(player)
+            },
             gems: (): { total: number, spawns: { id: string, x: number, z: number, value: number, alive: boolean }[] } => (
                 worldRef.current == null ? { total: 0, spawns: [] } : worldRef.current.gems()
             ),
@@ -1165,10 +1215,12 @@ export default function OpenWorld(): JSX.Element {
                 live.__openWorld.removeRemotePlayer = (id: string) => {
                     const world = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
                     world?.removeRemotePlayer?.(id)
+                    mod.forgetRemotePlayer(id)
                 }
                 live.__openWorld.clearRemotePlayers = () => {
                     const world = worldRef.current as (WorldHandle & { clearRemotePlayers?: () => void }) | null
                     world?.clearRemotePlayers?.()
+                    mod.forgetAllRemotePlayers()
                 }
             }
         }).catch(() => undefined)
@@ -1187,11 +1239,28 @@ export default function OpenWorld(): JSX.Element {
                 onRemoteGone: id => {
                     const handle = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
                     handle?.removeRemotePlayer?.(id)
+                    mod.forgetRemotePlayer(id)
                 },
                 onOffer: () => setHostOffer(true),
                 onChat: () => setChatLog(mod.getWorldNet().getState().chat),
             })
             mod.exposeWorldNetHooks()
+            const poseTimer = window.setInterval(() => {
+                const pose = worldRef.current == null ? null : worldRef.current.getPose()
+                if (pose == null) return
+                mod.publishLocalPose({
+                    id: mod.getWorldNet().getState().localPeerId,
+                    name: 'You',
+                    x: pose.x,
+                    y: pose.y,
+                    z: pose.z,
+                    yaw: pose.yaw,
+                    anim: pose.anim,
+                    look: avatarLookRef.current,
+                    avatar: avatarLookRef.current,
+                })
+            }, 120)
+            return () => window.clearInterval(poseTimer)
         }).catch(() => undefined)
     }, [])
 
@@ -1218,6 +1287,16 @@ export default function OpenWorld(): JSX.Element {
         }
         window.addEventListener('ow-portal-enter', onPortal)
         return () => window.removeEventListener('ow-portal-enter', onPortal)
+    }, [])
+
+    useEffect(() => {
+        const onGate = (event: Event): void => {
+            const detail = (event as CustomEvent).detail as { name?: string, targetWorld?: string } | undefined
+            setBanner('Entering ' + ((detail && detail.name) || 'World Gate'))
+            setPortalNote((detail && (detail.name || detail.targetWorld)) || 'World Gate')
+        }
+        window.addEventListener('ow-portal-enter', onGate)
+        return () => window.removeEventListener('ow-portal-enter', onGate)
     }, [])
 
     useEffect(() => {
@@ -1569,6 +1648,12 @@ export default function OpenWorld(): JSX.Element {
             kitRef.current.speed = stats.speed
             kitRef.current.maxHp = stats.hp
         }
+        const savedLook = (kept as WorldProgress).avatar
+        if (savedLook != null) {
+            const nextLook = saveLook(normalizeAvatarLook(savedLook))
+            avatarLookRef.current = nextLook
+            setAvatarLook(nextLook)
+        }
         setSession(current => ({
             spec,
             player,
@@ -1664,6 +1749,7 @@ export default function OpenWorld(): JSX.Element {
                 onRemoteGone: id => {
                     const handle = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
                     handle?.removeRemotePlayer?.(id)
+                    mod.forgetRemotePlayer(id)
                 },
                 onOffer: () => setHostOffer(true),
                 onChat: () => setChatLog(mod.getWorldNet().getState().chat),
@@ -1848,14 +1934,14 @@ export default function OpenWorld(): JSX.Element {
     async function onSave(): Promise<void> {
         const player = worldRef.current?.getPlayerState()
         if (player == null) return
-        try {
-            await writeWorldSave(session.spec, player, {
+        const progress = {
                 wallet: walletRef.current,
                 collectedGems: mergeCollectedWithChests(collectedRef.current, openedChestsRef.current),
                 openedChests: openedChestsRef.current.slice(),
                 relations: worldRef.current == null ? null : worldRef.current.relations(),
                 bag: bagRef.current,
                 loadout: loadoutRef.current,
+                avatar: avatarLookRef.current,
                 quests: {
                     progress: questRef.current,
                     talkLog: talkLogRef.current,
@@ -1863,7 +1949,10 @@ export default function OpenWorld(): JSX.Element {
                     gemsSince: gemsSinceRef.current,
                     gemsTaken: gemsTakenRef.current,
                 },
-            })
+            }
+        stashPendingSave(session.spec, player, progress)
+        try {
+            await writeWorldSave(session.spec, player, progress)
             await refreshSaves()
             setSavesOpen(true)
             setSaveError(null)
@@ -2106,7 +2195,7 @@ export default function OpenWorld(): JSX.Element {
         || bannerText.indexOf('credits') >= 0
         || bannerText.indexOf('no server') >= 0
 
-    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={wallet.gems} data-bag-count={bagCount}
+    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={wallet.gems} data-bag-count={bagCount} data-portal-transition={portalNote || undefined}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -2114,6 +2203,7 @@ export default function OpenWorld(): JSX.Element {
         onContextMenu={(event) => event.preventDefault()}
     >
         <Canvas ref={canvasRef} />
+        {portalNote !== '' && <div data-portal-transition style={{ position: 'absolute', left: 12, top: 96, zIndex: 9, padding: '8px 12px', borderRadius: 12, background: 'rgba(18,22,26,0.82)', color: '#f7f1e4', fontWeight: 800 }}>Entering {portalNote}</div>}
         {!ready && <Loading>Opening {session.spec.name}…</Loading>}
         <Hud data-control="hud">
             <SrOnly data-place={session.spec.name}>{session.spec.name}</SrOnly>
@@ -2352,7 +2442,21 @@ export default function OpenWorld(): JSX.Element {
                 setActiveWdl(next)
                 applyWdlToWorld(next)
             }}
+            onCustomize={() => {
+                setWorldsHubOpen(false)
+            }}
         />
+        {ready && <span hidden data-avatar-preview={JSON.stringify(avatarLook)} />}
+        {ready && !inCombat && !worldOpen && !worldsHubOpen && !bagOpen && !journalOpen && dialogue == null && <AvatarCustomizer
+            look={avatarLook}
+            onChange={(look) => {
+                const next = saveLook(look)
+                avatarLookRef.current = next
+                setAvatarLook(next)
+                const world = worldRef.current as (WorldHandle & { applyAvatarLook?: (value: unknown) => void }) | null
+                world?.applyAvatarLook?.(next)
+            }}
+        />}
         {hostOffer && <HostPrompt data-host-migration-prompt data-game-ui role="dialog" aria-label="Become the new host?">
             <HostText>The world host left. You have the fastest connection — become the new host?</HostText>
             <HostRow>
@@ -3432,9 +3536,9 @@ function isControl(target: EventTarget): boolean {
     return target instanceof Element && target.closest('[data-control]') != null
 }
 
-function asNetPose(data: unknown): (Pose & { id: string }) | null {
+function asNetPose(data: unknown): (Pose & { id: string, look?: AvatarLook | null }) | null {
     if (data == null || typeof data !== 'object') return null
-    const pose = data as Pose & { id?: string }
+    const pose = data as Pose & { id?: string, look?: AvatarLook | null }
     if (typeof pose.id !== 'string') return null
     if (typeof pose.x !== 'number' || typeof pose.y !== 'number' || typeof pose.z !== 'number') return null
     if (typeof pose.yaw !== 'number' || typeof pose.anim !== 'number') return null
@@ -3445,6 +3549,7 @@ function asNetPose(data: unknown): (Pose & { id: string }) | null {
         z: pose.z,
         yaw: pose.yaw,
         anim: Math.max(0, Math.min(3, pose.anim | 0)),
+        look: pose.look == null ? null : pose.look,
     }
 }
 
@@ -3556,8 +3661,8 @@ const CornerPill = styled.div`
 
 const IconBtn = styled.button`
     position: relative;
-    width: 32px;
-    height: 32px;
+    width: 44px;
+    height: 44px;
     margin: 0;
     padding: 0;
     border: 0;
@@ -3566,7 +3671,7 @@ const IconBtn = styled.button`
     color: #f7f1e4;
     font: inherit;
     font-size: 16px;
-    line-height: 32px;
+    line-height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -3600,7 +3705,7 @@ const DotBadge = styled.span`
 
 const WorldDrawer = styled.div`
     position: absolute;
-    z-index: 8;
+    z-index: 12;
     top: 98px;
     left: 12px;
     right: ${BAG_GUTTER}px;
@@ -3705,12 +3810,9 @@ const Chip = styled.button`
     border: 1px solid rgba(255, 255, 255, 0.18);
     background: rgba(255, 255, 255, 0.08);
     color: #f4efe4;
+    min-width: ${TOUCH_MIN}px;
+    min-height: ${TOUCH_MIN}px;
     &:disabled { opacity: 0.55; }
-    @media (pointer: coarse) {
-        min-width: ${TOUCH_MIN}px;
-        min-height: ${TOUCH_MIN}px;
-        padding: 8px 12px;
-    }
 `
 
 const HealthRow = styled.div`
@@ -3755,10 +3857,12 @@ const SrOnly = styled.div`
 
 const HiddenNote = styled.span`
     position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
+    width: max-content;
+    height: auto;
+    overflow: visible;
     clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
 `
 
 const NameTag = styled.div`
@@ -3905,8 +4009,8 @@ const Nearby = styled.button<{ $open?: boolean }>`
     bottom: 92px;
     transform: translateX(-50%);
     max-width: min(${p => p.$open ? '220px' : '180px'}, calc(100% - ${BAG_GUTTER}px - 24px));
-    min-height: ${p => p.$open ? TOUCH_MIN + 'px' : '28px'};
-    min-width: ${p => p.$open ? '132px' : '0'};
+    min-height: ${TOUCH_MIN}px;
+    min-width: ${p => p.$open ? '132px' : '44px'};
     padding: ${p => p.$open ? '10px 16px' : '6px 12px'};
     border-radius: 999px;
     background: ${glass};

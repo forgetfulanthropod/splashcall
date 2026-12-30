@@ -1,4 +1,5 @@
 import { deviceStore, WorldProgress, WorldSave } from './asset-store'
+import { normalizeAvatarLook } from './avatar-look'
 import { mergeCollectedWithChests, normalizeBag, normalizeLoadout, normalizeOpenedChests } from './save-progress'
 import { emptyWallet } from './gems'
 import {
@@ -28,6 +29,51 @@ export type StoredWorld = {
 }
 
 const TEXTURE_BYTES = TEXTURE_SIZE * TEXTURE_SIZE * 4
+const PENDING_SAVE_KEY = 'ow-world-save-pending-v1'
+
+type PendingSave = {
+    spec: WorldSpec
+    player: PlayerState
+    progress: WorldProgress | null
+}
+
+export function stashPendingSave(spec: WorldSpec, player: PlayerState, progress?: WorldProgress | null): void {
+    if (typeof localStorage === 'undefined') return
+    try {
+        const pending: PendingSave = { spec, player, progress: progress == null ? null : progress }
+        localStorage.setItem(PENDING_SAVE_KEY, JSON.stringify(pending))
+    } catch (err) {
+        // A blocked store still tries the async IndexedDB write.
+    }
+}
+
+function readPendingSave(): PendingSave | null {
+    if (typeof localStorage === 'undefined') return null
+    try {
+        const raw = localStorage.getItem(PENDING_SAVE_KEY)
+        if (raw == null || raw.length === 0) return null
+        const parsed = JSON.parse(raw) as PendingSave
+        if (parsed == null || parsed.spec == null || parsed.player == null) return null
+        return parsed
+    } catch (err) {
+        return null
+    }
+}
+
+function clearPendingSave(): void {
+    if (typeof localStorage === 'undefined') return
+    try {
+        localStorage.removeItem(PENDING_SAVE_KEY)
+    } catch (err) {
+        // Ignore a blocked store.
+    }
+}
+
+async function flushPendingSave(): Promise<void> {
+    const pending = readPendingSave()
+    if (pending == null) return
+    await writeWorldSave(pending.spec, pending.player, pending.progress)
+}
 
 export async function rememberWorld(spec: WorldSpec): Promise<StoredWorld> {
     const clean = sanitizeWorld(spec)
@@ -59,7 +105,10 @@ export function normalizeProgress(progress: WorldProgress | null | undefined): W
     const quests = progress != null && progress.quests != null ? progress.quests : null
     const bag = progress != null ? normalizeBag(progress.bag) : null
     const loadout = progress != null ? normalizeLoadout(progress.loadout) : null
-    return { wallet: { gems, lifetime }, collectedGems: mergeCollectedWithChests(collected, openedChests), relations, quests, bag, loadout, openedChests }
+    const avatar = progress != null && (progress as WorldProgress).avatar != null
+        ? normalizeAvatarLook((progress as WorldProgress).avatar)
+        : null
+    return { wallet: { gems, lifetime }, collectedGems: mergeCollectedWithChests(collected, openedChests), relations, quests, bag, loadout, openedChests, avatar }
 }
 
 export async function writeWorldSave(spec: WorldSpec, player: PlayerState, progress?: WorldProgress | null): Promise<WorldSave> {
@@ -82,10 +131,12 @@ export async function writeWorldSave(spec: WorldSpec, player: PlayerState, progr
     }
     const store = await deviceStore()
     await store.writeSave(save)
+    clearPendingSave()
     return save
 }
 
 export async function listWorldSaves(): Promise<WorldSave[]> {
+    await flushPendingSave()
     const store = await deviceStore()
     return store.listSaves()
 }

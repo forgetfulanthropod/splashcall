@@ -1,7 +1,18 @@
 import * as THREE from 'three'
 import { BufferGeometryUtils } from 'three/examples/jsm/utils/BufferGeometryUtils'
+import { normalizeAvatarLook, tunicPaint } from './avatar-look'
 
 export type TravelerRole = 'player' | 'npc' | 'remote'
+
+export type TravelerLook = {
+    color?: string
+    accent?: string
+    parts?: { hat?: string, face?: string, tunic?: string }
+    body?: string
+    hat?: string
+    tunic?: string
+    face?: string
+}
 
 export type TravelerOpts = {
     role: TravelerRole
@@ -10,6 +21,7 @@ export type TravelerOpts = {
     biome?: string
     tint?: string
     accessory?: string
+    look?: TravelerLook | null
 }
 
 export type TravelerClips = {
@@ -255,12 +267,22 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         outfit.scarf = '#f2e6cf'
         outfit.trim = '#efe4cc'
     }
-    if ((opts.role === 'player' || opts.role === 'remote') && biome === 'ember') {
+    if ((opts.role === 'player' || opts.role === 'remote') && biome === 'ember' && opts.look == null) {
         outfit.cloak = '#f2e6cf'
         outfit.tunic = '#d7c4a2'
         outfit.pants = '#e8d2b0'
         outfit.scarf = '#f2e6cf'
         outfit.trim = '#efe4cc'
+    }
+    let rootLookFace = 'smile'
+    if (opts.look != null && (opts.role === 'player' || opts.role === 'remote')) {
+        const look = normalizeAvatarLook(opts.look)
+        const tunic = tunicPaint(look.accent)
+        outfit.skin = look.color
+        outfit.tunic = tunic.hex
+        outfit.cloak = tunic.cloak
+        if (look.parts.hat === 'leaf' || look.parts.hat === 'cap' || look.parts.hat === 'brim') outfit.hat = look.parts.hat
+        rootLookFace = look.parts.face
     }
     const rim = opts.role === 'player' ? '#ffd089' : '#f0d2a0'
     const bodyMat = cloth('#ffffff', rim)
@@ -271,6 +293,8 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
     root.userData.traveler = true
     root.userData.role = opts.role
     root.userData.outfit = outfit
+    root.userData.look = opts.look == null ? null : normalizeAvatarLook(opts.look)
+    root.userData.face = rootLookFace
 
     const pelvis = new THREE.Group()
     pelvis.name = 'pelvis'
@@ -352,12 +376,18 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
     tuft.translate(0.02, 0.6, 0.04)
     const eyeL = new THREE.SphereGeometry(0.028, 6, 5)
     eyeL.translate(-0.045, 0.47, 0.128)
-    const eyeR = new THREE.SphereGeometry(0.028, 6, 5)
+    const eyeR = new THREE.SphereGeometry(rootLookFace === 'wink' ? 0.012 : 0.028, 6, 5)
+    eyeR.scale(1, rootLookFace === 'wink' ? 0.35 : 1, 1)
     eyeR.translate(0.045, 0.47, 0.128)
     const browL = new THREE.BoxGeometry(0.05, 0.012, 0.012)
     browL.translate(-0.046, 0.505, 0.132)
     const browR = new THREE.BoxGeometry(0.05, 0.012, 0.012)
     browR.translate(0.046, 0.505, 0.132)
+    const mouthW = rootLookFace === 'happy' ? 0.07 : rootLookFace === 'calm' ? 0.036 : 0.052
+    const mouthH = rootLookFace === 'happy' ? 0.018 : 0.01
+    const mouth = new THREE.BoxGeometry(mouthW, mouthH, 0.012)
+    mouth.translate(0, rootLookFace === 'calm' ? 0.418 : 0.412, 0.132)
+    if (rootLookFace === 'smile' || rootLookFace === 'happy') mouth.rotateZ(0.08)
     const headParts = [
         paintGeo(skull, outfit.skin),
         paintGeo(hair, outfit.hair),
@@ -366,6 +396,7 @@ export function makeTraveler(opts: TravelerOpts): TravelerRig {
         paintGeo(eyeR, '#1c1814'),
         paintGeo(browL, outfit.hair),
         paintGeo(browR, outfit.hair),
+        paintGeo(mouth, '#8a4038'),
     ]
     if (outfit.hat === 'brim' || outfit.hat === 'leaf' || outfit.hat === 'cap') {
         const brim = new THREE.CylinderGeometry(0.22, 0.22, 0.025, 10)

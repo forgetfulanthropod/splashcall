@@ -569,7 +569,7 @@ function attachItems(world, seed) {
             if (pickups[i].item === 'leaf-cap') hasCap = true
             if (pickups[i].item === 'meadow-blade') hasBlade = true
         }
-        if (!hasBlade) pickups.unshift({ item: 'meadow-blade', x: -0.67, z: -0.94 })
+        if (!hasBlade) pickups.unshift({ item: 'meadow-blade', x: 2.42, z: 1.68 })
         if (!hasCap) pickups.push({ item: 'leaf-cap', x: 3.2, z: 2.4 })
     }
     return Object.assign({}, world, {

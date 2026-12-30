@@ -5,7 +5,15 @@
 
 const { PATH_HALF_WIDTH, RIM_START } = require('./constants')
 const { buildPaths } = require('./worldgen')
-const { elevationHeight, layoutRamps } = require('./elevation')
+const {
+    elevationHeight,
+    layoutRamps,
+    alongLook,
+    latLook,
+    inSpawnSightCone,
+    villageHub,
+    distToPolyline,
+} = require('./elevation')
 
 const PAD_KINDS = {
     grove: true,
@@ -144,7 +152,6 @@ function terrainHeight(x, z, hills) {
         const mark = activeTerrain.marks[i]
         if (Math.hypot(x - mark.x, z - mark.z) < mark.r + 0.2) inPlaza = true
     }
-    const { alongLook, latLook, inSpawnSightCone } = require('./elevation')
     const sightAlong = alongLook(x, z)
     const sightLat = latLook(x, z)
     const onSightline = sightAlong > -1 && sightAlong < 38 && Math.abs(sightLat) < 14
@@ -220,7 +227,7 @@ function terrainHeight(x, z, hills) {
     h = flattenLandmarkCores(h, x, z, hillAmt)
     h = reseatPondBowls(h, x, z)
     h = flattenVillageSquare(h, x, z, hillAmt)
-    const alongNow = require('./elevation').alongLook(x, z)
+    const alongNow = alongLook(x, z)
     if (alongNow < 27.2) {
         const sight = reseatSightline(h, x, z, hillAmt)
         if (alongNow <= 25.4) h = sight
@@ -230,11 +237,11 @@ function terrainHeight(x, z, hills) {
             h = sight * (1 - w) + h * w
         }
     }
-    const hub = require('./elevation').villageHub()
+    const hub = villageHub()
     if (Math.hypot(x - hub.x, z - hub.z) >= 12.2) h = reseatRamps(h, x, z)
     const spawnHold = Math.hypot(x, z)
-    const alongHold = require('./elevation').alongLook(x, z)
-    const latHold = Math.abs(require('./elevation').latLook(x, z))
+    const alongHold = alongLook(x, z)
+    const latHold = Math.abs(latLook(x, z))
     if (spawnHold < 12.5 && (alongHold < 2.5 || latHold > 6.5)) {
         const w = spawnHold <= 8.2 ? 1 : 1 - (spawnHold - 8.2) / 4.3
         h = h * (1 - w) + 22 * w
@@ -243,7 +250,6 @@ function terrainHeight(x, z, hills) {
 }
 
 function flattenBuildingPads(h, x, z, hillAmt) {
-    const { distToPolyline, alongLook } = require('./elevation')
     const ramps = activeTerrain.ramps || []
     for (let i = 0; i < ramps.length; i++) {
         const hit = distToPolyline(x, z, ramps[i].points)
@@ -303,13 +309,11 @@ function reseatPondBowls(h, x, z) {
 }
 
 function reseatSightline(h, x, z, hillAmt) {
-    const { alongLook, latLook, elevationHeight } = require('./elevation')
     const along = alongLook(x, z)
     const lat = latLook(x, z)
     if (along < 0 || along > 34 || Math.abs(lat) > 9.5) return h
     if (Math.abs(lat) > 7.2) {
         const ramps = activeTerrain.ramps || []
-        const { distToPolyline } = require('./elevation')
         for (let i = 0; i < ramps.length; i++) {
             const hit = distToPolyline(x, z, ramps[i].points)
             if (hit.d < ramps[i].width * 0.72) return h
@@ -342,7 +346,6 @@ function flattenGroveCore(h, x, z, hillAmt) {
         if (mark.kind !== 'grove') continue
         const d = Math.hypot(x - mark.x, z - mark.z)
         if (d > 2.05) continue
-        const { distToPolyline } = require('./elevation')
         const ramps = activeTerrain.ramps || []
         let onRamp = false
         for (let r = 0; r < ramps.length; r++) {
@@ -383,7 +386,6 @@ function reseatRamps(h, x, z) {
         if (mark.kind != null && PAD_KINDS[mark.kind] === true && Math.hypot(x - mark.x, z - mark.z) < Math.max(1.7, Math.min(2.2, mark.r * 0.45))) return h
     }
     const ramps = activeTerrain.ramps || []
-    const { distToPolyline } = require('./elevation')
     let best = null
     for (let i = 0; i < ramps.length; i++) {
         const ramp = ramps[i]
@@ -399,13 +401,11 @@ function reseatRamps(h, x, z) {
 }
 
 function flattenVillageSquare(h, x, z, hillAmt) {
-    const { villageHub } = require('./elevation')
     const hub = villageHub()
     const d = Math.hypot(x - hub.x, z - hub.z)
     const inner = 12.2
     const reach = 16.8
     if (d >= reach) return h
-    const { elevationHeight } = require('./elevation')
     const padH = elevationHeight(hub.x, hub.z, hillAmt)
     let w = 1
     if (d > inner) {
