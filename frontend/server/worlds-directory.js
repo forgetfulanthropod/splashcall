@@ -43,6 +43,10 @@ function createWorldsDirectory(options) {
             hostPeerId: world.hostPeerId || '',
             hostStatus: world.hostPeerId ? 'live' : (world.offer ? 'offering' : 'idle'),
             hostCandidate: world.offer ? world.offer.peerId : '',
+            visits: Math.max(0, Math.round(Number(world.visits) || 0)),
+            likes: Math.max(0, Math.round(Number(world.likes) || 0)),
+            featured: world.featured === true,
+            createdAt: Number(world.createdAt) || 0,
         }
     }
 
@@ -101,6 +105,9 @@ function createWorldsDirectory(options) {
                     declined: {},
                     createdAt: clock(),
                 }
+                world.visits = 0
+                world.likes = Number(src.likes) || 0
+                world.featured = src.featured === true
                 worlds.set(id, world)
                 return { status: 200, body: publicWorld(world) }
             }
@@ -121,6 +128,7 @@ function createWorldsDirectory(options) {
 
         if (action === 'join' && verb === 'POST') {
             if (!peerId) return { status: 400, body: { error: 'peerId is required.' } }
+            const already = world.peers[peerId] != null
             world.peers[peerId] = {
                 peerId: peerId,
                 name: String(src.name || 'Traveler').slice(0, 24),
@@ -128,6 +136,7 @@ function createWorldsDirectory(options) {
                 joinOrder: world.peers[peerId] ? world.peers[peerId].joinOrder : Object.keys(world.peers).length + 1,
                 seenAt: clock(),
             }
+            if (!already) world.visits = Math.max(0, Math.round(Number(world.visits) || 0)) + 1
             let role = 'guest'
             if (!world.hostPeerId) {
                 world.hostPeerId = peerId
