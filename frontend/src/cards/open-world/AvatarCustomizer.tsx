@@ -1,64 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React from 'react'
 import styled from 'styled-components'
-import * as THREE from 'three'
 import { ACCENTS, AvatarLook, BODY_COLORS, FACES, HATS, loadLook, normalizeAvatarLook, previewKey, saveLook } from './avatar-look'
-import { makeTraveler, poseTraveler } from './traveler'
 
 type Props = {
     look: AvatarLook
     onChange: (look: AvatarLook) => void
+    onClose: () => void
 }
 
 export default function AvatarCustomizer(props: Props): JSX.Element {
     const look = normalizeAvatarLook(props.look)
-    const canvasRef = useRef<HTMLCanvasElement | null>(null)
-    const lookRef = useRef(look)
-    lookRef.current = look
-    const [previewReady, setPreviewReady] = useState(false)
-
-    useEffect(() => {
-        const canvas = canvasRef.current
-        if (canvas == null) return undefined
-        let renderer: THREE.WebGLRenderer | null = null
-        try {
-            renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true })
-        } catch (err) {
-            return undefined
-        }
-        renderer.setPixelRatio(1)
-        renderer.setSize(72, 72, false)
-        const scene = new THREE.Scene()
-        const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 20)
-        camera.position.set(0, 1.15, 2.6)
-        camera.lookAt(0, 0.95, 0)
-        scene.add(new THREE.HemisphereLight(0xfff4dc, 0x6a7a58, 1))
-        let rig = makeTraveler({ role: 'player', biome: 'meadow', look: lookRef.current })
-        scene.add(rig.root)
-        let frame = 0
-        let alive = true
-        let built = previewKey(lookRef.current)
-        const tick = (time: number): void => {
-            if (!alive || renderer == null) return
-            const next = previewKey(lookRef.current)
-            if (next !== built) {
-                scene.remove(rig.root)
-                rig = makeTraveler({ role: 'player', biome: 'meadow', look: lookRef.current })
-                scene.add(rig.root)
-                built = next
-            }
-            poseTraveler(rig.root, 'idle', time / 1000, 0, 0)
-            rig.mixer.update(0.016)
-            renderer.render(scene, camera)
-            frame = window.requestAnimationFrame(tick)
-        }
-        frame = window.requestAnimationFrame(tick)
-        setPreviewReady(true)
-        return () => {
-            alive = false
-            window.cancelAnimationFrame(frame)
-            renderer?.dispose()
-        }
-    }, [])
 
     function pick(partial: { color?: string, accent?: string, parts?: Partial<AvatarLook['parts']> }): void {
         const next = saveLook({
@@ -72,13 +23,7 @@ export default function AvatarCustomizer(props: Props): JSX.Element {
     return <Panel data-avatar-customizer data-game-ui data-control="avatar-customizer" onPointerDown={event => event.stopPropagation()}>
         <Head>
             <Title>Look</Title>
-            <Preview
-                ref={canvasRef}
-                data-avatar-preview-ready={previewReady ? '1' : '0'}
-                width={72}
-                height={72}
-                aria-label="Avatar preview"
-            />
+            <Preview $color={look.color} $accent={look.accent} aria-label="Avatar preview" />
         </Head>
         <Row>
             {BODY_COLORS.map(item => (
@@ -86,6 +31,7 @@ export default function AvatarCustomizer(props: Props): JSX.Element {
                     key={item.hex}
                     type="button"
                     data-avatar-color={item.hex}
+                    data-avatar-body={item.id}
                     aria-label={item.label}
                     $on={look.color === item.hex}
                     $hex={item.hex || '#e8b892'}
@@ -112,12 +58,16 @@ export default function AvatarCustomizer(props: Props): JSX.Element {
         </Row>
         <Row>
             {HATS.map(item => (
-                <Chip key={item.id} type="button" data-avatar-part={'hat:' + item.id} $on={look.parts.hat === item.id} onClick={() => pick({ parts: { hat: item.id } })}>{item.label}</Chip>
+                <Chip key={item.id} type="button" data-avatar-part={'hat:' + item.id} data-avatar-hat={item.id} $on={look.parts.hat === item.id} onClick={() => pick({ parts: { hat: item.id } })}>{item.label}</Chip>
+            ))}
+            {ACCENTS.map(item => (
+                <Chip key={'tunic-' + item.id} type="button" data-avatar-part={'tunic:' + item.id} data-avatar-tunic={item.id} $on={look.parts.tunic === item.id} onClick={() => pick({ accent: item.hex, parts: { tunic: item.id } })}>{item.label}</Chip>
             ))}
             {FACES.map(item => (
-                <Chip key={item.id} type="button" data-avatar-part={'face:' + item.id} $on={look.parts.face === item.id} onClick={() => pick({ parts: { face: item.id } })}>{item.label}</Chip>
+                <Chip key={item.id} type="button" data-avatar-part={'face:' + item.id} data-avatar-face={item.id} $on={look.parts.face === item.id} onClick={() => pick({ parts: { face: item.id } })}>{item.label}</Chip>
             ))}
         </Row>
+        <Save type="button" data-avatar-save onClick={props.onClose}>Save look</Save>
     </Panel>
 }
 
@@ -153,12 +103,25 @@ const Title = styled.div`
     font-weight: 800;
 `
 
-const Preview = styled.canvas`
+const Preview = styled.div<{ $color: string, $accent: string }>`
     width: 72px;
     height: 72px;
     border-radius: 12px;
-    background: radial-gradient(circle at 50% 30%, #8ec8f0, #3d5a48);
+    background: radial-gradient(circle at 50% 28%, ${p => p.$color}, ${p => p.$accent});
+    border: 2px solid ${p => p.$accent};
     flex: 0 0 auto;
+`
+
+const Save = styled.button`
+    margin-top: 8px;
+    width: 100%;
+    min-height: 44px;
+    border-radius: 12px;
+    border: 1px solid rgba(246, 224, 94, 0.55);
+    background: rgba(246, 224, 94, 0.18);
+    color: #fff5d6;
+    font: inherit;
+    font-weight: 800;
 `
 
 const Row = styled.div`

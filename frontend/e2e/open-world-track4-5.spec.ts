@@ -426,6 +426,8 @@ test.describe('PENDING Track 5 (splash3): Designer polish, avatar customizer, WD
         // Proposed: [data-avatar-customizer], [data-avatar-color], [data-avatar-accent], [data-avatar-part], [data-avatar-preview]; save field progress.avatar
         await stubOfflineApis(page)
         await openWorldCard(page)
+        await openWorldMenu(page)
+        await page.locator('[data-avatar-customizer-toggle]').click({ force: true })
         const customizer = page.locator('[data-avatar-customizer]')
         await expect(customizer).toBeVisible()
         await expectTouchTargets(page, '[data-avatar-color], [data-avatar-accent], [data-avatar-part]')

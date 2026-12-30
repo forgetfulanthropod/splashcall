@@ -71,6 +71,18 @@ import WorldChat from './WorldChat'
 import WorldsHubModal from './WorldsHubModal'
 import { loadLook, normalizeAvatarLook, saveLook, AvatarLook } from './avatar-look'
 import { parseChatInput, WorldChatEntry } from './world-host'
+import {
+    advanceOnboarding,
+    currentStep,
+    detectOnboardingEvent,
+    OnboardingState,
+    skipOnboarding,
+    startOnboarding,
+    worldGateSpot,
+} from './onboarding'
+import { selectGoalRibbon } from './goal-ribbon'
+import { joinFriendPlan } from './friends'
+import { addFriend, listFriends } from './friends-store'
 import { normalizeWdl, portalsOf, proceduralWdl, WdlV1 } from './wdl'
 import {
     registerWorldOnline,
@@ -189,6 +201,7 @@ export default function OpenWorld(): JSX.Element {
     const [interactTicks, setInteractTicks] = useState(0)
     const [biomesOpen, setBiomesOpen] = useState(false)
     const [worldOpen, setWorldOpen] = useState(false)
+    const [customizerOpen, setCustomizerOpen] = useState(false)
     const [portalNote, setPortalNote] = useState('')
     const [avatarLook, setAvatarLook] = useState<AvatarLook>(() => loadLook())
     const avatarLookRef = useRef(avatarLook)
@@ -269,6 +282,37 @@ export default function OpenWorld(): JSX.Element {
     const [activeWdl, setActiveWdl] = useState<WdlV1>(() => proceduralWdl({ name: 'Meadow', biome: 'meadow' }))
     const [hostOffer, setHostOffer] = useState(false)
     const [meetPlayers, setMeetPlayers] = useState<{ id: string, name: string, isHost?: boolean, rttMs?: number }[]>([{ id: 'local', name: 'You', isHost: true, rttMs: 0 }])
+    const [onboard, setOnboard] = useState<OnboardingState>(() => startOnboarding())
+    const [friends, setFriends] = useState(() => {
+        const list = listFriends()
+        if (list.length > 0) return list
+        return addFriend({ id: 'friend-nova', name: 'Nova', worldId: 'BEAH-002A', worldName: 'Harbor', online: false })
+    })
+    const [joinFallback, setJoinFallback] = useState<{ message: string, soloWorld: string } | null>(null)
+    const spawnRef = useRef<{ x: number, z: number } | null>(null)
+    const onboardRef = useRef(onboard)
+    onboardRef.current = onboard
+
+    useEffect(() => {
+        if (!onboard.active) return
+        const tick = window.setInterval(() => {
+            const world = worldRef.current
+            if (world == null) return
+            const pose = world.pose()
+            if (spawnRef.current == null) spawnRef.current = { x: pose.x, z: pose.z }
+            const talking = dialogueRef.current != null
+            const event = detectOnboardingEvent(onboardRef.current, {
+                player: { x: pose.x, z: pose.z },
+                spawn: spawnRef.current,
+                talked: talking || talkLogRef.current.length > 0,
+                dialogue: talking,
+                nearby: nearbyRef.current,
+                gate: worldGateSpot(),
+            })
+            if (event != null) setOnboard(current => advanceOnboarding(current, event))
+        }, 180)
+        return () => window.clearInterval(tick)
+    }, [onboard.active, onboard.step])
     const netReady = useRef(false)
     const [saves, setSaves] = useState<WorldSave[]>([])
     const [storeBytes, setStoreBytes] = useState(0)
@@ -425,6 +469,19 @@ export default function OpenWorld(): JSX.Element {
                     x: status.x,
                     z: status.z,
                 })
+                if (spawnRef.current == null) spawnRef.current = { x: status.x, z: status.z }
+                const talking = dialogueRef.current != null
+                const event = detectOnboardingEvent(onboardRef.current, {
+                    player: { x: status.x, z: status.z },
+                    spawn: spawnRef.current,
+                    talked: talking || talkLogRef.current.length > 0,
+                    dialogue: talking,
+                    nearby: status.nearby,
+                    gate: worldGateSpot(),
+                })
+                if (event != null) {
+                    setOnboard(current => advanceOnboarding(current, event))
+                }
                 if (status.respawned) {
                     setRespawned(true)
                     window.setTimeout(() => {
@@ -1235,11 +1292,16 @@ export default function OpenWorld(): JSX.Element {
                 onRemote: player => {
                     const handle = worldRef.current as (WorldHandle & { upsertRemotePlayer?: (p: unknown) => void }) | null
                     handle?.upsertRemotePlayer?.(player)
+                    setMeetPlayers(current => {
+                        if (current.some(row => row.id === player.id)) return current
+                        return current.concat([{ id: player.id, name: player.name || 'Traveler', isHost: player.isHost, rttMs: 30 }])
+                    })
                 },
                 onRemoteGone: id => {
                     const handle = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
                     handle?.removeRemotePlayer?.(id)
                     mod.forgetRemotePlayer(id)
+                    setMeetPlayers(current => current.filter(row => row.id !== id))
                 },
                 onOffer: () => setHostOffer(true),
                 onChat: () => setChatLog(mod.getWorldNet().getState().chat),
@@ -1745,11 +1807,16 @@ export default function OpenWorld(): JSX.Element {
                 onRemote: player => {
                     const handle = worldRef.current as (WorldHandle & { upsertRemotePlayer?: (p: unknown) => void }) | null
                     handle?.upsertRemotePlayer?.(player)
+                    setMeetPlayers(current => {
+                        if (current.some(row => row.id === player.id)) return current
+                        return current.concat([{ id: player.id, name: player.name || 'Traveler', isHost: player.isHost, rttMs: 30 }])
+                    })
                 },
                 onRemoteGone: id => {
                     const handle = worldRef.current as (WorldHandle & { removeRemotePlayer?: (id: string) => void }) | null
                     handle?.removeRemotePlayer?.(id)
                     mod.forgetRemotePlayer(id)
+                    setMeetPlayers(current => current.filter(row => row.id !== id))
                 },
                 onOffer: () => setHostOffer(true),
                 onChat: () => setChatLog(mod.getWorldNet().getState().chat),
@@ -1765,14 +1832,16 @@ export default function OpenWorld(): JSX.Element {
     function acceptHostNow(): void {
         setHostOffer(false)
         const id = currentWorld == null ? 'local-world' : currentWorld.id
-        import('./world-rtc').then(mod => mod.acceptHostDuty(id)).catch(() => undefined)
+        import('./world-rtc').then(mod => mod.acceptHostDuty(id).then(state => {
+            setHostOffer(state.pendingConfirmation === true)
+        })).catch(() => undefined)
     }
 
     function declineHostNow(): void {
         setHostOffer(false)
         const id = currentWorld == null ? 'local-world' : currentWorld.id
         import('./world-rtc').then(mod => mod.declineHostDuty(id).then(state => {
-            if (state.pendingConfirmation) setHostOffer(true)
+            setHostOffer(state.pendingConfirmation === true)
         })).catch(() => undefined)
     }
 
@@ -2195,7 +2264,7 @@ export default function OpenWorld(): JSX.Element {
         || bannerText.indexOf('credits') >= 0
         || bannerText.indexOf('no server') >= 0
 
-    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={wallet.gems} data-bag-count={bagCount} data-portal-transition={portalNote || undefined}
+    return <Root data-weapon-equipped={weaponEquipped(loadout) ? '1' : '0'} data-interact-ticks={interactTicks} data-gem-count={wallet.gems} data-bag-count={bagCount}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -2217,7 +2286,7 @@ export default function OpenWorld(): JSX.Element {
                         aria-expanded={worldOpen}
                         title="World"
                         onPointerDown={stopHud}
-                        onClick={() => setWorldOpen(open => !open)}
+                        onClick={() => { setCustomizerOpen(false); setWorldOpen(open => !open) }}
                     >☰</IconBtn>
                 </CornerPill>
                 <CornerPill data-game-ui>
@@ -2305,6 +2374,14 @@ export default function OpenWorld(): JSX.Element {
                     onClick={() => { setWorldOpen(false); setWorldsHubOpen(true) }}
                     style={{ minHeight: 44, minWidth: 44 }}
                 >Worlds</Chip>
+                <Chip
+                    type="button"
+                    data-avatar-customizer-toggle
+                    data-control="look"
+                    onPointerDown={stopHud}
+                    onClick={() => { setWorldOpen(false); setCustomizerOpen(true) }}
+                    style={{ minHeight: 44, minWidth: 44 }}
+                >Look</Chip>
                 {savesOpen && <SaveList
                     saves={saves}
                     bytes={storeBytes}
@@ -2403,8 +2480,78 @@ export default function OpenWorld(): JSX.Element {
                 onToggle={() => setChatOpen(open => !open)}
                 messages={chatLog}
                 players={meetPlayers}
+                worldId={currentWorld == null ? '' : currentWorld.id}
+                worldName={currentWorld == null ? session.spec.name : currentWorld.name}
                 onSend={text => { sendChatNow(text) }}
             />}
+            {onboard.active && !inCombat && !worldsHubOpen && !worldOpen && !bagOpen && !journalOpen && <OnboardCard
+                data-onboarding
+                data-game-ui
+                data-onboarding-step={onboard.step || 'move'}
+            >
+                <OnboardText>{(currentStep(onboard) || { label: '1. Move' }).label}</OnboardText>
+                <OnboardSkip
+                    type="button"
+                    data-onboarding-next
+                    onPointerDown={stopHud}
+                    onClick={() => setOnboard(current => advanceOnboarding(current, { type: current.step === 'gate' ? 'done' : 'next' }))}
+                >{onboard.step === 'gate' ? 'Done' : 'Next'}</OnboardSkip>
+                {onboard.step === 'gate' && <OnboardSkip
+                    type="button"
+                    data-onboarding-done
+                    onPointerDown={stopHud}
+                    onClick={() => setOnboard(current => advanceOnboarding(current, { type: 'done' }))}
+                >Done</OnboardSkip>}
+                <OnboardSkip
+                    type="button"
+                    data-onboarding-skip
+                    onPointerDown={stopHud}
+                    onClick={() => setOnboard(current => skipOnboarding(current))}
+                >Skip</OnboardSkip>
+            </OnboardCard>}
+            {!inCombat && !worldsHubOpen && <FriendsDock data-friends-list data-game-ui>
+                {friends.map(friend => (
+                    <FriendRow key={friend.id} data-friend={friend.id}>
+                        <span>{friend.name}</span>
+                        <span data-friend-status>{friend.online ? 'online' : 'offline'}</span>
+                        <OnboardSkip
+                            type="button"
+                            data-join-friend={friend.id}
+                            onPointerDown={stopHud}
+                            onClick={() => {
+                                const plan = joinFriendPlan({ friend: { id: friend.id, name: friend.name, worldCode: friend.worldId, online: friend.online }, reachable: false, signaling: false })
+                                if (plan.mode === 'join' && friend.worldId) {
+                                    const world = resolveWorldRef(friend.worldId)
+                                    if (world != null) {
+                                        setCurrentWorld(world)
+                                        setActiveWdl(world.wdl)
+                                        openPractice(specFromSaved(world))
+                                    }
+                                    return
+                                }
+                                setJoinFallback({ message: plan.message || 'Online worlds coming soon', soloWorld: plan.soloWorld || friend.worldId })
+                            }}
+                        >Join</OnboardSkip>
+                    </FriendRow>
+                ))}
+                {joinFallback != null && <>
+                    <div data-join-friend-offline>{joinFallback.message}</div>
+                    <OnboardSkip
+                        type="button"
+                        data-join-friend-solo
+                        onPointerDown={stopHud}
+                        onClick={() => {
+                            const world = resolveWorldRef(joinFallback.soloWorld || 'BEAH-002A')
+                            if (world == null) return
+                            setCurrentWorld(world)
+                            setActiveWdl(world.wdl)
+                            openPractice(specFromSaved(world))
+                            applyWdlToWorld(world.wdl)
+                            setJoinFallback(null)
+                        }}
+                    >Play solo</OnboardSkip>
+                </>}
+            </FriendsDock>}
         </Hud>
         <WorldsHubModal
             open={worldsHubOpen}
@@ -2444,10 +2591,11 @@ export default function OpenWorld(): JSX.Element {
             }}
             onCustomize={() => {
                 setWorldsHubOpen(false)
+                setCustomizerOpen(true)
             }}
         />
         {ready && <span hidden data-avatar-preview={JSON.stringify(avatarLook)} />}
-        {ready && !inCombat && !worldOpen && !worldsHubOpen && !bagOpen && !journalOpen && dialogue == null && <AvatarCustomizer
+        {ready && customizerOpen && !inCombat && dialogue == null && <AvatarCustomizer
             look={avatarLook}
             onChange={(look) => {
                 const next = saveLook(look)
@@ -2456,12 +2604,13 @@ export default function OpenWorld(): JSX.Element {
                 const world = worldRef.current as (WorldHandle & { applyAvatarLook?: (value: unknown) => void }) | null
                 world?.applyAvatarLook?.(next)
             }}
+            onClose={() => setCustomizerOpen(false)}
         />}
         {hostOffer && <HostPrompt data-host-migration-prompt data-game-ui role="dialog" aria-label="Become the new host?">
             <HostText>The world host left. You have the fastest connection — become the new host?</HostText>
             <HostRow>
-                <HostBtn type="button" data-host-migration-accept onClick={() => { acceptHostNow() }}>Accept</HostBtn>
-                <HostBtn type="button" data-host-migration-decline onClick={() => { declineHostNow() }}>Decline</HostBtn>
+                <HostBtn type="button" data-control="host-accept" data-host-migration-accept onPointerDown={stopHud} onClick={() => { acceptHostNow() }}>Accept</HostBtn>
+                <HostBtn type="button" data-control="host-decline" data-host-migration-decline onPointerDown={stopHud} onClick={() => { declineHostNow() }}>Decline</HostBtn>
             </HostRow>
         </HostPrompt>}
         {!inCombat && !bagOpen && !journalOpen && !worldOpen && dialogue == null && <QuestTracker
@@ -2471,6 +2620,8 @@ export default function OpenWorld(): JSX.Element {
             open={trackerOpen}
             touch={touch}
             viewport={viewport}
+            onboarding={onboard}
+            gems={worldRef.current == null ? [] : worldRef.current.gems().spawns}
             onOpen={() => { setJournalOpen(true); setJournalTab(touch ? 'active' : 'quests') }}
         />}
         {journalOpen && <QuestLog
@@ -2891,6 +3042,8 @@ function QuestTracker({
     open,
     touch,
     viewport,
+    onboarding,
+    gems,
     onOpen,
 }: {
     quests: Quest[]
@@ -2899,35 +3052,45 @@ function QuestTracker({
     open: boolean
     touch: boolean
     viewport: { width: number, height: number }
+    onboarding: OnboardingState
+    gems: { id: string, x: number, z: number, alive: boolean }[]
     onOpen: () => void
 }): JSX.Element | null {
     const tracked = rows.filter(row => row.tracked && (row.state === 'active' || row.state === 'ready' || row.state === 'available'))[0]
         || rows.filter(row => row.state === 'active' || row.state === 'ready' || row.state === 'available')[0]
-    if (tracked == null) return null
-    const quest = quests.filter(item => item.id === tracked.id)[0]
-    if (quest == null) return null
-    const lines = trackerRows(quest, tracked)
-    const hint = hintFor(quest, tracked, snapshot as never)
+    const quest = tracked == null ? null : quests.filter(item => item.id === tracked.id)[0]
+    const lines = quest == null || tracked == null ? [] : trackerRows(quest, tracked)
+    const hint = quest == null || tracked == null ? '' : hintFor(quest, tracked, snapshot as never)
     const rect = trackerRect(viewport.width, touch, viewport.height)
     const line = lines[0]
     const progress = line != null && line.need > 1 ? line.progress : ''
     const people = snapshot.npcs || []
-    const giverNpc = people.filter(npc => npc.id === quest.giver)[0]
-    const giver = giverNpc != null && giverNpc.name ? giverNpc.name : quest.title
-    const whisper = '→ ' + (progress.length > 0 ? progress : giver) + (hint.length > 0 ? ' · ' + hint : '')
+    const giverNpc = quest == null ? null : people.filter(npc => npc.id === quest.giver)[0]
+    const giver = quest == null ? '' : (giverNpc != null && giverNpc.name ? giverNpc.name : quest.title)
+    const whisper = quest == null ? '' : ('→ ' + (progress.length > 0 ? progress : giver) + (hint.length > 0 ? ' · ' + hint : ''))
+    const goal = selectGoalRibbon({
+        onboarding: onboarding,
+        quest: quest == null ? null : { id: quest.id, title: quest.title, line: whisper, progress: progress, hint: hint },
+        gems: gems,
+        player: snapshot.player,
+        gate: worldGateSpot(),
+    })
+    if (!goal.visible) return null
     return <TrackerBox
         type="button"
         data-quest-tracker
+        data-goal-ribbon
+        data-goal-kind={goal.kind}
         data-objective-cue
         data-control="quest-tracker"
         data-game-ui
-        data-quest-id={quest.id}
+        data-quest-id={quest == null ? '' : quest.id}
         onPointerDown={stopHud}
         onClick={onOpen}
-        title={quest.title}
+        title={goal.text}
         style={{ left: rect.left, top: rect.top, maxWidth: rect.width }}
     >
-        <TrackerTitle>{whisper}</TrackerTitle>
+        <TrackerTitle data-goal-text>{goal.text}</TrackerTitle>
         {line != null && <HiddenNote data-quest-progress={line.progress}>{line.progress}</HiddenNote>}
     </TrackerBox>
 }
@@ -3533,7 +3696,8 @@ function wantsTouchControls(): boolean {
 }
 
 function isControl(target: EventTarget): boolean {
-    return target instanceof Element && target.closest('[data-control]') != null
+    if (!(target instanceof Element)) return false
+    return target.closest('button, a, input, textarea, select, [data-control], [data-game-ui], [data-host-migration-prompt]') != null
 }
 
 function asNetPose(data: unknown): (Pose & { id: string, look?: AvatarLook | null }) | null {
@@ -3705,7 +3869,7 @@ const DotBadge = styled.span`
 
 const WorldDrawer = styled.div`
     position: absolute;
-    z-index: 12;
+    z-index: 8;
     top: 98px;
     left: 12px;
     right: ${BAG_GUTTER}px;
@@ -3863,6 +4027,8 @@ const HiddenNote = styled.span`
     clip: rect(0 0 0 0);
     clip-path: inset(50%);
     white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
 `
 
 const NameTag = styled.div`
@@ -4381,6 +4547,69 @@ const TrackerTitle = styled.div`
     pointer-events: auto;
     color: #fff;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.85);
+`
+
+const OnboardCard = styled.div`
+    position: absolute;
+    z-index: 8;
+    left: 12px;
+    top: 128px;
+    max-width: min(220px, calc(100% - 124px));
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(280px, calc(100% - 124px));
+    padding: 4px 4px 4px 10px;
+    border-radius: 14px;
+    background: rgba(15, 20, 24, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f7f1e4;
+    pointer-events: auto;
+`
+
+const OnboardText = styled.div`
+    font-size: 13px;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+`
+
+const FriendsDock = styled.div`
+    position: absolute;
+    z-index: 7;
+    left: 12px;
+    top: 228px;
+    width: min(124px, calc(100% - 124px));
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    border-radius: 12px;
+    background: rgba(15, 20, 24, 0.42);
+    color: #f7f1e4;
+    pointer-events: auto;
+    font-size: 11px;
+`
+
+const FriendRow = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 4px;
+`
+
+const OnboardSkip = styled.button`
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f7f1e4;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 800;
 `
 
 const LogSheet = styled.div`

@@ -189,17 +189,20 @@ export async function registerWorldOnline(record: SavedWorld): Promise<boolean> 
     }
 }
 
-export async function fetchOnlineWorlds(): Promise<{ worlds: Array<{ id: string, code?: string, name: string, biome: string, players?: number, online?: number, hostStatus?: string, hostPeerId?: string }>, offline: boolean }> {
-    const base = worldsBackendBase()
+export async function fetchOnlineWorlds(): Promise<{ worlds: Array<{ id: string, code?: string, name: string, biome: string, players?: number, online?: number, hostStatus?: string, hostPeerId?: string, creator?: string, visits?: number, likes?: number, featured?: boolean, createdAt?: number }>, offline: boolean }> {
     const urls = []
+    const base = worldsBackendBase()
     if (base.length > 0) urls.push(base + '/worlds')
     urls.push('/api/worlds')
     for (let i = 0; i < urls.length; i++) {
         try {
             const response = await fetch(urls[i], { cache: 'no-store' })
             if (!response.ok) continue
+            const type = response.headers.get('content-type') || ''
+            if (type.indexOf('json') < 0) continue
             const data = await response.json()
-            const worlds = Array.isArray(data) ? data : (data && Array.isArray(data.worlds) ? data.worlds : [])
+            const worlds = Array.isArray(data) ? data : (data && Array.isArray(data.worlds) ? data.worlds : null)
+            if (worlds == null) continue
             return { worlds, offline: false }
         } catch (err) {
             // Try the next directory.

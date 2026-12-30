@@ -143,7 +143,7 @@ for (const size of viewports) {
             await page.locator('[data-avatar-save]').click({ force: true })
             await expect(page.locator('[data-avatar-customizer]')).toHaveCount(0)
             const stored = await page.evaluate(() => window.localStorage.getItem('ow-avatar-look-v1'))
-            expect(stored || '').toContain('umber')
+            expect(stored || '').toContain('#8d5524')
             expect(stored || '').toContain('brim')
 
             await page.goto('about:blank')

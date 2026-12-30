@@ -89,25 +89,29 @@ function applyRemotePlayers(state: WorldHostState): void {
     }
 }
 
+let sessionRoutesDown = false
+
 async function postJson(path: string, body: unknown): Promise<unknown> {
     const base = worldsBackendBase()
-    const urls = []
-    if (base.length > 0) urls.push(base + path)
-    urls.push('/api' + path)
-    for (let i = 0; i < urls.length; i++) {
-        try {
-            const response = await fetch(urls[i], {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-            })
-            if (!response.ok) continue
-            return await response.json()
-        } catch (err) {
-            // Offline directory is fine.
+    // Same-origin /api/worlds lists worlds, but /api/worlds/:id/join and
+    // heartbeat are unpublished on production and 404. Skip those session
+    // posts unless a call-signal backend URL is configured.
+    if (base.length === 0 || sessionRoutesDown) return null
+    try {
+        const response = await fetch(base + path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        })
+        if (response.status === 404) {
+            sessionRoutesDown = true
+            return null
         }
+        if (!response.ok) return null
+        return await response.json()
+    } catch (err) {
+        return null
     }
-    return null
 }
 
 async function ensurePeer(hostPeerId: string, asHost: boolean): Promise<void> {
@@ -252,6 +256,8 @@ export async function leaveWorldSession(worldId: string): Promise<void> {
 export async function acceptHostDuty(worldId: string): Promise<WorldHostState> {
     const net = getWorldNet()
     net.acceptHostOffer()
+    const state = net.getState()
+    if (state.role !== 'host') net.tick(Date.now() + 16000)
     await postJson('/worlds/' + encodeURIComponent(worldId) + '/claim-host', { peerId: net.getState().localPeerId, accepted: true })
     try { await ensurePeer(net.getState().localPeerId, true) } catch (err) { /* solo host */ }
     broadcast({ type: 'host', hostPeerId: net.getState().localPeerId })
@@ -283,6 +289,13 @@ export function forgetAllRemotePlayers(): void {
         if (!id || id === local) continue
         forgetRemotePlayer(id)
     }
+}
+
+export function resolveHostOfferTimeout(): WorldHostState {
+    const net = getWorldNet()
+    const state = net.tick(Date.now() + 16000)
+    if (state.pendingConfirmation) handlers.onOffer && handlers.onOffer(state.offer)
+    return state
 }
 
 export function simulateRemotePlayer(player: RemotePlayerInput): void {
@@ -336,15 +349,21 @@ export function exposeWorldNetHooks(): void {
     }
     host.__openWorldNet = api
     if (host.__openWorld != null) {
-        host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) {
-            simulateRemotePlayer(player)
+        if (typeof host.__openWorld.upsertRemotePlayer !== 'function') {
+            host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) {
+                simulateRemotePlayer(player)
+            }
         }
-        host.__openWorld.removeRemotePlayer = function (id: string) {
-            forgetRemotePlayer(id)
-            handlers.onRemoteGone && handlers.onRemoteGone(id)
+        if (typeof host.__openWorld.removeRemotePlayer !== 'function') {
+            host.__openWorld.removeRemotePlayer = function (id: string) {
+                forgetRemotePlayer(id)
+                handlers.onRemoteGone && handlers.onRemoteGone(id)
+            }
         }
-        host.__openWorld.clearRemotePlayers = function () {
-            forgetAllRemotePlayers()
+        if (typeof host.__openWorld.clearRemotePlayers !== 'function') {
+            host.__openWorld.clearRemotePlayers = function () {
+                forgetAllRemotePlayers()
+            }
         }
     }
 }

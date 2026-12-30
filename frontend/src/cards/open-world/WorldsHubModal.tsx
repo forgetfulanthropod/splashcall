@@ -10,14 +10,24 @@ import {
     SavedWorld,
     shareUrlFor,
     specFromSaved,
+    worldsBackendBase,
 } from './worlds-store'
 import { WorldSpec } from './spec'
 import WorldThumb from './WorldThumb'
+import {
+    asCard,
+    isLiked,
+    loadDirectory,
+    mergeCards,
+    recordVisit,
+    sortWorldCards,
+    toggleLike,
+    WorldCard,
+} from './world-cards'
+import { addFriend, COMING_SOON, Friend, joinFriend, listFriends } from './friends-store'
 
-type Tab = 'create' | 'share' | 'browse' | 'meet' | 'wdl' | 'assets'
+type Tab = 'create' | 'share' | 'browse' | 'featured' | 'popular' | 'new' | 'friends' | 'meet' | 'wdl' | 'assets'
 type Biome = 'Meadow' | 'Beach' | 'Dunes' | 'Frost' | 'Ember'
-
-type OnlineWorld = { id: string, code?: string, name: string, biome: string, players?: number, online?: number, hostStatus?: string }
 
 type MeetPlayer = { id: string, name: string, isHost?: boolean, rttMs?: number }
 
@@ -36,6 +46,13 @@ type Props = {
 }
 
 const BIOMES: Biome[] = ['Meadow', 'Beach', 'Dunes', 'Frost', 'Ember']
+const TABS: Tab[] = ['featured', 'popular', 'new', 'friends', 'create', 'share', 'browse', 'meet', 'wdl', 'assets']
+
+function tabLabel(id: Tab): string {
+    if (id === 'wdl') return 'WDL'
+    if (id === 'new') return 'New'
+    return id.charAt(0).toUpperCase() + id.slice(1)
+}
 
 export default function WorldsHubModal(props: Props): JSX.Element | null {
     const [tab, setTab] = useState<Tab>('create')
@@ -44,27 +61,47 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
     const [prompt, setPrompt] = useState('')
     const [joinCode, setJoinCode] = useState('')
     const [toast, setToast] = useState('')
-    const [online, setOnline] = useState<OnlineWorld[]>([])
     const [offlineNote, setOfflineNote] = useState(false)
     const [saved, setSaved] = useState<SavedWorld[]>(() => listSavedWorlds())
+    const [cards, setCards] = useState<WorldCard[]>(() => mergeCards([], listSavedWorlds()))
+    const [onlineCards, setOnlineCards] = useState<WorldCard[]>([])
+    const [friends, setFriends] = useState<Friend[]>(() => listFriends())
+    const [joinNote, setJoinNote] = useState('')
+    const [editingId, setEditingId] = useState('')
     const [editor, setEditor] = useState(() => serializeWdl(props.wdl))
     const [assetError, setAssetError] = useState('')
     const parsed = useMemo(() => parseWdl(editor), [editor])
+    const onlineReady = worldsBackendBase().length > 0
 
     useEffect(() => {
         if (!props.open) return
-        setSaved(listSavedWorlds())
+        const mine = listSavedWorlds()
+        setSaved(mine)
+        setFriends(listFriends())
         setEditor(serializeWdl(props.wdl))
-        fetchOnlineWorlds().then(result => {
-            setOnline(result.worlds)
-            setOfflineNote(result.offline || result.worlds.length === 0)
+        setJoinNote('')
+        loadDirectory({
+            saved: mine,
+            backendUrl: worldsBackendBase(),
+            sameOrigin: true,
+        }).then(result => {
+            setCards(result.cards)
+            setOfflineNote(result.offline)
+        }).catch(() => {
+            setCards(mergeCards([], mine))
+            setOfflineNote(true)
         })
+        fetchOnlineWorlds().then(dir => {
+            setOnlineCards(dir.offline ? [] : dir.worlds.map(world => asCard(world, { creator: world.creator || 'Traveler' })))
+            if (!dir.offline) setOfflineNote(false)
+        }).catch(() => setOnlineCards([]))
     }, [props.open, props.wdl])
 
     if (!props.open) return null
 
     const current = props.current
     const share = current == null ? null : shareUrlFor(current)
+    const shown = tab === 'featured' || tab === 'popular' || tab === 'new' ? sortWorldCards(cards, tab) : cards
 
     async function copy(text: string): Promise<void> {
         try {
@@ -135,6 +172,7 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
         if (file == null) return
         const check = validateWorldAsset(file)
         if (!check.ok) {
+            setToast('')
             setAssetError(check.error || 'That file is not allowed.')
             return
         }
@@ -154,6 +192,21 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
         reader.readAsDataURL(file)
     }
 
+    function playCard(card: WorldCard): void {
+        recordVisit(card.id)
+        const owned = saved.filter(world => world.id === card.id || world.code === card.code)[0]
+        if (owned != null) {
+            props.onPlay(owned, specFromSaved(owned))
+            return
+        }
+        const world = createLocalWorld({ name: card.name, biome: card.biome, seed: hashSeed(card.id) })
+        props.onPlay(world, specFromSaved(world))
+    }
+
+    function refreshCards(): void {
+        setCards(mergeCards([], listSavedWorlds()))
+    }
+
     return <Scrim data-worlds-hub data-game-ui onPointerDown={event => event.stopPropagation()}>
         <Sheet role="dialog" aria-label="Worlds">
             <Head>
@@ -161,16 +214,56 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
                 <Close type="button" data-worlds-hub-close onClick={props.onClose}>Close</Close>
             </Head>
             <Tabs>
-                {(['create', 'share', 'browse', 'meet', 'wdl', 'assets'] as Tab[]).map(id => (
+                {TABS.map(id => (
                     <TabBtn
                         key={id}
                         type="button"
                         data-worlds-tab={id}
+                        data-worlds-sort={id === 'featured' || id === 'popular' || id === 'new' ? id : undefined}
                         $on={tab === id}
                         onClick={() => setTab(id)}
-                    >{id === 'wdl' ? 'WDL' : id.charAt(0).toUpperCase() + id.slice(1)}</TabBtn>
+                    >{tabLabel(id)}</TabBtn>
                 ))}
             </Tabs>
+            {(tab === 'featured' || tab === 'popular' || tab === 'new') && <Section data-worlds-cards={tab}>
+                {offlineNote && <Note data-worlds-offline-note>Online directory activates when a server is configured. Saved worlds still work offline.</Note>}
+                {shown.map(card => (
+                    <WorldCardView
+                        key={card.id}
+                        card={card}
+                        liked={card.liked === true || isLiked(card.id)}
+                        editing={editingId === card.id}
+                        onLike={() => { toggleLike(card.id); refreshCards() }}
+                        onPlay={() => playCard(card)}
+                        onEdit={() => {
+                            setEditingId(card.id)
+                            setTab('wdl')
+                        }}
+                    />
+                ))}
+            </Section>}
+            {tab === 'friends' && <Section data-friends-list>
+                {(!onlineReady || joinNote !== '') && <Note data-online-coming-soon>{joinNote || COMING_SOON}</Note>}
+                {friends.length === 0 && <Note>No friends yet. Add someone from world chat.</Note>}
+                {friends.map(friend => (
+                    <Card key={friend.id} data-friend={friend.id}>
+                        <strong>{friend.name}</strong>
+                        <span data-friend-status>{friend.worldName || friend.worldId || 'In a world'} · {onlineReady && friend.online ? 'online' : 'offline'}</span>
+                        <Primary
+                            type="button"
+                            data-join-friend={friend.id}
+                            onClick={() => {
+                                const result = joinFriend(friend, { backend: onlineReady })
+                                if (!result.online) {
+                                    setJoinNote(result.note || COMING_SOON)
+                                    return
+                                }
+                                if (result.worldId) props.onJoinRef(result.worldId)
+                            }}
+                        >Join Friend</Primary>
+                    </Card>
+                ))}
+            </Section>}
             {tab === 'create' && <Section data-worlds-create>
                 <Label>World name</Label>
                 <Field data-worlds-name value={name} onChange={event => setName(event.target.value)} />
@@ -205,23 +298,29 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
             </Section>}
             {tab === 'browse' && <Section data-worlds-browse>
                 {offlineNote && <Note data-worlds-offline-note>Online directory activates when a server is configured. Saved worlds still work offline.</Note>}
-                {online.map(world => (
-                    <Card key={world.id} data-worlds-online={world.id} data-world-card={world.id}>
-                        <WorldThumb wdl={proceduralWdl({ name: world.name, biome: world.biome })} label={world.name} />
-                        <strong>{world.name}</strong>
-                        <span>{world.biome} · {world.players || world.online || 0} online · {world.hostStatus || 'idle'}</span>
-                        <Primary type="button" data-worlds-join={world.id} onClick={() => props.onJoinRef(world.code || world.id)}>Join</Primary>
-                    </Card>
+                {(onlineCards.length > 0 ? onlineCards : cards).map(card => (
+                    <WorldCardView
+                        key={card.id}
+                        card={card}
+                        liked={card.liked === true || isLiked(card.id)}
+                        editing={editingId === card.id}
+                        onLike={() => { toggleLike(card.id); refreshCards() }}
+                        onPlay={() => playCard(card)}
+                        onEdit={() => {
+                            setEditingId(card.id)
+                            setTab('wdl')
+                        }}
+                    />
                 ))}
                 {saved.map(world => (
-                    <Card key={world.id} data-worlds-saved={world.id} data-world-card={world.id}>
+                    <Card key={'saved-' + world.id} data-worlds-saved={world.id} data-world-card={world.id}>
                         <WorldThumb wdl={world.wdl} label={world.name} />
                         <strong>{world.name}</strong>
                         <span>{world.biome} · {world.code}</span>
                         <Primary type="button" onClick={() => props.onPlay(world, specFromSaved(world))}>Join</Primary>
                     </Card>
                 ))}
-                {saved.length === 0 && online.length === 0 && <Card data-worlds-saved="local-meadow" data-world-card="local-meadow">
+                {saved.length === 0 && onlineCards.length === 0 && cards.length === 0 && <Card data-worlds-saved="local-meadow" data-world-card="local-meadow">
                     <WorldThumb wdl={props.wdl} label={props.wdl.meta && props.wdl.meta.name ? props.wdl.meta.name : 'Meadow'} />
                     <strong>{props.wdl.meta && props.wdl.meta.name ? props.wdl.meta.name : 'Meadow'}</strong>
                     <span>Local world snapshot</span>
@@ -235,6 +334,11 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
                     <Card key={player.id} data-worlds-player={player.id}>
                         <strong>{player.name}{player.isHost ? ' · Host' : ''}</strong>
                         <span>{player.rttMs != null ? Math.round(player.rttMs) + ' ms' : 'local'}</span>
+                        {player.id !== 'local' && player.name !== 'You' && <Ghost type="button" data-add-friend={player.id} onClick={() => {
+                            addFriend({ id: player.id, name: player.name, worldId: current == null ? '' : current.id, worldName: current == null ? '' : current.name })
+                            setFriends(listFriends())
+                            setToast('Friend added')
+                        }}>Add friend</Ghost>}
                     </Card>
                 ))}
                 <Row>
@@ -247,7 +351,7 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
                 <Status data-wdl-status $ok={parsed.ok}>{parsed.ok ? 'WDL v1 looks good' : parsed.errors.join(' ')}</Status>
                 <Editor data-wdl-editor value={editor} onChange={event => setEditor(event.target.value)} spellCheck={false} />
                 <Row>
-                    <Primary type="button" data-wdl-apply onClick={() => {
+                    <Primary type="button" data-wdl-apply disabled={!parsed.ok} onClick={() => {
                         const next = parseWdl(editor)
                         if (!next.ok) return
                         props.onWdl(next.wdl)
@@ -281,13 +385,52 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
     </Scrim>
 }
 
+function WorldCardView(props: {
+    card: WorldCard
+    liked: boolean
+    editing: boolean
+    onLike: () => void
+    onPlay: () => void
+    onEdit: () => void
+}): JSX.Element {
+    const card = props.card
+    return <Card data-world-card={card.id} data-worlds-online={card.id} data-worlds-saved={card.owned ? card.id : undefined}>
+        <CardTop>
+            <WorldThumb wdl={proceduralWdl({ name: card.name, biome: card.biome, seed: hashSeed(card.id) })} label={card.name} />
+            <div>
+                <strong>{card.name}</strong>
+                <Meta data-world-card-meta>
+                    {card.creator} · <span data-world-visits>{card.visits}</span> visits · <span data-world-likes>{card.likes}</span> likes · {card.players} playing
+                </Meta>
+            </div>
+        </CardTop>
+        <Row>
+            <Primary type="button" data-worlds-join={card.id} data-world-play={card.id} onClick={props.onPlay}>Play</Primary>
+            <Ghost type="button" data-world-edit={card.id} onClick={props.onEdit}>Edit</Ghost>
+            <Ghost type="button" data-world-like={card.id} onClick={props.onLike}>{props.liked ? 'Liked' : 'Like'}</Ghost>
+        </Row>
+    </Card>
+}
+
+function hashSeed(text: string): number {
+    let hash = 2166136261
+    for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i)
+        hash = Math.imul(hash, 16777619)
+    }
+    return hash >>> 0
+}
+
 export function worldsHubValidate(raw: unknown): boolean {
     return validateWdl(raw).ok
 }
 
 const Scrim = styled.div`
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 0;
+    right: 96px;
+    bottom: 112px;
     z-index: 12;
     background: rgba(8, 12, 16, 0.35);
     pointer-events: auto;
@@ -389,7 +532,9 @@ const Chip = styled.button<{ $on?: boolean }>`
 `
 
 const Primary = styled.button`
+    min-width: 44px;
     min-height: 44px;
+    padding: 0 10px;
     border-radius: 12px;
     border: 1px solid rgba(246, 224, 94, 0.55);
     background: rgba(246, 224, 94, 0.18);
@@ -399,6 +544,7 @@ const Primary = styled.button`
 `
 
 const Ghost = styled.button`
+    min-width: 44px;
     min-height: 44px;
     border-radius: 12px;
     border: 1px solid rgba(255, 255, 255, 0.16);
@@ -426,6 +572,25 @@ const Card = styled.div`
     border-radius: 12px;
     background: rgba(255, 255, 255, 0.05);
     font-size: 12px;
+`
+
+const CardTop = styled.div`
+    display: flex;
+    gap: 8px;
+    align-items: center;
+`
+
+const Swatch = styled.div`
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    flex: 0 0 44px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+`
+
+const Meta = styled.div`
+    font-size: 11px;
+    opacity: 0.85;
 `
 
 const Status = styled.div<{ $ok: boolean }>`

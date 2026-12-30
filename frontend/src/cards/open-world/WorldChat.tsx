@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import styled from 'styled-components'
 import { WorldChatEntry } from './world-host'
+import { addFriend, isFriend } from './friends-store'
 
 type PlayerRow = { id: string, name: string, isHost?: boolean, rttMs?: number }
 
@@ -9,10 +10,13 @@ type Props = {
     onToggle: () => void
     messages: WorldChatEntry[]
     players: PlayerRow[]
+    worldId?: string
+    worldName?: string
     onSend: (text: string) => void
+    onFriend?: (player: PlayerRow) => void
 }
 
-const QUICK = ['Wave', 'Follow me', 'Nice!']
+const QUICK = ['Follow me', 'Nice!']
 const EMOTES = [
     { id: 'wave', label: 'Wave' },
     { id: 'dance', label: 'Dance' },
@@ -21,6 +25,7 @@ const EMOTES = [
 
 export default function WorldChat(props: Props): JSX.Element {
     const [draft, setDraft] = useState('')
+    const [friendTick, setFriendTick] = useState(0)
     return <>
         <ChatToggle
             type="button"
@@ -34,11 +39,28 @@ export default function WorldChat(props: Props): JSX.Element {
         {props.open && <ChatPanel data-world-chat data-game-ui>
             <ChatHead>World chat</ChatHead>
             <PlayerList data-world-chat-players>
-                {props.players.map(player => (
-                    <PlayerRow key={player.id}>
-                        {player.name}{player.isHost ? ' · Host' : ''}{player.rttMs != null ? ' · ' + Math.round(player.rttMs) + ' ms' : ''}
+                {props.players.map(player => {
+                    const self = player.id === 'local' || player.name === 'You'
+                    const friended = !self && isFriend(player.id)
+                    return <PlayerRow key={player.id + '-' + friendTick} data-world-chat-player={player.id}>
+                        <span>{player.name}{player.isHost ? ' · Host' : ''}{player.rttMs != null ? ' · ' + Math.round(player.rttMs) + ' ms' : ''}</span>
+                        {!self && <AddFriend
+                            type="button"
+                            data-add-friend={player.id}
+                            onPointerDown={stop}
+                            onClick={() => {
+                                addFriend({
+                                    id: player.id,
+                                    name: player.name,
+                                    worldId: props.worldId || '',
+                                    worldName: props.worldName || '',
+                                })
+                                setFriendTick(n => n + 1)
+                                props.onFriend?.(player)
+                            }}
+                        >{friended ? 'Friends' : 'Add friend'}</AddFriend>}
                     </PlayerRow>
-                ))}
+                })}
             </PlayerList>
             <Feed data-world-chat-feed>
                 {props.messages.length === 0 && <Empty>No messages yet.</Empty>}
@@ -46,7 +68,7 @@ export default function WorldChat(props: Props): JSX.Element {
                     <FeedLine key={message.id} data-world-chat-line={message.kind}>
                         <strong>{message.name}</strong>
                         {' '}
-                        {message.kind === 'emote' ? ('/e ' + (message.emote || message.text)) : message.text}
+                        {emoteLine(message)}
                     </FeedLine>
                 ))}
             </Feed>
@@ -92,6 +114,12 @@ export default function WorldChat(props: Props): JSX.Element {
             </Composer>
         </ChatPanel>}
     </>
+}
+
+function emoteLine(message: WorldChatEntry): string {
+    if (message.kind !== 'emote') return message.text
+    const raw = String(message.text || message.emote || 'wave').replace(/^\/e(?:mote)?\s+/i, '').trim()
+    return raw.toLowerCase()
 }
 
 function stop(event: React.PointerEvent): void {
@@ -143,12 +171,30 @@ const ChatHead = styled.div`
 const PlayerList = styled.div`
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
     font-size: 11px;
     opacity: 0.9;
 `
 
-const PlayerRow = styled.div``
+const PlayerRow = styled.div`
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+`
+
+const AddFriend = styled.button`
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f7f1e4;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+`
 
 const Feed = styled.div`
     overflow: auto;
