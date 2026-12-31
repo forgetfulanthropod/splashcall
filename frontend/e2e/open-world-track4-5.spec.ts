@@ -467,9 +467,11 @@ test.describe('PENDING Track 5 (splash3): Designer polish, avatar customizer, WD
         await page.locator('[data-worlds-tab="browse"]').click({ force: true })
         const thumb = page.locator('[data-world-card] [data-world-thumb]').first()
         await expect(thumb).toBeVisible()
-        const box = await thumb.boundingBox()
-        expect(box!.width).toBeGreaterThan(0)
-        expect(box!.height).toBeGreaterThan(0)
+        // Directory fetch can replace the first card between visible and measure.
+        await expect.poll(async () => {
+            const box = await thumb.boundingBox()
+            return box == null ? 0 : Math.min(box.width, box.height)
+        }, { timeout: 8000 }).toBeGreaterThan(0)
     })
 
     test('T5-LOAD-02 Pixel 7 cold Open World load under 2.5 s locally (CI SwiftShader build < 7500 ms)', async ({ page }) => {
