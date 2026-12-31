@@ -60,6 +60,7 @@ import {
     WORLD_GROUND_SEGMENTS,
     WORLD_GROUND_SIZE,
 } from './constants'
+import { currentPhoneRender } from './phone-render'
 import { calmAll, glideStep, GLIDE_FORWARD, GRAVITY, homeMood, JUMP_SPEED, nearestStrike, NpcState, RUN_SPEED, stepNpc, strikeReport, STRIKE_REACH, strikeDamage, WALK_SPEED } from './game'
 import { fallenDrawOffset, gemSeatY, settleFallenY, slopeTilt, starSeatY } from './fallen'
 import { bindTerrainLayout, pondRimY, pondWaterY, slopeDegrees, slopeGradient, terrainHeight } from './terrain'
@@ -399,12 +400,13 @@ export function mountWorld(
     delete canvas.dataset.ready
 
     const renderer = rendererFor(canvas)
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap()))
+    const mobileGpu = isMobileGpu()
+    const renderProfile = currentPhoneRender(WORLD_GROUND_SEGMENTS)
+    renderer.setPixelRatio(renderProfile.pixelRatio)
     renderer.outputEncoding = THREE.sRGBEncoding
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 0.92
-    const mobileGpu = isMobileGpu()
-    renderer.shadowMap.enabled = !mobileGpu
+    renderer.shadowMap.enabled = renderProfile.shadows
     renderer.shadowMap.type = mobileGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
     const scene = new THREE.Scene()
     const dressFog = spec.dressing != null ? spec.dressing.fog : null
@@ -425,7 +427,7 @@ export function mountWorld(
     scene.add(ambient)
     const sun = new THREE.DirectionalLight(look.sun, look.sunIntensity)
     sun.color.convertSRGBToLinear()
-    sun.castShadow = true
+    sun.castShadow = renderProfile.shadows
     sun.shadow.mapSize.set(mobileGpu ? 512 : 1024, mobileGpu ? 512 : 1024)
     sun.shadow.bias = -0.00028
     sun.shadow.normalBias = 0.05
@@ -441,7 +443,7 @@ export function mountWorld(
 
     const landmarkList = Array.isArray(spec.landmarks) ? spec.landmarks : []
     const waterMarks = landmarkList.map(mark => ({ id: mark.id, kind: mark.kind, x: mark.x, z: mark.z, r: mark.r }))
-    const ground = makeGround(spec, texturePixels, waterMarks)
+    const ground = makeGround(spec, texturePixels, waterMarks, renderProfile.groundSegments)
     scene.add(ground)
     const art = createWorldArt(scene, spec, waterMarks, heightAt)
     if (mobileGpu) {
@@ -1102,6 +1104,9 @@ export function mountWorld(
     observer.observe(canvas)
 
     let presented = 0
+    let tuneSamples = 0
+    let tuneAccum = 0
+    let tuned = false
     let sampleRequest: { x: number, y: number, resolve: (pixel: { r: number, g: number, b: number, luma: number }) => void } | null = null
     function frame(): void {
         raf = requestAnimationFrame(frame)
@@ -1231,6 +1236,19 @@ export function mountWorld(
             }
         }
         renderer.render(scene, camera)
+        if (!tuned && mobileGpu && presented > 8 && renderer.getPixelRatio() > 0.85) {
+            tuneAccum += dt
+            tuneSamples += 1
+            if (tuneSamples >= 18) {
+                tuned = true
+                if (tuneAccum / tuneSamples > 0.022) {
+                    renderer.setPixelRatio(0.75)
+                    resize()
+                }
+            }
+        } else if (!tuned && presented > 30) {
+            tuned = true
+        }
         if (sampling != null) {
             sampleRequest = null
             localRoot.visible = true
@@ -5207,10 +5225,10 @@ function spawnPathStory(
     if (rockPlaced > 0) scene.add(rocks)
 }
 
-function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, x: number, z: number, r: number }[]): THREE.Mesh {
+function makeGround(spec: WorldSpec, pixels: Uint8Array, marks: { kind: string, x: number, z: number, r: number }[], segments?: number): THREE.Mesh {
     bindTerrainLayout(spec)
     const size = WORLD_GROUND_SIZE
-    const seg = WORLD_GROUND_SEGMENTS
+    const seg = segments != null && segments > 8 ? segments : WORLD_GROUND_SEGMENTS
     const geo = new THREE.PlaneGeometry(size, size, seg, seg)
     geo.rotateX(-Math.PI / 2)
     const positions = geo.attributes.position
@@ -5777,19 +5795,6 @@ function isMobileGpu(): boolean {
         // matchMedia can throw in odd embeds; fall through to width.
     }
     return window.innerWidth < 900
-}
-
-function pixelRatioCap(): number {
-    const nav = navigator as Navigator & { deviceMemory?: number }
-    const mem = nav.deviceMemory
-    const cores = navigator.hardwareConcurrency || 8
-    const mobile = isMobileGpu()
-    if (mobile) {
-        if ((mem != null && mem <= 4) || cores <= 4) return 1.25
-        return 1.5
-    }
-    if ((mem != null && mem <= 4) || cores <= 4) return 1.25
-    return 1.5
 }
 
 function dampAngle(current: number, target: number, dt: number, lambda: number): number {

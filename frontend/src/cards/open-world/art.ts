@@ -3,6 +3,7 @@ import { BufferGeometryUtils } from 'three/examples/jsm/utils/BufferGeometryUtil
 import { mulberry32 } from './rng'
 import { createSkyRig, paintSkyUniforms as paintRigSky, SkyRig } from './sky'
 import { TEXTURE_SIZE, WorldSpec } from './spec'
+import { currentPhoneRender, dressCount } from './phone-render'
 
 export type BiomeKind =
     | 'meadow'
@@ -654,32 +655,35 @@ export function makeGroundLife(
     const rand = mulberry32((seed ^ 0x9e3779b9) >>> 0)
     const dummy = new THREE.Object3D()
     const out: THREE.Object3D[] = []
-    const grassCount = kind === 'frost' ? 70 : kind === 'ember' || kind === 'dunes' || kind === 'bazaar' ? 90 : 140
+    const phone = currentPhoneRender()
+    const grassCount = dressCount(kind === 'frost' ? 70 : kind === 'ember' || kind === 'dunes' || kind === 'bazaar' ? 90 : 140, phone.detail)
     const grassMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.86,
         metalness: 0,
         side: THREE.DoubleSide,
     })
-    grassMat.onBeforeCompile = (shader) => {
-        shader.uniforms.uTime = { value: 0 }
-        grassMat.userData.windShader = shader
-        shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader
-        shader.vertexShader = shader.vertexShader.replace(
-            '#include <begin_vertex>',
-            [
+    if (phone.wind) {
+        grassMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = { value: 0 }
+            grassMat.userData.windShader = shader
+            shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader
+            shader.vertexShader = shader.vertexShader.replace(
                 '#include <begin_vertex>',
-                'float swayPhase = 0.0;',
-                '#ifdef USE_INSTANCING',
-                'swayPhase = instanceMatrix[3][0] * 0.55 + instanceMatrix[3][2] * 0.37;',
-                '#endif',
-                'float sway = sin(uTime * 1.35 + swayPhase) * 0.08 * max(transformed.y, 0.0);',
-                'transformed.x += sway;',
-                'transformed.z += sway * 0.45;',
-            ].join('\n')
-        )
+                [
+                    '#include <begin_vertex>',
+                    'float swayPhase = 0.0;',
+                    '#ifdef USE_INSTANCING',
+                    'swayPhase = instanceMatrix[3][0] * 0.55 + instanceMatrix[3][2] * 0.37;',
+                    '#endif',
+                    'float sway = sin(uTime * 1.35 + swayPhase) * 0.08 * max(transformed.y, 0.0);',
+                    'transformed.x += sway;',
+                    'transformed.z += sway * 0.45;',
+                ].join('\n')
+            )
+        }
+        grassMat.customProgramCacheKey = () => 'ow-ground-wind'
     }
-    grassMat.customProgramCacheKey = () => 'ow-ground-wind'
     const grass = new THREE.InstancedMesh(grassGeometry(), grassMat, grassCount)
     grass.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(grassCount * 3), 3)
     grass.userData.windMat = grassMat
@@ -711,29 +715,31 @@ export function makeGroundLife(
     grass.receiveShadow = true
     out.push(grass)
 
-    const flowerCount = kind === 'frost' ? 28 : 48
+    const flowerCount = dressCount(kind === 'frost' ? 28 : 48, phone.detail)
     const flowerGeo = new THREE.IcosahedronGeometry(0.055, 0)
     flowerGeo.translate(0, 0.16, 0)
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 })
-    flowerMat.onBeforeCompile = (shader) => {
-        shader.uniforms.uTime = { value: 0 }
-        flowerMat.userData.windShader = shader
-        shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader
-        shader.vertexShader = shader.vertexShader.replace(
-            '#include <begin_vertex>',
-            [
+    if (phone.wind) {
+        flowerMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uTime = { value: 0 }
+            flowerMat.userData.windShader = shader
+            shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader
+            shader.vertexShader = shader.vertexShader.replace(
                 '#include <begin_vertex>',
-                'float swayPhase = 0.0;',
-                '#ifdef USE_INSTANCING',
-                'swayPhase = instanceMatrix[3][0] * 0.62 + instanceMatrix[3][2] * 0.41;',
-                '#endif',
-                'float sway = sin(uTime * 1.55 + swayPhase) * 0.06 * max(transformed.y, 0.0);',
-                'transformed.x += sway;',
-                'transformed.z += sway * 0.5;',
-            ].join('\n')
-        )
+                [
+                    '#include <begin_vertex>',
+                    'float swayPhase = 0.0;',
+                    '#ifdef USE_INSTANCING',
+                    'swayPhase = instanceMatrix[3][0] * 0.62 + instanceMatrix[3][2] * 0.41;',
+                    '#endif',
+                    'float sway = sin(uTime * 1.55 + swayPhase) * 0.06 * max(transformed.y, 0.0);',
+                    'transformed.x += sway;',
+                    'transformed.z += sway * 0.5;',
+                ].join('\n')
+            )
+        }
+        flowerMat.customProgramCacheKey = () => 'ow-bloom-wind'
     }
-    flowerMat.customProgramCacheKey = () => 'ow-bloom-wind'
     const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount)
     flowers.userData.windMat = flowerMat
     flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)
@@ -1014,7 +1020,7 @@ export function createWorldArt(
                 waters[i].material.uniforms.uTime.value = t
                 waters[i].material.uniforms.uSunDir.value.copy(state.sunDir)
             }
-            if (particles != null) {
+            if (particles != null && particles.points.visible) {
                 particles.material.uniforms.uTime.value = t
                 const pos = particles.points.geometry.getAttribute('position') as THREE.BufferAttribute
                 for (let i = 0; i < particles.speeds.length; i++) {

@@ -207,6 +207,9 @@ export default function OpenWorld(): JSX.Element {
     const avatarLookRef = useRef(avatarLook)
     avatarLookRef.current = avatarLook
     const [field, setField] = useState({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
+    const fieldRef = useRef(field)
+    const maxHealthRef = useRef(100)
+    const placeUiAt = useRef(0)
     const [gliding, setGliding] = useState(false)
     const [compass, setCompass] = useState<{ glyph: string, left: number, quest: boolean, dist: number }[]>([])
     const [compassLead, setCompassLead] = useState<{ dist: number, arrow: string } | null>(null)
@@ -336,7 +339,10 @@ export default function OpenWorld(): JSX.Element {
         if (canvas == null) return undefined
         let alive = true
         setReady(false)
-        const world = mountWorld(canvas, inputRef.current, {
+        let world: WorldHandle | null = null
+        const frame = window.requestAnimationFrame(() => {
+            if (!alive) return
+            world = mountWorld(canvas, inputRef.current, {
             spec: session.spec,
             player: session.player,
             texturePixels: session.pixels,
@@ -460,15 +466,28 @@ export default function OpenWorld(): JSX.Element {
                     lastHealthRef.current = status.health
                     setHealth(status.health)
                 }
-                setMaxHealth(status.maxHealth)
-                setField({
+                const shown = fieldRef.current
+                const placeOnly = status.health === lastHealthRef.current
+                    && status.maxHealth === maxHealthRef.current
+                    && status.hostile === shown.hostile
+                    && status.peaceful === shown.peaceful
+                    && status.nearby === shown.nearby
+                    && status.radar === shown.radar
+                    && !status.respawned
+                const now = performance.now()
+                if (placeOnly && now - placeUiAt.current < 280) return
+                placeUiAt.current = now
+                maxHealthRef.current = status.maxHealth
+                fieldRef.current = {
                     hostile: status.hostile,
                     peaceful: status.peaceful,
                     nearby: status.nearby,
                     radar: status.radar,
                     x: status.x,
                     z: status.z,
-                })
+                }
+                setMaxHealth(status.maxHealth)
+                setField(fieldRef.current)
                 if (spawnRef.current == null) spawnRef.current = { x: status.x, z: status.z }
                 const talking = dialogueRef.current != null
                 const event = detectOnboardingEvent(onboardRef.current, {
@@ -493,9 +512,11 @@ export default function OpenWorld(): JSX.Element {
         worldRef.current = world
         const handle = world as WorldHandle & { applyAvatarLook?: (value: unknown) => void }
         window.requestAnimationFrame(() => handle.applyAvatarLook?.(avatarLookRef.current))
+        })
         return () => {
             alive = false
-            world.dispose()
+            window.cancelAnimationFrame(frame)
+            if (world != null) world.dispose()
             worldRef.current = null
         }
         // Remount only when a new world is shown. AI details call applyLayer in place.
@@ -1654,7 +1675,8 @@ export default function OpenWorld(): JSX.Element {
         setDialogue(null)
         setBiomesOpen(false)
         setWorldOpen(false)
-        setField({ hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 })
+        fieldRef.current = { hostile: 0, peaceful: 0, nearby: '', radar: '', x: 0, z: 0 }
+        setField(fieldRef.current)
         const stats = statTotals(baseStats(spec.weapon.damage), emptyLoadout(), catalogFrom(spec))
         kitRef.current.attack = stats.attack
         kitRef.current.defense = stats.defense

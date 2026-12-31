@@ -3,6 +3,7 @@ import { BufferGeometryUtils } from 'three/examples/jsm/utils/BufferGeometryUtil
 import { BiomeKind, inWater, LandmarkSpot } from './art'
 import { mulberry32 } from './rng'
 import { ASSET_INFO, Placement, WorldSpec } from './spec'
+import { currentPhoneRender, dressCount } from './phone-render'
 
 export type HeightAt = (x: number, z: number) => number
 
@@ -595,14 +596,15 @@ export function makeGroundCover(
     const rand = mulberry32((seed ^ 0x9e3779b9) >>> 0)
     const dummy = new THREE.Object3D()
     const out: THREE.Object3D[] = []
-    const grassCount = kind === 'frost' ? 28 : kind === 'ember' || kind === 'dunes' ? 80 : 220
+    const phone = currentPhoneRender()
+    const grassCount = dressCount(kind === 'frost' ? 28 : kind === 'ember' || kind === 'dunes' ? 80 : 220, phone.detail)
     const grassMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.88,
         metalness: 0,
         side: THREE.DoubleSide,
     })
-    windLook(grassMat)
+    if (phone.wind) windLook(grassMat)
     const grass = new THREE.InstancedMesh(grassClumpGeometry(), grassMat, grassCount)
     grass.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(grassCount * 3), 3)
     let placed = 0
@@ -634,10 +636,10 @@ export function makeGroundCover(
     grass.userData.windMat = grassMat
     out.push(grass)
 
-    const flowerCount = kind === 'meadow' || kind === 'village' ? 64 : kind === 'beach' ? 28 : kind === 'frost' ? 0 : 16
+    const flowerCount = dressCount(kind === 'meadow' || kind === 'village' ? 64 : kind === 'beach' ? 28 : kind === 'frost' ? 0 : 16, phone.detail)
     if (flowerCount > 0) {
         const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 })
-        windLook(flowerMat)
+        if (phone.wind) windLook(flowerMat)
         const flowers = new THREE.InstancedMesh(flowerGeometry(), flowerMat, flowerCount)
         flowers.userData.windMat = flowerMat
         flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(flowerCount * 3), 3)
@@ -968,8 +970,11 @@ export function spawnFoliage(
         depthWrite: true,
         opacity: 1,
     })
-    windLook(treeMat)
-    windMats.push(treeMat)
+    const phone = currentPhoneRender()
+    if (phone.wind) {
+        windLook(treeMat)
+        windMats.push(treeMat)
+    }
 
     const buckets: TreeSpot[][] = [[], [], [], []]
     for (let i = 0; i < trees.length; i++) {
