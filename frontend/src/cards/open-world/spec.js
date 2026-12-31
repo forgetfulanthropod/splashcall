@@ -1249,7 +1249,7 @@ function meadow() {
             { id: 'runner-band', name: 'Runner band', slot: 'accessory', attack: 0, defense: 0, speed: 2, hp: 0 },
         ],
         pickups: [
-            { item: 'meadow-blade', x: -0.67, z: -0.94 },
+            { item: 'meadow-blade', x: 2.42, z: 1.68 },
             { item: 'leaf-cap', x: 3.2, z: 2.4 },
             { item: 'berry', x: 3.5, z: -2.2 },
             { item: 'berry', x: 4.1, z: -1.6 },

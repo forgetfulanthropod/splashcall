@@ -645,7 +645,7 @@ function generateContent(seedText) {
         items: [bite],
         equipables: [wornA, wornB],
         pickups: [
-            { item: wornA.id, x: -0.67, z: -0.94 },
+            { item: wornA.id, x: 2.42, z: 1.68 },
             { item: bite.id, x: 2.4, z: -1.8 },
             { item: wornB.id, x: 3.1, z: 2.2 },
         ],

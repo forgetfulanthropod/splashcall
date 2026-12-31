@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { lookEquals, lookFromPresence, normalizeAvatarLook } from './avatar-look'
+import { ellipsizeName, wrapSpeechText } from './speech-clamp'
 import { findTraveler, makeTraveler, poseTraveler } from './traveler'
 
 export type RemoteEmoteAnim = 'wave' | 'dance' | 'cheer'
@@ -18,6 +20,12 @@ export type RemotePlayerInput = {
     emoteAt?: number
     chat?: string | null
     isHost?: boolean
+    look?: { color?: string, accent?: string, parts?: { hat?: string, face?: string, tunic?: string }, body?: string, hat?: string, tunic?: string, face?: string } | null
+    avatar?: { color?: string, accent?: string, parts?: { hat?: string, face?: string, tunic?: string } } | null
+    body?: string
+    hat?: string
+    tunic?: string
+    face?: string
 }
 
 export type RemotePlayerState = {
@@ -59,6 +67,8 @@ type RemoteAvatar = {
     chat: string | null
     nameplate: THREE.Sprite | null
     bubble: SpeechSprite | null
+    bubbleText: string | null
+    look: { color: string, accent: string, parts: { hat: string, face: string, tunic: string } } | null
     shadowIndex: number
 }
 
@@ -119,15 +129,15 @@ function makeCanvas(w: number, h: number): { canvas: HTMLCanvasElement, ctx: Can
     return { canvas, ctx }
 }
 
-export function makeNameplateSprite(name: string, isHost: boolean): THREE.Sprite | null {
+export function makeNameplateSprite(name: string, isHost: boolean, look?: { color?: string, accent?: string, parts?: { hat?: string, face?: string, tunic?: string } } | null): THREE.Sprite | null {
     const made = makeCanvas(512, 128)
     if (made == null) return null
     const ctx = made.ctx
     ctx.clearRect(0, 0, 512, 128)
-    const label = (name || 'Visitor').slice(0, 22)
+    const label = ellipsizeName(name || 'Visitor', 16)
     ctx.font = 'bold 44px sans-serif'
     const textW = Math.min(420, ctx.measureText(label).width)
-    const pillW = Math.max(160, textW + (isHost ? 78 : 48))
+    const pillW = Math.max(160, textW + (isHost ? 78 : 48) + (look != null ? 36 : 0))
     const x = (512 - pillW) / 2
     ctx.fillStyle = 'rgba(28, 24, 20, 0.72)'
     roundRect(ctx, x, 28, pillW, 72, 36)
@@ -141,9 +151,22 @@ export function makeNameplateSprite(name: string, isHost: boolean): THREE.Sprite
         ctx.font = 'bold 40px sans-serif'
         ctx.fillText('★', x + 18, 80)
     }
+    let textX = x + (isHost ? 62 : 24)
+    if (look != null) {
+        const clean = normalizeAvatarLook(look)
+        ctx.fillStyle = clean.accent
+        ctx.beginPath()
+        ctx.arc(textX + 12, 64, 12, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = clean.color
+        ctx.beginPath()
+        ctx.arc(textX + 12, 64, 7, 0, Math.PI * 2)
+        ctx.fill()
+        textX += 28
+    }
     ctx.fillStyle = '#fff8ea'
     ctx.font = 'bold 40px sans-serif'
-    ctx.fillText(label, x + (isHost ? 62 : 24), 80)
+    ctx.fillText(label, textX, 80)
     const texture = new THREE.CanvasTexture(made.canvas)
     texture.encoding = THREE.sRGBEncoding
     texture.needsUpdate = true
@@ -165,30 +188,32 @@ export function makeSpeechSprite(text: string): SpeechSprite | null {
     const made = makeCanvas(640, 220)
     if (made == null) return null
     const ctx = made.ctx
-    const line = String(text || '').slice(0, 48)
+    const lines = wrapSpeechText(text, 22)
     ctx.clearRect(0, 0, 640, 220)
-    ctx.font = 'bold 40px sans-serif'
-    const textW = Math.min(540, ctx.measureText(line).width)
-    const pillW = Math.max(180, textW + 56)
+    ctx.font = 'bold 36px sans-serif'
+    let textW = 120
+    for (let i = 0; i < lines.length; i++) textW = Math.max(textW, ctx.measureText(lines[i]).width)
+    const pillW = Math.max(180, Math.min(560, textW + 56))
+    const pillH = 46 + lines.length * 40
     const x = (640 - pillW) / 2
     ctx.fillStyle = '#fff6e4'
-    roundRect(ctx, x, 18, pillW, 118, 28)
+    roundRect(ctx, x, 18, pillW, pillH, 28)
     ctx.fill()
     ctx.strokeStyle = '#d7c4a2'
     ctx.lineWidth = 5
-    roundRect(ctx, x, 18, pillW, 118, 28)
+    roundRect(ctx, x, 18, pillW, pillH, 28)
     ctx.stroke()
     ctx.beginPath()
-    ctx.moveTo(320 - 16, 132)
-    ctx.lineTo(320, 168)
-    ctx.lineTo(320 + 16, 132)
+    ctx.moveTo(320 - 16, 18 + pillH - 4)
+    ctx.lineTo(320, 18 + pillH + 32)
+    ctx.lineTo(320 + 16, 18 + pillH - 4)
     ctx.closePath()
     ctx.fillStyle = '#fff6e4'
     ctx.fill()
     ctx.fillStyle = '#2a241c'
-    ctx.font = 'bold 38px sans-serif'
+    ctx.font = 'bold 36px sans-serif'
     ctx.textAlign = 'center'
-    ctx.fillText(line, 320, 92)
+    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 320, 58 + i * 38)
     const texture = new THREE.CanvasTexture(made.canvas)
     texture.encoding = THREE.sRGBEncoding
     texture.needsUpdate = true
@@ -306,6 +331,9 @@ export type RemoteAvatarSystem = {
     clear: () => void
     list: () => RemotePlayerState[]
     tick: (dt: number, time: number, reduceMotion: boolean) => void
+    bubbles: () => { id: string, text: string, x: number, y: number, z: number }[]
+    plates: () => { id: string, name: string, x: number, y: number, z: number, color: string }[]
+    sceneIds: () => string[]
     bindShadows: (field: ContactShadowField, startIndex: number) => void
     dispose: () => void
 }
@@ -357,9 +385,10 @@ export function createRemoteAvatarSystem(
 
     function ensureNameplate(avatar: RemoteAvatar): void {
         if (avatar.nameplate != null) return
-        const plate = makeNameplateSprite(avatar.name, avatar.isHost)
+        const plate = makeNameplateSprite(avatar.name, avatar.isHost, avatar.look)
         if (plate == null) return
         plate.position.set(0, 2.12, 0)
+        plate.visible = false
         avatar.root.add(plate)
         avatar.nameplate = plate
     }
@@ -373,8 +402,10 @@ export function createRemoteAvatarSystem(
         if (bubble == null) return
         bubble.born = now
         bubble.sprite.position.set(0, 2.52, 0)
+        bubble.sprite.visible = false
         avatar.root.add(bubble.sprite)
         avatar.bubble = bubble
+        avatar.bubbleText = text
     }
 
     function tintTraveler(traveler: THREE.Object3D, hex: string): void {
@@ -396,6 +427,7 @@ export function createRemoteAvatarSystem(
             const now = performance.now()
             const y = groundY(player)
             let avatar = avatars.get(player.id) || null
+            const incomingLook = lookFromPresence(player)
             if (avatar == null) {
                 const built = makeTraveler({
                     role: 'remote',
@@ -403,6 +435,7 @@ export function createRemoteAvatarSystem(
                     id: player.id,
                     biome,
                     tint: jewelToneFor(player.id, player.color),
+                    look: incomingLook,
                 })
                 const group = new THREE.Group()
                 group.name = 'remote-' + player.id
@@ -431,6 +464,8 @@ export function createRemoteAvatarSystem(
                     chat: player.chat == null ? null : player.chat,
                     nameplate: null,
                     bubble: null,
+                    bubbleText: null,
+                    look: incomingLook,
                     shadowIndex: allocSlot(),
                 }
                 avatars.set(player.id, avatar)
@@ -465,6 +500,24 @@ export function createRemoteAvatarSystem(
                 avatar.color = jewelToneFor(player.id, player.color)
                 tintTraveler(avatar.traveler, avatar.color)
             }
+            if (incomingLook != null && !lookEquals(incomingLook, avatar.look)) {
+                avatar.look = incomingLook
+                const rebuilt = makeTraveler({
+                    role: 'remote',
+                    name: avatar.name,
+                    id: avatar.id,
+                    biome,
+                    tint: avatar.color,
+                    look: incomingLook,
+                })
+                avatar.root.remove(avatar.traveler)
+                avatar.root.add(rebuilt.root)
+                avatar.traveler = rebuilt.root
+                avatar.mixer = rebuilt.mixer
+                disposeSprite(avatar.nameplate)
+                avatar.nameplate = null
+                ensureNameplate(avatar)
+            }
             const nextEmote = player.emote == null ? null : player.emote
             const nextChat = player.chat == null ? null : player.chat
             const nextAt = typeof player.emoteAt === 'number' ? player.emoteAt : avatar.emoteAt
@@ -485,7 +538,19 @@ export function createRemoteAvatarSystem(
             const avatar = avatars.get(id)
             if (avatar == null) return
             disposeSprite(avatar.nameplate)
+            avatar.nameplate = null
             if (avatar.bubble != null) disposeSprite(avatar.bubble.sprite)
+            avatar.bubble = null
+            avatar.bubbleText = null
+            avatar.root.traverse((obj) => {
+                const mesh = obj as THREE.Mesh
+                if (mesh.isMesh !== true) return
+                if (mesh.geometry != null) mesh.geometry.dispose()
+                const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+                for (let i = 0; i < list.length; i++) {
+                    if (list[i] != null) list[i].dispose()
+                }
+            })
             if (avatar.root.parent != null) avatar.root.parent.remove(avatar.root)
             if (shadows != null) shadows.hide(shadowBase + avatar.shadowIndex)
             freeSlots.push(avatar.shadowIndex)
@@ -512,6 +577,28 @@ export function createRemoteAvatarSystem(
             })
             return out
         },
+        plates(): { id: string, name: string, x: number, y: number, z: number, color: string }[] {
+            const out: { id: string, name: string, x: number, y: number, z: number, color: string }[] = []
+            const now = performance.now()
+            avatars.forEach((avatar) => {
+                const pose = currentPose(avatar, now)
+                const color = avatar.look != null ? avatar.look.color : avatar.color
+                out.push({ id: avatar.id, name: avatar.name, x: pose.x, y: pose.y, z: pose.z, color })
+            })
+            return out
+        },
+        sceneIds(): string[] {
+            const ids: string[] = []
+            avatars.forEach((_avatar, id) => ids.push(id))
+            for (let i = 0; i < root.children.length; i++) {
+                const name = root.children[i].name || ''
+                if (name.indexOf('remote-') === 0) {
+                    const id = name.slice(7)
+                    if (ids.indexOf(id) < 0) ids.push(id)
+                }
+            }
+            return ids
+        },
         tick(dt: number, time: number, reduceMotion: boolean): void {
             const now = performance.now()
             avatars.forEach((avatar) => {
@@ -533,6 +620,7 @@ export function createRemoteAvatarSystem(
                     if (age >= avatar.bubble.life) {
                         disposeSprite(avatar.bubble.sprite)
                         avatar.bubble = null
+                        avatar.bubbleText = null
                     } else {
                         const fade = age > avatar.bubble.life - 0.55 ? Math.max(0, (avatar.bubble.life - age) / 0.55) : 1
                         const pop = age < 0.16 ? 0.72 + age / 0.16 * 0.28 : 1
@@ -546,6 +634,16 @@ export function createRemoteAvatarSystem(
                 }
             })
             if (shadows != null) shadows.commit()
+        },
+        bubbles(): { id: string, text: string, x: number, y: number, z: number }[] {
+            const out: { id: string, text: string, x: number, y: number, z: number }[] = []
+            const now = performance.now()
+            avatars.forEach((avatar) => {
+                if (avatar.bubble == null || avatar.bubbleText == null) return
+                const pose = currentPose(avatar, now)
+                out.push({ id: avatar.id, text: avatar.bubbleText, x: pose.x, y: pose.y, z: pose.z })
+            })
+            return out
         },
         bindShadows(field: ContactShadowField, startIndex: number): void {
             shadows = field
@@ -572,21 +670,25 @@ function currentPose(avatar: RemoteAvatar, now: number): { x: number, y: number,
 export type LocalSpeechHandle = {
     set: (text: string | null) => void
     tick: (time: number, x: number, y: number, z: number, reduceMotion: boolean) => void
+    current: () => string | null
     dispose: () => void
 }
 
 export function createLocalSpeech(scene: THREE.Scene): LocalSpeechHandle {
     let bubble: SpeechSprite | null = null
+    let spoken: string | null = null
     return {
         set(text: string | null): void {
             if (bubble != null) {
                 disposeSprite(bubble.sprite)
                 bubble = null
             }
-            if (text == null || text.length === 0) return
-            bubble = makeSpeechSprite(text)
+            spoken = text == null || text.length === 0 ? null : text
+            if (spoken == null) return
+            bubble = makeSpeechSprite(spoken)
             if (bubble == null) return
             bubble.born = performance.now()
+            bubble.sprite.visible = false
             scene.add(bubble.sprite)
         },
         tick(time: number, x: number, y: number, z: number, reduceMotion: boolean): void {
@@ -596,6 +698,7 @@ export function createLocalSpeech(scene: THREE.Scene): LocalSpeechHandle {
             if (age >= bubble.life) {
                 disposeSprite(bubble.sprite)
                 bubble = null
+                spoken = null
                 return
             }
             const fade = age > bubble.life - 0.55 ? Math.max(0, (bubble.life - age) / 0.55) : 1
@@ -603,6 +706,9 @@ export function createLocalSpeech(scene: THREE.Scene): LocalSpeechHandle {
             mat.opacity = fade
             bubble.sprite.scale.set(1.85 * pop, 0.64 * pop, 1)
             bubble.sprite.position.set(x, y + 2.48 + (reduceMotion ? 0 : Math.sin(time * 2.2) * 0.03), z)
+        },
+        current(): string | null {
+            return bubble == null ? null : spoken
         },
         dispose(): void {
             if (bubble != null) disposeSprite(bubble.sprite)

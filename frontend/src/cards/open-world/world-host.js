@@ -171,6 +171,8 @@ function createWorldHost(options) {
                 emote: peer.emote || null,
                 emoteAt: peer.emoteAt || 0,
                 chat: peer.chat || null,
+                look: peer.look || null,
+                avatar: peer.avatar || peer.look || null,
                 isHost: peer.peerId === state.hostPeerId,
                 rttMs: peer.rttMs,
             }
@@ -281,6 +283,8 @@ function createWorldHost(options) {
                 emote: src.emote || null,
                 emoteAt: src.emoteAt || 0,
                 chat: src.chat || null,
+                look: src.look && typeof src.look === 'object' ? src.look : (prev.look || null),
+                avatar: src.avatar && typeof src.avatar === 'object' ? src.avatar : (src.look && typeof src.look === 'object' ? src.look : (prev.avatar || prev.look || null)),
             }
             publishPlayers()
             return api.getState()
@@ -314,6 +318,8 @@ function createWorldHost(options) {
             if (src.emote !== undefined) peer.emote = src.emote
             if (src.emoteAt != null) peer.emoteAt = Number(src.emoteAt) || 0
             if (src.chat !== undefined) peer.chat = src.chat
+            if (src.look !== undefined) peer.look = src.look && typeof src.look === 'object' ? src.look : peer.look
+            if (src.avatar !== undefined) peer.avatar = src.avatar && typeof src.avatar === 'object' ? src.avatar : peer.avatar
             publishPlayers()
             return api.getState()
         },

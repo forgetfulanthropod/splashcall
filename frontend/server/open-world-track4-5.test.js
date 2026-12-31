@@ -302,7 +302,7 @@ describe('PENDING Track 4 (splash2): onboarding, goal ribbon, world cards, frien
 })
 
 describe('PENDING Track 5 (splash3): avatar look and WDL thumbnails', function () {
-    test('T5-AVA-08 normalizeAvatarLook fills defaults, rejects unknown values, never throws, round-trips JSON', { todo: 'proposed avatar-look.js: normalizeAvatarLook(raw) -> { color, accent, parts }' }, function () {
+    test('T5-AVA-08 normalizeAvatarLook fills defaults, rejects unknown values, never throws, round-trips JSON', function () {
         const look = require('../src/cards/open-world/avatar-look')
         const base = look.normalizeAvatarLook(undefined)
         assert.equal(typeof base.color, 'string')
@@ -310,7 +310,7 @@ describe('PENDING Track 5 (splash3): avatar look and WDL thumbnails', function (
         assert.doesNotThrow(() => look.normalizeAvatarLook({ color: 'javascript:alert(1)', parts: 7 }))
     })
 
-    test('T5-THUMB-03 wdlThumbnail is deterministic per WDL and differs across seed/biome', { todo: 'proposed wdl-thumbnail.js: wdlThumbnail(wdl, { width, height }) -> data URL or pixel hash' }, function () {
+    test('T5-THUMB-03 wdlThumbnail is deterministic per WDL and differs across seed/biome', function () {
         const thumb = require('../src/cards/open-world/wdl-thumbnail')
         const a = wdl.proceduralWdl({ name: 'Harbor', biome: 'beach', seed: 42 })
         const b = wdl.proceduralWdl({ name: 'Harbor', biome: 'beach', seed: 43 })
@@ -319,7 +319,7 @@ describe('PENDING Track 5 (splash3): avatar look and WDL thumbnails', function (
         assert.notEqual(thumb.wdlThumbnail(b, { width: 160, height: 90 }), ta)
     })
 
-    test('T5-THUMB-04 malformed WDL still yields a default thumbnail and never throws', { todo: 'proposed wdl-thumbnail.js: wdlThumbnail tolerates malformed input' }, function () {
+    test('T5-THUMB-04 malformed WDL still yields a default thumbnail and never throws', function () {
         const thumb = require('../src/cards/open-world/wdl-thumbnail')
         let out
         assert.doesNotThrow(() => { out = thumb.wdlThumbnail('{not json', { width: 160, height: 90 }) })

@@ -25,6 +25,7 @@ export type WorldProgress = {
     bag?: import('./game').Bag | null
     loadout?: import('./game').Loadout | null
     openedChests?: string[]
+    avatar?: import('./avatar-look').AvatarLook | null
 }
 
 export type WorldSave = {

@@ -23,6 +23,7 @@ export type ArchitectureHandle = {
     tick: (time: number, reduceMotion: boolean, playerX: number, playerZ: number) => void
     setPortals: (portals: WorldPortalDef[]) => void
     placeSpawnPad: (x: number, z: number) => void
+    gateSpot: () => { x: number, y: number, z: number }
 }
 
 export type InteractiveChestHandle = {
@@ -1469,6 +1470,9 @@ export function spawnArchitecture(
         placeSpawnPad(x: number, z: number): void {
             if (!Number.isFinite(x) || !Number.isFinite(z)) return
             spawnPad.position.set(x, heightAt(x, z), z)
+        },
+        gateSpot(): { x: number, y: number, z: number } {
+            return { x: gateSpot.x, y: gateSpot.y, z: gateSpot.z }
         },
     }
 }

@@ -13,6 +13,7 @@ import {
     worldsBackendBase,
 } from './worlds-store'
 import { WorldSpec } from './spec'
+import WorldThumb from './WorldThumb'
 import {
     asCard,
     isLiked,
@@ -41,6 +42,7 @@ type Props = {
     onWdl: (wdl: WdlV1) => void
     onEmote: (text: string) => void
     onAsset: (asset: WdlV1['assets'][number]) => void
+    onCustomize?: () => void
 }
 
 const BIOMES: Biome[] = ['Meadow', 'Beach', 'Dunes', 'Frost', 'Ember']
@@ -282,6 +284,7 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
                     }}
                 >Create & Play</Primary>
                 <Ghost type="button" data-worlds-generate-wdl onClick={() => { generateWdl() }}>Generate World (WDL)</Ghost>
+                {props.onCustomize && <Ghost type="button" data-worlds-customize onClick={() => props.onCustomize && props.onCustomize()}>Customize look</Ghost>}
             </Section>}
             {tab === 'share' && <Section data-worlds-share>
                 {share == null && <Note>Create or join a world first.</Note>}
@@ -310,12 +313,18 @@ export default function WorldsHubModal(props: Props): JSX.Element | null {
                     />
                 ))}
                 {saved.map(world => (
-                    <Card key={'saved-' + world.id} data-worlds-saved={world.id}>
+                    <Card key={'saved-' + world.id} data-worlds-saved={world.id} data-world-card={world.id}>
+                        <WorldThumb wdl={world.wdl} label={world.name} />
                         <strong>{world.name}</strong>
                         <span>{world.biome} · {world.code}</span>
                         <Primary type="button" onClick={() => props.onPlay(world, specFromSaved(world))}>Join</Primary>
                     </Card>
                 ))}
+                {saved.length === 0 && onlineCards.length === 0 && cards.length === 0 && <Card data-worlds-saved="local-meadow" data-world-card="local-meadow">
+                    <WorldThumb wdl={props.wdl} label={props.wdl.meta && props.wdl.meta.name ? props.wdl.meta.name : 'Meadow'} />
+                    <strong>{props.wdl.meta && props.wdl.meta.name ? props.wdl.meta.name : 'Meadow'}</strong>
+                    <span>Local world snapshot</span>
+                </Card>}
                 <Label>Join by Code</Label>
                 <Field data-worlds-join-code value={joinCode} onChange={event => setJoinCode(event.target.value)} placeholder="MEAD-4F2A" />
                 <Primary type="button" data-worlds-join-go onClick={() => props.onJoinRef(joinCode)}>Join</Primary>
@@ -387,7 +396,7 @@ function WorldCardView(props: {
     const card = props.card
     return <Card data-world-card={card.id} data-worlds-online={card.id} data-worlds-saved={card.owned ? card.id : undefined}>
         <CardTop>
-            <Swatch data-world-thumb style={{ background: card.color }} aria-hidden="true" />
+            <WorldThumb wdl={proceduralWdl({ name: card.name, biome: card.biome, seed: hashSeed(card.id) })} label={card.name} />
             <div>
                 <strong>{card.name}</strong>
                 <Meta data-world-card-meta>

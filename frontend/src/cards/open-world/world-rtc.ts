@@ -21,6 +21,8 @@ export type RemotePlayerInput = {
     emoteAt?: number
     chat?: string | null
     isHost?: boolean
+    look?: { color?: string, accent?: string, parts?: { hat?: string, face?: string, tunic?: string }, body?: string, hat?: string, tunic?: string, face?: string } | null
+    avatar?: { color?: string, accent?: string, parts?: { hat?: string, face?: string, tunic?: string } } | null
 }
 
 type Handlers = {
@@ -38,6 +40,7 @@ let handlers: Handlers = {}
 let heartbeatTimer = 0
 let poseTimer = 0
 let lastPose: RemotePlayerInput | null = null
+const forgottenRemotes: { [id: string]: boolean } = {}
 
 function localPeerId(): string {
     return 'ow-' + Math.random().toString(36).slice(2, 10)
@@ -66,6 +69,7 @@ function applyRemotePlayers(state: WorldHostState): void {
         const peerState = state.peers[i] as RemotePlayerInput & { peerId?: string }
         const id = peerState.id || peerState.peerId || ''
         if (!id || id === local) continue
+        if (forgottenRemotes[id] === true) continue
         handlers.onRemote && handlers.onRemote({
             id,
             name: peerState.name,
@@ -79,6 +83,8 @@ function applyRemotePlayers(state: WorldHostState): void {
             emoteAt: peerState.emoteAt,
             chat: peerState.chat,
             isHost: peerState.isHost,
+            look: peerState.look,
+            avatar: peerState.avatar || peerState.look,
         })
     }
 }
@@ -268,6 +274,23 @@ export async function declineHostDuty(worldId: string): Promise<WorldHostState> 
     return state
 }
 
+export function forgetRemotePlayer(id: string): void {
+    if (typeof id !== 'string' || id.length === 0) return
+    forgottenRemotes[id] = true
+    try { getWorldNet().removePeer(id) } catch (err) { /* solo */ }
+}
+
+export function forgetAllRemotePlayers(): void {
+    const net = getWorldNet()
+    const local = net.getState().localPeerId
+    const peers = net.getState().peers
+    for (let i = 0; i < peers.length; i++) {
+        const id = String((peers[i] as { peerId?: string, id?: string }).peerId || (peers[i] as { id?: string }).id || '')
+        if (!id || id === local) continue
+        forgetRemotePlayer(id)
+    }
+}
+
 export function resolveHostOfferTimeout(): WorldHostState {
     const net = getWorldNet()
     const state = net.tick(Date.now() + 16000)
@@ -277,6 +300,7 @@ export function resolveHostOfferTimeout(): WorldHostState {
 
 export function simulateRemotePlayer(player: RemotePlayerInput): void {
     const net = getWorldNet()
+    if (player && player.id) delete forgottenRemotes[player.id]
     if (net.getState().role === 'solo') net.join({ worldId: net.getState().worldId || 'local-world' })
     net.addPeer({
         peerId: player.id,
@@ -290,6 +314,8 @@ export function simulateRemotePlayer(player: RemotePlayerInput): void {
         emote: player.emote,
         emoteAt: player.emoteAt,
         chat: player.chat,
+        look: player.look,
+        avatar: player.avatar || player.look,
         rttMs: 30,
     })
     handlers.onRemote && handlers.onRemote(player)
@@ -323,8 +349,21 @@ export function exposeWorldNetHooks(): void {
     }
     host.__openWorldNet = api
     if (host.__openWorld != null) {
-        host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) {
-            simulateRemotePlayer(player)
+        if (typeof host.__openWorld.upsertRemotePlayer !== 'function') {
+            host.__openWorld.upsertRemotePlayer = function (player: RemotePlayerInput) {
+                simulateRemotePlayer(player)
+            }
+        }
+        if (typeof host.__openWorld.removeRemotePlayer !== 'function') {
+            host.__openWorld.removeRemotePlayer = function (id: string) {
+                forgetRemotePlayer(id)
+                handlers.onRemoteGone && handlers.onRemoteGone(id)
+            }
+        }
+        if (typeof host.__openWorld.clearRemotePlayers !== 'function') {
+            host.__openWorld.clearRemotePlayers = function () {
+                forgetAllRemotePlayers()
+            }
         }
     }
 }
